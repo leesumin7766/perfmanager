@@ -1,0 +1,225 @@
+"""SSH 접속, 서버 키 확인, 명령 실행.
+
+비밀번호와 키 내용은 메모리에만 두고, 로그나 오류 문구에 넣지 않는다.
+서버 키가 확인되기 전에는 비밀번호를 보내지 않는다.
+"""
+
+import base64
+import hashlib
+import shlex
+import socket
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import paramiko
+
+from .collectors.base import CollectError
+from .config import data_dir
+
+
+class HostKeyError(CollectError):
+    """서버 키를 확인하지 못했다. code와 fingerprint로 화면에 지문을 보여 준다."""
+
+    def __init__(self, code: str, message: str, fingerprint: str | None = None):
+        super().__init__(message)
+        self.code = code
+        self.fingerprint = fingerprint
+
+
+@dataclass(frozen=True)
+class SshTarget:
+    host: str
+    port: int
+    username: str
+    key_path: str | None = None
+    # 키가 없으면 로그인 비밀번호, 키가 있으면 키의 암호로 쓴다. 출력에 나오지 않게 숨긴다.
+    password: str | None = field(default=None, repr=False)
+    accept_host_key: str | None = field(default=None, repr=False)
+
+
+def known_hosts_path() -> Path:
+    return data_dir() / "known_hosts"
+
+
+def fingerprint(key: paramiko.PKey) -> str:
+    # OpenSSH의 SHA256 지문과 같은 형식이다.
+    digest = hashlib.sha256(key.asbytes()).digest()
+    return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+
+
+def hostkey_name(host: str, port: int) -> str:
+    return host if port == 22 else f"[{host}]:{port}"
+
+
+def remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise CollectError("제한 시간을 넘었습니다.")
+    return left
+
+
+class ConnectionLost(CollectError):
+    """SSH 연결이 도중에 끊겼다."""
+
+
+_NET_ERRORS = (paramiko.SSHException, OSError, EOFError)
+
+
+def _lost() -> ConnectionLost:
+    return ConnectionLost("서버와의 연결이 끊겼습니다.")
+
+
+def _pump(channel) -> tuple[bytes, bool]:
+    """읽을 수 있는 만큼 읽는다. (표준 출력 데이터, 무언가 읽었는지)."""
+    data = b""
+    moved = False
+    if channel.recv_ready():
+        data = channel.recv(65536)
+        moved = True
+    if channel.recv_stderr_ready():
+        channel.recv_stderr(65536)  # 오류 내용은 저장하지 않는다
+        moved = True
+    return data, moved
+
+
+class Session:
+    """인증된 SSH 연결. 명령마다 제한 시간을 둔다.
+
+    연결 쪽 오류는 ConnectionLost(CollectError)로 바꾼다. write 콜백의 오류는 그대로 올린다.
+    """
+
+    def __init__(self, transport: paramiko.Transport):
+        self._transport = transport
+
+    def run(self, command: str, deadline: float) -> tuple[int, bytes]:
+        """sh로 명령을 실행하고 (종료 코드, 표준 출력)을 돌려준다."""
+        chunks: list[bytes] = []
+        status = self.stream(command, deadline, chunks.append)
+        return status, b"".join(chunks)
+
+    def stream(self, command: str, deadline: float, write: Callable[[bytes], None]) -> int:
+        remaining(deadline)
+        try:
+            channel = self._transport.open_session(timeout=remaining(deadline))
+        except _NET_ERRORS:
+            raise _lost() from None
+        try:
+            return self._read(channel, command, deadline, write)
+        finally:
+            try:
+                channel.close()
+            except _NET_ERRORS:
+                pass
+
+    def _read(self, channel, command, deadline, write) -> int:
+        try:
+            channel.exec_command("sh -c " + shlex.quote(command))
+        except _NET_ERRORS:
+            raise _lost() from None
+        while True:
+            remaining(deadline)
+            try:
+                data, moved = _pump(channel)
+                finished = not moved and channel.exit_status_ready() and (channel.eof_received or channel.closed)
+            except _NET_ERRORS:
+                raise _lost() from None
+            if data:
+                write(data)
+            if finished:
+                break
+            if not moved:
+                time.sleep(0.01)
+        # 종료 신호가 온 뒤에도 버퍼에 남은 데이터가 있을 수 있으니 모두 읽는다.
+        while True:
+            remaining(deadline)
+            try:
+                data, moved = _pump(channel)
+            except _NET_ERRORS:
+                raise _lost() from None
+            if not moved:
+                break
+            if data:
+                write(data)
+        try:
+            return channel.recv_exit_status()
+        except _NET_ERRORS:
+            raise _lost() from None
+
+    def close(self) -> None:
+        self._transport.close()
+
+
+def open_session(target: SshTarget, deadline: float, known_hosts: Path | None = None) -> Session:
+    known_hosts = known_hosts or known_hosts_path()
+    try:
+        sock = socket.create_connection((target.host, target.port), timeout=remaining(deadline))
+    except socket.timeout:
+        raise CollectError("서버 응답이 제한 시간을 넘었습니다.") from None
+    except OSError:
+        raise CollectError("서버에 연결하지 못했습니다.") from None
+    transport = paramiko.Transport(sock)
+    try:
+        transport.start_client(timeout=remaining(deadline))
+        # 서버 키를 확인하기 전에는 아무 인증도 하지 않는다.
+        _verify_host_key(transport.get_remote_server_key(), target, known_hosts)
+        _authenticate(transport, target, deadline)
+    except HostKeyError:
+        transport.close()
+        raise
+    except CollectError:
+        transport.close()
+        raise
+    except (paramiko.SSHException, OSError):
+        transport.close()
+        raise CollectError("SSH 연결을 완료하지 못했습니다.") from None
+    return Session(transport)
+
+
+def _verify_host_key(key: paramiko.PKey, target: SshTarget, path: Path) -> None:
+    stored = paramiko.HostKeys()
+    if path.exists():
+        stored.load(str(path))
+    name = hostkey_name(target.host, target.port)
+    entries = stored.lookup(name) or {}
+    actual = fingerprint(key)
+    same_type = entries.get(key.get_name())
+    if same_type is not None:
+        if same_type.asbytes() == key.asbytes():
+            return
+        raise HostKeyError("changed_host_key", "저장된 서버 키와 다릅니다. 서버가 바뀌었는지 확인하세요.", actual)
+    if entries:
+        raise HostKeyError("changed_host_key", "저장된 서버 키와 다릅니다. 서버가 바뀌었는지 확인하세요.", actual)
+    if target.accept_host_key is None:
+        raise HostKeyError("unknown_host_key", "처음 접속하는 서버입니다. 지문을 확인하세요.", actual)
+    if target.accept_host_key != actual:
+        raise HostKeyError("unknown_host_key", "입력한 지문과 서버의 지문이 다릅니다.", actual)
+    stored.add(name, key.get_name(), key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stored.save(str(path))
+
+
+def _authenticate(transport: paramiko.Transport, target: SshTarget, deadline: float) -> None:
+    transport.auth_timeout = remaining(deadline)
+    try:
+        if target.key_path:
+            key = _load_key(target)
+            transport.auth_publickey(target.username, key)
+        else:
+            transport.auth_password(target.username, target.password or "")
+    except paramiko.AuthenticationException:
+        raise CollectError("인증에 실패했습니다. 사용자 이름, 비밀번호 또는 키를 확인하세요.") from None
+    except (paramiko.SSHException, OSError):
+        raise CollectError("인증 과정에서 연결이 끊겼습니다.") from None
+    if not transport.is_authenticated():
+        raise CollectError("인증에 실패했습니다. 사용자 이름, 비밀번호 또는 키를 확인하세요.")
+
+
+def _load_key(target: SshTarget) -> paramiko.PKey:
+    try:
+        return paramiko.PKey.from_path(target.key_path, password=target.password)
+    except paramiko.PasswordRequiredException:
+        raise CollectError("키에 암호가 걸려 있습니다. 비밀번호를 입력하세요.") from None
+    except (paramiko.SSHException, OSError, ValueError):
+        raise CollectError("키 파일을 읽지 못했습니다.") from None

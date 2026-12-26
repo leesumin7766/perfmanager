@@ -95,7 +95,13 @@ class DeviceOut(BaseModel):
     created_at: str
 
 
+class DeviceCheckIn(InputModel):
+    password: str | None = None
+    accept_host_key: OptionalText = None
+
+
 class DeviceCheckOut(BaseModel):
     ok: bool
     mem_total_bytes: int
     missing_metrics: list[str]
+    clock_offset_sec: float | None = None  # Linux만 돌려준다

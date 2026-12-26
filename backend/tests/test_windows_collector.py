@@ -250,11 +250,11 @@ def test_check_failure_is_502_and_keeps_memory_total(client, windows_device, mon
     assert value == TOTAL
 
 
-def test_check_linux_is_501_and_missing_is_404(client, windows_device):
+def test_check_linux_without_credentials_is_422_and_missing_is_404(client, windows_device):
+    # Linux 연결 확인은 3단계에서 만들었다. 비밀번호와 키가 없으면 422다.
     _, linux_id = windows_device
     response = client.post(f"/api/devices/{linux_id}/check")
-    assert response.status_code == 501
-    assert response.json() == {"detail": "Linux 연결 확인은 아직 지원하지 않습니다."}
+    assert response.status_code == 422
     assert client.post("/api/devices/999/check").status_code == 404
 
 
@@ -297,7 +297,8 @@ def test_real_collection_matches_log(tmp_path):
     collector = WindowsCollector(TARGET, log, got.append, 1)
     assert collector.missing_metrics() == []  # 시작 전
     collector.start()
-    time.sleep(3)
+    # 헤더 문제로 다시 실행하면 첫 값까지 5초 넘게 걸릴 수 있다. 값이 들어올 때까지 최대 15초 기다린다.
+    assert _wait_until(lambda: len(got) >= 6, 15)
     collector.stop()
     assert collector.status == "stopped"
     assert collector.missing_metrics() == []

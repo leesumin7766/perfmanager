@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .base import Sample
+from .base import CollectError, Sample
 
 CODEPAGE = "oem"  # typeperf 출력 인코딩(콘솔 코드 페이지). 이 PC에서는 cp949와 같다.
 HEADER_MARK = "(PDH-CSV 4.0)"
@@ -43,10 +43,6 @@ ENGLISH_NAMES = {
     264: "Bytes Received/sec",
     506: "Bytes Sent/sec",
 }
-
-
-class CollectError(Exception):
-    """사용자에게 그대로 보여 줄 수 있는 한국어 오류."""
 
 
 @dataclass(frozen=True)
@@ -465,7 +461,7 @@ class WindowsCollector:
                     break
                 if attempt >= MAX_ATTEMPTS:
                     self._set_error(
-                        f"성능 카운터 헤더와 값의 열 개수가 맞지 않아 {MAX_ATTEMPTS}번 다시 실행했지만 실패했습니다.")
+                        f"성능 카운터 헤더와 값의 열 개수가 맞지 않아 {MAX_ATTEMPTS}번 실행했지만 실패했습니다.")
                     break
                 attempt += 1
                 relaunched = self._relaunch()
@@ -549,7 +545,7 @@ def read_once(target: str, timeout_sec: float = CHECK_TIMEOUT_SEC) -> tuple[int,
         missing = _read_attempt(target, names, total, remaining, timeout_sec)
         if missing is not None:
             return total, missing
-    raise CollectError(f"성능 카운터 헤더와 값의 열 개수가 맞지 않아 {MAX_ATTEMPTS}번 다시 읽었지만 실패했습니다.")
+    raise CollectError(f"성능 카운터 헤더와 값의 열 개수가 맞지 않아 {MAX_ATTEMPTS}번 읽었지만 실패했습니다.")
 
 
 def _read_attempt(target: str, names: dict[int, str], total: int, remaining: float,
