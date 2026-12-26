@@ -1,0 +1,166 @@
+"""측정 실행의 DB 기록과 값 저장(저장 스레드). 모든 쓰기 함수는 실패하면 예외를 올린다."""
+
+import json
+import queue
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable
+from contextlib import closing
+
+from .collectors.base import Sample
+from .db import connect
+
+SELF_TARGET = "perfmanager"
+_STOP = object()
+FLUSH_SEC = 1.0
+
+
+def insert_run(name: str, project_id: int, interval_sec: int, duration_sec: int | None,
+               started_at: str, targets: list[tuple]) -> int:
+    """측정과 장비 기록을 한 트랜잭션으로 남긴다. targets: (device_id, name, kind)."""
+    with closing(connect()) as conn, conn:
+        cursor = conn.execute(
+            "INSERT INTO runs (project_id, name, interval_sec, duration_sec, status, started_at)"
+            " VALUES (?, ?, ?, ?, 'running', ?)",
+            (project_id, name, interval_sec, duration_sec, started_at),
+        )
+        run_id = cursor.lastrowid
+        for device_id, target_name, kind in targets:
+            conn.execute(
+                "INSERT INTO run_targets (run_id, device_id, name, kind, status) VALUES (?, ?, ?, ?, 'running')",
+                (run_id, device_id, target_name, kind),
+            )
+    return run_id
+
+
+def delete_run(run_id: int) -> None:
+    with closing(connect()) as conn, conn:
+        conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+
+
+def update_run(run_id: int, **fields) -> None:
+    assignments = ", ".join(f"{column} = ?" for column in fields)
+    with closing(connect()) as conn, conn:
+        conn.execute(f"UPDATE runs SET {assignments} WHERE id = ?", (*fields.values(), run_id))
+
+
+def update_run_started(run_id: int, started_at: str) -> None:
+    update_run(run_id, started_at=started_at)
+
+
+def update_target(run_id: int, target_name: str, **fields) -> None:
+    """장비 기록을 고친다. fields의 키는 이 파일과 호출하는 쪽이 정한 열 이름만 쓴다."""
+    fields = dict(fields)
+    if "missing_metrics" in fields:
+        fields["missing_metrics"] = json.dumps(fields["missing_metrics"], ensure_ascii=False)
+    assignments = ", ".join(f"{column} = ?" for column in fields)
+    with closing(connect()) as conn, conn:
+        conn.execute(
+            f"UPDATE run_targets SET {assignments} WHERE run_id = ? AND name = ?",
+            (*fields.values(), run_id, target_name),
+        )
+
+
+def set_remote_info(run_id: int, target_name: str, remote: dict, clock_offset_sec: float) -> None:
+    update_target(run_id, target_name, remote_info=json.dumps(remote), clock_offset_sec=clock_offset_sec)
+
+
+def save_samples(run_id: int, pairs: list[tuple[str, Sample]]) -> None:
+    """값을 한 트랜잭션으로 저장한다. 하나라도 실패하면 아무것도 저장되지 않는다."""
+    rows = [(run_id, sample.time, name, sample.metric, sample.value) for name, sample in pairs]
+    if not rows:
+        return
+    with closing(connect()) as conn, conn:
+        conn.executemany(
+            "INSERT INTO samples (run_id, time, target, metric, value) VALUES (?, ?, ?, ?, ?)", rows)
+
+
+class ValueWriter:
+    """Windows와 자체 사용량의 값을 큐로 받아 1초 안팎으로 모아 저장한다.
+
+    저장 스레드는 어떤 예외에도 죽지 않는다. 저장하지 못한 값의 장비는 on_failure로 알린다.
+    """
+
+    def __init__(self, run_id: int, on_failure: Callable[[set[str], str], None],
+                 on_stored: Callable[[str, int], None]):
+        self._run_id = run_id
+        self._on_failure = on_failure
+        self._on_stored = on_stored
+        self._queue: queue.Queue = queue.Queue()
+        self._thread = threading.Thread(target=self._loop, name="value-writer", daemon=True)
+        self._conn = None
+        self._started = False
+        self._closed = False
+
+    def start(self) -> None:
+        self._started = True
+        self._thread.start()
+
+    def put(self, target_name: str, sample: Sample) -> None:
+        self._queue.put((target_name, sample))
+
+    def close(self) -> None:
+        """남은 값을 모두 저장하고 끝난다. 여러 번 불러도 되고, 시작하지 않았으면 아무것도 하지 않는다."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._started:
+            self._queue.put(_STOP)
+            self._thread.join()
+        self._drop_connection()
+
+    def _loop(self) -> None:
+        while True:
+            batch, stopping = self._collect()
+            self._flush(batch)
+            if stopping:
+                break
+        self._drop_connection()
+
+    def _collect(self) -> tuple[list, bool]:
+        batch: list = []
+        until = time.monotonic() + FLUSH_SEC
+        while True:
+            left = until - time.monotonic()
+            if left <= 0:
+                return batch, False
+            try:
+                item = self._queue.get(timeout=left)
+            except queue.Empty:
+                return batch, False
+            if item is _STOP:
+                return batch, True
+            batch.append(item)
+
+    def _flush(self, batch: list) -> None:
+        if not batch:
+            return
+        names = {name for name, _ in batch}
+        try:
+            if self._conn is None:
+                self._conn = connect()
+            rows = [(self._run_id, sample.time, name, sample.metric, sample.value) for name, sample in batch]
+            with self._conn:
+                self._conn.executemany(
+                    "INSERT INTO samples (run_id, time, target, metric, value) VALUES (?, ?, ?, ?, ?)", rows)
+        except Exception as error:
+            self._drop_connection()
+            self._report(lambda: self._on_failure(names, str(error)))
+            return
+        for name, count in Counter(name for name, _ in batch).items():
+            self._report(lambda n=name, c=count: self._on_stored(n, c))
+
+    def _report(self, call: Callable[[], None]) -> None:
+        try:
+            call()
+        except Exception:
+            pass  # 알림이 실패해도 저장 스레드는 계속 돈다
+
+    def _drop_connection(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None

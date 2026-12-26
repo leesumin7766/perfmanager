@@ -37,6 +37,8 @@ def get_project(project_id: Id, conn: Conn):
 
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: Id, conn: Conn) -> None:
+    if conn.execute("SELECT 1 FROM runs WHERE project_id = ? AND status = 'running'", (project_id,)).fetchone():
+        raise HTTPException(409, "측정이 진행 중이라 프로젝트를 삭제할 수 없습니다.")
     with conn:
         cursor = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     if cursor.rowcount == 0:

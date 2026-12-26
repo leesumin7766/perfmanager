@@ -1,4 +1,5 @@
 import mimetypes
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -8,7 +9,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import FRONTEND_DIST
 from .db import init_db
-from .routers import devices, projects
+from .routers import devices, projects, runs
+from .runs import RunManager, recover_interrupted
 
 ERROR_MESSAGES = {
     "missing": "필수 항목입니다.",
@@ -28,12 +30,20 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     return JSONResponse({"detail": detail}, status_code=422)
 
 
-def create_app() -> FastAPI:
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    recover_interrupted()  # 비정상 종료로 남은 측정을 failed로 바꾼다
+    yield
+    app.state.runs.shutdown()  # 정상 종료: 진행 중인 측정을 끝낸다
+
+
+def create_app(factories=None, run_options=None) -> FastAPI:
     init_db()
     # 기본 API 문서 화면은 외부 CDN을 쓰므로 끈다.
-    app = FastAPI(title="perfmanager", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="perfmanager", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     app.add_exception_handler(RequestValidationError, validation_error)
+    app.state.runs = RunManager(factories, **(run_options or {}))
 
     @app.get("/api/health")
     def health():
@@ -41,6 +51,7 @@ def create_app() -> FastAPI:
 
     app.include_router(projects.router)
     app.include_router(devices.router)
+    app.include_router(runs.router)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(path: str):

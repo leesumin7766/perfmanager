@@ -56,6 +56,20 @@ CREATE TABLE IF NOT EXISTS samples (
 
 CREATE INDEX IF NOT EXISTS idx_samples_series
     ON samples (run_id, target, metric, time);
+
+CREATE TABLE IF NOT EXISTS run_targets (
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'self')),
+    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+    error TEXT,
+    log_file TEXT,
+    missing_metrics TEXT NOT NULL DEFAULT '[]',
+    clock_offset_sec REAL,
+    remote_info TEXT,
+    PRIMARY KEY (run_id, name)
+);
 """
 
 

@@ -1,0 +1,212 @@
+"""측정 실행 관리: 시작(검증, 정리), 종료 요청, 조회, 종료 처리, 비정상 종료 복구."""
+
+import json
+import re
+import shutil
+import threading
+import time
+from contextlib import closing
+
+from . import run_store
+from .config import data_dir
+from .db import connect, now_text
+from .run_active import (DEFAULT_DURATION_SEC, ActiveRun, Factories, FinishPending, RunError,
+                         RunStarting)
+from .run_store import SELF_TARGET
+
+__all__ = ["RunManager", "RunError", "FinishPending", "RunStarting", "Factories", "get_run_info",
+           "recover_interrupted"]
+DIGITS = re.compile(r"[0-9]+")
+SHUTDOWN_WAIT_SEC = 20.0
+
+
+def _with_leftovers(error: RunError, leftovers: list[str]) -> RunError:
+    if not leftovers:
+        return error
+    note = " 정리하지 못한 것: " + "; ".join(leftovers)
+    if isinstance(error.detail, dict):
+        detail = {**error.detail, "message": error.detail["message"] + note}
+    else:
+        detail = f"{error.detail}{note}"
+    return RunError(error.status, detail)
+
+
+class RunManager:
+    def __init__(self, factories: Factories | None = None, *, clock=time.time,
+                 watch_sec: float = 1.0, retry_sec: float = 30.0):
+        self.factories = factories or Factories()
+        self.clock = clock
+        self.watch_sec = watch_sec
+        self.retry_sec = retry_sec
+        self._lock = threading.Lock()
+        self._start_gate = threading.Lock()  # 시작 한 번이 끝날 때까지 잡는다(종료가 기다린다)
+        self._active: dict[int, ActiveRun] = {}
+        self._closed = False
+
+    def get(self, run_id: int) -> ActiveRun | None:
+        with self._lock:
+            return self._active.get(run_id)
+
+    def active_runs(self) -> list[ActiveRun]:
+        with self._lock:
+            return list(self._active.values())
+
+    def _forget(self, run_id: int) -> None:
+        with self._lock:
+            self._active.pop(run_id, None)
+
+    def start(self, project_id: int, body) -> dict:
+        with self._start_gate:
+            if self._closed:
+                raise RunError(503, "서버가 종료 중이라 새 측정을 시작할 수 없습니다.")
+            return self._start(project_id, body)
+
+    def _start(self, project_id: int, body) -> dict:
+        devices, passwords = self._check_request(project_id, body)
+        with self._lock:
+            if self._active or self._db_has_running_run():
+                raise RunError(409, "이미 진행 중인 측정이 있습니다.")
+            targets = [(d["id"], d["name"], d["kind"]) for d in devices] + [(None, SELF_TARGET, "self")]
+            try:
+                run_id = run_store.insert_run(
+                    body.name, project_id, body.interval_sec, body.duration_sec, now_text(), targets)
+            except Exception as error:
+                raise RunError(502, f"측정 기록을 만들지 못했습니다: {error}") from None
+            run_dir = data_dir() / "runs" / str(run_id)
+            run = ActiveRun(run_id, run_dir, self.factories, body.interval_sec, clock=self.clock,
+                            watch_sec=self.watch_sec, retry_sec=self.retry_sec, on_done=self._forget)
+            self._active[run_id] = run
+        try:
+            try:
+                run_dir.mkdir(parents=True, exist_ok=True)
+                ordered = sorted(devices, key=lambda d: d["kind"] != "linux")  # Linux를 먼저 시작한다
+                run.start(ordered, passwords, body.duration_sec)
+                started_at = now_text()
+                run_store.update_run_started(run_id, started_at)
+            except RunError:
+                raise
+            except Exception as error:
+                raise RunError(502, f"측정을 시작하지 못했습니다: {error}") from None
+        except RunError as error:
+            raise _with_leftovers(error, self._cleanup(run, run_id, run_dir)) from None
+        run.begin(started_at, self.clock() + (body.duration_sec or DEFAULT_DURATION_SEC))
+        return get_run_info(run_id, self)
+
+    def _cleanup(self, run: ActiveRun, run_id: int, run_dir) -> list[str]:
+        """시작 실패 뒤 정리. 한 단계가 실패해도 나머지를 모두 한다."""
+        leftovers = run.abort()
+        self._forget(run_id)
+        try:
+            run_store.delete_run(run_id)
+        except Exception as error:
+            leftovers.append(f"측정 기록을 지우지 못했습니다: {error}")
+        try:
+            if run_dir.exists():
+                shutil.rmtree(run_dir)
+        except OSError as error:
+            leftovers.append(f"로그 폴더 {run_dir}를 지우지 못했습니다: {error}")
+        return leftovers
+
+    def stop(self, run_id: int, force: bool) -> str:
+        active = self.get(run_id)
+        if active is None:
+            return "missing"
+        return active.finish(force=force)
+
+    def shutdown(self, wait_sec: float = SHUTDOWN_WAIT_SEC) -> None:
+        """정상 종료: 새 측정을 막고, 진행 중인 측정을 force와 같은 방식으로 끝낸다.
+
+        끝내지 못해도 서버 종료를 오래 붙잡지 않는다. 그 기록은 다음 시작 때 복구된다.
+        """
+        self._closed = True
+        with self._start_gate:  # 시작 중이면 끝나거나 실패할 때까지 기다린다
+            pass
+        for run in self.active_runs():
+            worker = threading.Thread(target=self._finish_quietly, args=(run,), daemon=True)
+            worker.start()
+            worker.join(wait_sec)
+
+    @staticmethod
+    def _finish_quietly(run: ActiveRun) -> None:
+        try:
+            run.finish(force=True)
+        except Exception:
+            pass
+
+    def _db_has_running_run(self) -> bool:
+        with closing(connect()) as conn:
+            return conn.execute("SELECT 1 FROM runs WHERE status = 'running' LIMIT 1").fetchone() is not None
+
+    def _check_request(self, project_id: int, body) -> tuple[list[dict], dict[int, str]]:
+        with closing(connect()) as conn:
+            if conn.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
+                raise RunError(404, "프로젝트를 찾을 수 없습니다.")
+            rows = {row["id"]: dict(row) for row in conn.execute(
+                "SELECT * FROM devices WHERE project_id = ?", (project_id,))}
+        selected = []
+        for device_id in body.device_ids:
+            if device_id not in rows:
+                raise RunError(422, f"장비 {device_id}은(는) 이 프로젝트에 없습니다.")
+            selected.append(rows[device_id])
+        passwords: dict[int, str] = {}
+        for key, value in (body.passwords or {}).items():
+            if DIGITS.fullmatch(key) is None or int(key) not in body.device_ids:
+                raise RunError(422, "선택하지 않은 장비의 비밀번호는 보낼 수 없습니다.")
+            device = rows[int(key)]
+            if device["kind"] != "linux":
+                raise RunError(422, "Windows 장비에는 비밀번호를 보낼 수 없습니다.")
+            passwords[int(key)] = value
+        for device in selected:
+            if device["kind"] == "linux" and device["key_path"] is None and device["id"] not in passwords:
+                raise RunError(422, f"장비 '{device['name']}'에는 비밀번호나 SSH 키가 필요합니다.")
+        if body.passwords is not None:
+            body.passwords.clear()  # 요청 객체에서도 비밀번호 참조를 없앤다
+        return selected, passwords
+
+
+def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
+    """측정 정보. 진행 중이면 장비 상태와 종료 상태는 메모리 기준이다."""
+    with closing(connect()) as conn:
+        row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise RunError(404, "측정을 찾을 수 없습니다.")
+        targets = [dict(t) for t in conn.execute(
+            "SELECT name, device_id, kind, status, error, log_file, missing_metrics, clock_offset_sec"
+            " FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
+    info = dict(row)
+    info["stopping"] = False
+    info["last_error"] = None
+    active = manager.get(run_id) if manager else None
+    view = active.snapshot() if active else None
+    if view:
+        info["stopping"] = view["stopping"]
+        info["last_error"] = view["last_error"]
+    for item in targets:
+        item["missing_metrics"] = json.loads(item["missing_metrics"])
+        if view and item["name"] in view["targets"]:
+            mem = view["targets"][item["name"]]
+            item["status"], item["error"] = mem["status"], mem["error"]
+            item["missing_metrics"] = mem["missing_metrics"] or item["missing_metrics"]
+    info["targets"] = targets
+    return info
+
+
+def recover_interrupted() -> int:
+    """비정상 종료로 진행 중으로 남은 측정을 failed로 바꾼다. 이미 끝난 장비는 바꾸지 않는다."""
+    with closing(connect()) as conn, conn:
+        runs = conn.execute("SELECT id, started_at FROM runs WHERE status = 'running'").fetchall()
+        for run in runs:
+            last = conn.execute("SELECT MAX(time) FROM samples WHERE run_id = ?", (run["id"],)).fetchone()[0]
+            for target in conn.execute(
+                    "SELECT name, status, remote_info FROM run_targets WHERE run_id = ?", (run["id"],)).fetchall():
+                if target["status"] != "running":
+                    continue
+                message = "perfmanager가 비정상 종료되어 측정이 중단되었습니다."
+                if target["remote_info"]:
+                    remote = json.loads(target["remote_info"])
+                    message += f" 서버의 PID {remote.get('pid')}, 로그 {remote.get('path')}를 직접 정리하세요."
+                conn.execute("UPDATE run_targets SET status = 'failed', error = ? WHERE run_id = ? AND name = ?",
+                             (message, run["id"], target["name"]))
+            conn.execute("UPDATE runs SET status = 'failed', ended_at = ? WHERE id = ?",
+                         (last or run["started_at"], run["id"]))
+    return len(runs)

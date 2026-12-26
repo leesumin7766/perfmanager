@@ -1,0 +1,86 @@
+"""통계와 공백 계산. 저장된 값만 쓰고, 공백을 0이나 추정값으로 채우지 않는다."""
+
+import math
+from datetime import datetime
+
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def parse_time(text: str) -> datetime:
+    return datetime.strptime(text, TIME_FORMAT)
+
+
+def percentile95(values: list[float]) -> float:
+    """PERCENTILE.INC와 같다. 위치 0.95 × (개수 − 1)에서 앞뒤 값을 선형 보간한다."""
+    ordered = sorted(values)
+    position = 0.95 * (len(ordered) - 1)
+    low = math.floor(position)
+    high = math.ceil(position)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+def metric_summary(values: list[float]) -> dict:
+    return {
+        "count": len(values),
+        "avg": sum(values) / len(values),
+        "max": max(values),
+        "p95": percentile95(values),
+    }
+
+
+def _seconds(start: datetime, end: datetime):
+    diff = (end - start).total_seconds()
+    return int(diff) if diff == int(diff) else diff
+
+
+def find_gaps(
+    times: list[datetime],
+    interval_sec: int,
+    started: datetime | None,
+    ended: datetime | None,
+    running: bool,
+) -> list[dict]:
+    """공백 목록. times는 값이 있는 시각(정렬, 중복 없음)이다.
+
+    - 이웃한 두 시각의 차이가 interval × 2 + 1초 이상이면 공백이다.
+    - 시작부터 첫 값까지, 마지막 값부터 종료까지는 interval × 2 + 10초 이상일 때 공백이다.
+    - 값이 하나도 없으면 측정 전체 구간이 하나의 공백이다(진행 중이면 아직 없다).
+    """
+    middle = interval_sec * 2 + 1
+    edge = interval_sec * 2 + 10
+    gaps: list[dict] = []
+    if not times:
+        if started and ended and not running:
+            gaps.append({"start": started.strftime(TIME_FORMAT), "end": ended.strftime(TIME_FORMAT),
+                         "seconds": _seconds(started, ended)})
+        return gaps
+    if started and (times[0] - started).total_seconds() >= edge:
+        gaps.append({"start": started.strftime(TIME_FORMAT), "end": times[0].strftime(TIME_FORMAT),
+                     "seconds": _seconds(started, times[0])})
+    for before, after in zip(times, times[1:]):
+        if (after - before).total_seconds() >= middle:
+            gaps.append({"start": before.strftime(TIME_FORMAT), "end": after.strftime(TIME_FORMAT),
+                         "seconds": _seconds(before, after)})
+    if ended and not running and (ended - times[-1]).total_seconds() >= edge:
+        gaps.append({"start": times[-1].strftime(TIME_FORMAT), "end": ended.strftime(TIME_FORMAT),
+                     "seconds": _seconds(times[-1], ended)})
+    return gaps
+
+
+def build_stats(run_id: int, interval_sec: int, started_at: str | None, ended_at: str | None,
+                running: bool, targets: list[str], samples: list[tuple[str, str, str, float]]) -> dict:
+    """측정 통계. samples는 (대상, 지표, 시각, 값)이다. 저장된 값만 쓰고 반올림하지 않는다."""
+    values: dict[str, dict[str, list[float]]] = {}
+    moments: dict[str, set[str]] = {}
+    for target, metric, moment, value in samples:
+        values.setdefault(target, {}).setdefault(metric, []).append(value)
+        moments.setdefault(target, set()).add(moment)
+    started = parse_time(started_at) if started_at else None
+    ended = parse_time(ended_at) if ended_at else None
+    result = []
+    for name in targets:
+        metrics = {metric: metric_summary(vals) for metric, vals in sorted(values.get(name, {}).items())}
+        times = [parse_time(t) for t in sorted(moments.get(name, set()))]
+        gaps = find_gaps(times, interval_sec, started, ended, running)
+        result.append({"name": name, "metrics": metrics, "gaps": gaps})
+    return {"run_id": run_id, "targets": result}

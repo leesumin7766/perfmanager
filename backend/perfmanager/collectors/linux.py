@@ -331,6 +331,17 @@ class LinuxCollector:
     def missing_metrics(self) -> list[str]:
         return self._parser.missing_metrics() if self._parser else []
 
+    @property
+    def clock_offset_sec(self) -> float | None:
+        return self._offset if self._run is not None else None
+
+    @property
+    def remote_info(self) -> dict | None:
+        """서버에서 실행 중인 vmstat의 PID와 로그 경로(안내용). 시작하지 않았으면 None."""
+        if self._run is None:
+            return None
+        return {"pid": self._run.pid, "path": self._run.path}
+
     def start(self) -> None:
         if self._run is not None:
             raise RuntimeError("이미 시작한 수집기입니다.")

@@ -42,6 +42,13 @@ def create_device(project_id: Id, body: DeviceCreate, conn: Conn):
 
 @router.delete("/devices/{device_id}", status_code=204)
 def delete_device(device_id: Id, conn: Conn) -> None:
+    busy = conn.execute(
+        "SELECT 1 FROM run_targets t JOIN runs r ON r.id = t.run_id"
+        " WHERE t.device_id = ? AND r.status = 'running'",
+        (device_id,),
+    ).fetchone()
+    if busy:
+        raise HTTPException(409, "측정이 진행 중이라 장비를 삭제할 수 없습니다.")
     with conn:
         cursor = conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
     if cursor.rowcount == 0:

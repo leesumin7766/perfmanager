@@ -1,0 +1,105 @@
+import re
+from contextlib import closing
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+
+from ..db import Conn, connect
+from ..run_active import FinishPending, RunError, RunStarting
+from ..runs import RunManager, get_run_info
+from ..schemas import Id, RunCreate, RunStop
+from ..stats import build_stats, parse_time
+
+router = APIRouter(prefix="/api")
+
+
+def get_manager(request: Request) -> RunManager:
+    return request.app.state.runs
+
+
+@router.post("/projects/{project_id}/runs", status_code=201)
+def create_run(project_id: Id, body: RunCreate, runs: RunManager = Depends(get_manager)):
+    try:
+        return runs.start(project_id, body)
+    except RunError as error:
+        raise HTTPException(error.status, error.detail) from None
+
+
+@router.get("/projects/{project_id}/runs")
+def list_runs(project_id: Id, conn: Conn):
+    if conn.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
+        raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
+    rows = conn.execute(
+        "SELECT id, name, status, interval_sec, duration_sec, started_at, ended_at FROM runs"
+        " WHERE project_id = ? ORDER BY id DESC", (project_id,))
+    return [dict(row) for row in rows]
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: Id, runs: RunManager = Depends(get_manager)):
+    try:
+        return get_run_info(run_id, runs)
+    except RunError as error:
+        raise HTTPException(error.status, error.detail) from None
+
+
+@router.post("/runs/{run_id}/stop")
+def stop_run(run_id: Id, body: RunStop | None = None, runs: RunManager = Depends(get_manager)):
+    try:
+        result = runs.stop(run_id, body.force if body else False)
+    except RunStarting:
+        raise HTTPException(409, "측정을 시작하는 중입니다. 시작이 끝난 뒤 다시 시도하세요.") from None
+    except FinishPending as error:
+        raise HTTPException(502, str(error)) from None
+    if result == "missing":
+        with closing(connect()) as conn:
+            exists = conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(404, "측정을 찾을 수 없습니다.")
+        raise HTTPException(409, "이미 끝난 측정입니다.")
+    return get_run_info(run_id, runs)
+
+
+_AFTER_FORMAT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}")
+
+
+def _run_or_404(conn, run_id: int):
+    row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "측정을 찾을 수 없습니다.")
+    return row
+
+
+@router.get("/runs/{run_id}/samples")
+def get_samples(run_id: Id, conn: Conn, target: str = Query(...), metric: str = Query(...),
+                after: str | None = None):
+    _run_or_404(conn, run_id)
+    if after is not None:
+        try:
+            if _AFTER_FORMAT.fullmatch(after) is None:
+                raise ValueError(after)
+            parse_time(after)
+        except ValueError:
+            raise HTTPException(422, "after는 YYYY-MM-DD HH:MM:SS 형식이어야 합니다.") from None
+    if conn.execute("SELECT 1 FROM run_targets WHERE run_id = ? AND name = ?", (run_id, target)).fetchone() is None:
+        raise HTTPException(404, "이 측정에 없는 대상입니다.")
+    sql = "SELECT time, value FROM samples WHERE run_id = ? AND target = ? AND metric = ?"
+    args: list = [run_id, target, metric]
+    if after is not None:
+        sql += " AND time > ?"
+        args.append(after)
+    sql += " ORDER BY time, rowid"
+    rows = conn.execute(sql, args).fetchall()
+    return {"target": target, "metric": metric,
+            "samples": [{"time": row["time"], "value": row["value"]} for row in rows]}
+
+
+@router.get("/runs/{run_id}/stats")
+def get_stats(run_id: Id, conn: Conn, runs: RunManager = Depends(get_manager)):
+    run = _run_or_404(conn, run_id)
+    names = [row["name"] for row in conn.execute(
+        "SELECT name FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
+    samples = [(row["target"], row["metric"], row["time"], row["value"]) for row in conn.execute(
+        "SELECT target, metric, time, value FROM samples WHERE run_id = ?", (run_id,))]
+    active = runs.get(run_id)
+    running = run["status"] == "running"  # 진행 중이면 아직 없는 값을 공백으로 세지 않는다
+    return build_stats(run_id, run["interval_sec"], run["started_at"], run["ended_at"], running, names, samples)

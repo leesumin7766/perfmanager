@@ -1,0 +1,432 @@
+"""진행 중인 측정 하나의 상태: 장비, 저장, 감시, 종료. 종료는 다시 시도할 수 있게 만든다."""
+
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import run_store
+from .collectors.base import CollectError  # noqa: F401  (수집기 오류는 Exception으로 다룬다)
+from .collectors.linux import LinuxCollector
+from .collectors.windows import WindowsCollector
+from .db import now_text
+from .selfusage import SELF_NAME, SelfSampler
+from .ssh import HostKeyError, SshTarget
+
+LINUX_EXTRA_SEC = 30  # 서버의 vmstat이 측정 종료보다 먼저 끝나지 않게 더하는 시간
+DEFAULT_DURATION_SEC = 86400
+
+
+class RunError(Exception):
+    def __init__(self, status: int, detail):
+        super().__init__(str(detail))
+        self.status = status
+        self.detail = detail
+
+
+class FinishPending(Exception):
+    """종료가 끝나지 않았다. 측정은 running으로 남고, 다시 종료할 수 있다."""
+
+
+class RunStarting(Exception):
+    """측정을 시작하는 중이라 종료할 수 없다."""
+
+
+class Factories:
+    """수집기 생성 함수. 테스트는 가짜 수집기로 바꿔 끼운다."""
+
+    def windows(self, name, log_path, on_sample, interval_sec):
+        return WindowsCollector(name, log_path, on_sample, interval_sec)
+
+    def linux(self, name, ssh_target, log_path, on_sample, interval_sec, duration_sec):
+        return LinuxCollector(name, ssh_target, log_path, on_sample, interval_sec, duration_sec)
+
+    def self_usage(self, on_sample, interval_sec):
+        return SelfSampler(on_sample, interval_sec)
+
+
+@dataclass
+class Target:
+    name: str
+    device_id: int | None
+    kind: str  # windows, linux, self
+    collector: object = None
+    stored: int = 0
+    status: str = "running"
+    error: str | None = None
+    log_file: str = ""
+    missing: list = field(default_factory=list)
+    pending: list = field(default_factory=list)  # Linux: 로그를 받았지만 아직 저장하지 않은 값
+    stopped: bool = False  # Windows: 수집기를 멈췄다
+    fetched: bool = False  # Linux: 로그를 받아 왔다
+    done: bool = False  # Linux: 더 할 일이 없다(저장했거나 포기했다)
+
+
+class ActiveRun:
+    def __init__(self, run_id: int, run_dir: Path, factories: Factories, interval_sec: int, *,
+                 clock, watch_sec: float, retry_sec: float, on_done):
+        self.run_id = run_id
+        self.run_dir = run_dir
+        self.interval_sec = interval_sec
+        self.targets: dict[str, Target] = {}
+        self.begun = False  # 시작이 모두 끝났다(begin 호출 뒤)
+        self.started_at: str | None = None
+        self.stopping = False
+        self.last_error: str | None = None
+        self.finished = False
+        self.end_epoch: float | None = None
+        self.ended_at: str | None = None
+        self._factories = factories
+        self._clock = clock
+        self._watch_sec = watch_sec
+        self._retry_sec = retry_sec
+        self._on_done = on_done
+        self._sampler = None
+        self._self_stopped = False
+        self._state = threading.RLock()  # 장비 상태(메모리)를 지킨다. 조회는 이 락만 잠깐 쓴다.
+        self._finish_lock = threading.Lock()  # 종료는 한 번에 한 번만
+        self._unsaved: dict[str, dict] = {}  # DB에 쓰지 못한 장비 상태(나중에 다시 쓴다)
+        self._closed = threading.Event()
+        self._writer_closed = False
+        self._retry_at: float | None = None
+        self._auto_busy = False
+        self.writer = run_store.ValueWriter(run_id, self._on_write_failure, self._on_stored)
+
+    # ---- 저장 스레드가 부르는 함수 ----
+
+    def _on_write_failure(self, names: set[str], message: str) -> None:
+        with self._state:
+            for name in names:
+                target = self.targets.get(name)
+                if target and target.status == "running":
+                    self._fail(target, f"값을 저장하지 못했습니다: {message}")
+
+    def _on_stored(self, name: str, count: int) -> None:
+        with self._state:
+            target = self.targets.get(name)
+            if target:
+                target.stored += count
+
+    # ---- 장비 상태와 DB ----
+
+    def _add_target(self, target: Target) -> None:
+        with self._state:
+            self.targets[target.name] = target
+
+    def _fail(self, target: Target, message: str) -> None:
+        """한 번 실패한 장비는 failed로 남는다. DB 쓰기가 안 되면 나중에 다시 쓴다."""
+        with self._state:
+            if target.status == "failed":
+                return
+            target.status = "failed"
+            target.error = message
+            self._persist(target.name, status="failed", error=message)
+
+    def _persist(self, name: str, **fields) -> None:
+        with self._state:
+            try:
+                run_store.update_target(self.run_id, name, **fields)
+                self._unsaved.pop(name, None)
+            except Exception:
+                self._unsaved[name] = {**self._unsaved.get(name, {}), **fields}
+
+    def _flush_unsaved(self) -> None:
+        with self._state:
+            for name, fields in list(self._unsaved.items()):
+                try:
+                    run_store.update_target(self.run_id, name, **fields)
+                    del self._unsaved[name]
+                except Exception:
+                    pass
+
+    def snapshot(self) -> dict:
+        """조회용 상태(메모리 기준)."""
+        with self._state:
+            return {
+                "begun": self.begun,
+                "stopping": self.stopping,
+                "last_error": self.last_error,
+                "targets": {
+                    name: {"status": t.status, "error": t.error, "missing_metrics": list(t.missing)}
+                    for name, t in self.targets.items()
+                },
+            }
+
+    # ---- 시작 ----
+
+    def start(self, devices: list[dict], passwords: dict[int, str], duration_sec: int | None) -> None:
+        self.writer.start()
+        for device in (d for d in devices if d["kind"] == "linux"):
+            self._start_linux(device, passwords.get(device["id"]), duration_sec)
+        for device in (d for d in devices if d["kind"] == "windows"):
+            self._start_windows(device)
+        self._start_self()
+
+    def _start_linux(self, device: dict, password: str | None, duration_sec: int | None) -> None:
+        name = device["name"]
+        target = Target(name=name, device_id=device["id"], kind="linux")
+        self._add_target(target)
+        target.log_file = f"runs/{self.run_id}/{device['id']}-linux.log"
+        run_store.update_target(self.run_id, name, log_file=target.log_file)
+        ssh_target = SshTarget(device["host"], device["port"], device["username"],
+                               key_path=device["key_path"], password=password)
+        collector = self._factories.linux(
+            name, ssh_target, self.run_dir / f"{device['id']}-linux.log",
+            lambda sample, t=target: t.pending.append(sample), self.interval_sec,
+            (duration_sec or DEFAULT_DURATION_SEC) + LINUX_EXTRA_SEC)
+        try:
+            collector.start()
+        except HostKeyError as error:
+            raise RunError(409, {
+                "code": error.code, "message": f"장비 '{name}': {error}",
+                "fingerprint": error.fingerprint, "device": name,
+            }) from None
+        except Exception as error:
+            raise RunError(502, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}") from None
+        target.collector = collector
+        run_store.set_remote_info(self.run_id, name, collector.remote_info or {}, collector.clock_offset_sec)
+
+    def _start_windows(self, device: dict) -> None:
+        name = device["name"]
+        target = Target(name=name, device_id=device["id"], kind="windows")
+        self._add_target(target)
+        target.log_file = f"runs/{self.run_id}/{device['id']}-windows.csv"
+        run_store.update_target(self.run_id, name, log_file=target.log_file)
+        collector = self._factories.windows(
+            name, self.run_dir / f"{device['id']}-windows.csv",
+            lambda sample, n=name: self.writer.put(n, sample), self.interval_sec)
+        try:
+            collector.start()
+        except Exception as error:
+            raise RunError(502, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}") from None
+        target.collector = collector
+
+    def _start_self(self) -> None:
+        """자체 사용량. 실패해도 측정 전체는 실패가 아니다. 그 대상만 failed가 된다."""
+        target = Target(name=SELF_NAME, device_id=None, kind="self")
+        self._add_target(target)
+        try:
+            self._sampler = self._factories.self_usage(
+                lambda sample: self.writer.put(SELF_NAME, sample), self.interval_sec)
+            self._sampler.start()
+        except Exception as error:
+            self._fail(target, f"자체 사용량을 시작하지 못했습니다: {error}")
+
+    def begin(self, started_at: str, end_epoch: float) -> None:
+        """모든 시작이 끝났을 때 부른다. 이때부터 종료를 받는다."""
+        with self._state:
+            self.started_at = started_at
+            self.end_epoch = end_epoch
+            self.begun = True
+        threading.Thread(target=self._watch, name="run-watch", daemon=True).start()
+
+    # ---- 감시 ----
+
+    def _watch(self) -> None:
+        while not self._closed.wait(self._watch_sec):
+            try:
+                self._tick()
+            except Exception as error:
+                with self._state:
+                    self.last_error = f"감시 중 오류: {error}"
+
+    def _tick(self) -> None:
+        self._flush_unsaved()
+        to_stop: list[Target] = []
+        with self._state:
+            for target in self.targets.values():
+                if target.kind == "windows" and target.collector is not None:
+                    if target.status == "running" and target.collector.status == "failed":
+                        self._fail(target, target.collector.error or "수집이 실패했습니다.")
+                    if target.status == "failed" and not target.stopped:
+                        to_stop.append(target)
+                if target.kind == "self" and self._sampler is not None and self._sampler.status == "failed":
+                    self._fail(target, self._sampler.error or "자체 사용량 기록이 실패했습니다.")
+            devices = [t for t in self.targets.values() if t.kind != "self"]
+            all_failed = bool(devices) and all(t.status == "failed" for t in devices)
+            now = self._clock()
+            end_due = self.end_epoch is not None and now >= self.end_epoch
+            retry_due = self._retry_at is not None and now >= self._retry_at
+        for target in to_stop:
+            try:
+                target.collector.stop()
+            except Exception:
+                pass
+            target.stopped = True
+        if not self.finished and (all_failed or end_due or retry_due):
+            self._auto_finish()
+
+    def _auto_finish(self) -> None:
+        with self._state:
+            if self.finished or self._auto_busy or not self.begun:
+                return
+            if self._retry_at is not None and self._clock() < self._retry_at:
+                return
+            self._auto_busy = True
+        threading.Thread(target=self._auto_run, name="run-auto-finish", daemon=True).start()
+
+    def _auto_run(self) -> None:
+        try:
+            self.finish(force=False)
+            self._retry_at = None
+        except (FinishPending, RunStarting):
+            self._retry_at = self._clock() + self._retry_sec
+        except Exception as error:
+            with self._state:
+                self.last_error = f"자동 종료 중 오류: {error}"
+            self._retry_at = self._clock() + self._retry_sec
+        finally:
+            with self._state:
+                self._auto_busy = False
+
+    # ---- 종료 ----
+
+    def finish(self, force: bool) -> str:
+        """측정을 끝낸다. 직접 종료와 자동 종료가 같이 불러도 한 번만 처리한다.
+
+        반환: "done"(방금 끝냈다), "already"(이미 끝나 있었다).
+        처리하지 못한 것이 있으면 FinishPending, 시작 중이면 RunStarting을 올린다.
+        """
+        with self._finish_lock:
+            with self._state:
+                if self.finished:
+                    return "already"
+                if not self.begun:
+                    raise RunStarting()
+                self.stopping = True
+                if self.ended_at is None:
+                    self.ended_at = now_text()
+            self._stop_windows()
+            self._stop_self()
+            if not self._writer_closed:
+                self.writer.close()
+                self._writer_closed = True
+            failures: list[str] = []
+            for target in [t for t in self.targets.values() if t.kind == "linux"]:
+                try:
+                    self._finish_linux(target, force)
+                except FinishPending as error:
+                    failures.append(str(error))  # 한 대가 실패해도 나머지는 계속 처리한다
+            if failures:
+                with self._state:
+                    self.last_error = "; ".join(failures)
+                raise FinishPending(self.last_error)
+            self._finalize()
+            return "done"
+
+    def _stop_windows(self) -> None:
+        for target in [t for t in self.targets.values() if t.kind == "windows"]:
+            if target.stopped or target.collector is None:
+                continue
+            try:
+                target.collector.stop()
+            except Exception as error:
+                self._fail(target, f"수집을 멈추지 못했습니다: {error}")
+            target.stopped = True
+            with self._state:
+                if target.collector.status == "failed" and target.status == "running":
+                    self._fail(target, target.collector.error or "수집이 실패했습니다.")
+
+    def _stop_self(self) -> None:
+        target = self.targets.get(SELF_NAME)
+        if self._sampler is None or self._self_stopped or target is None:
+            return
+        try:
+            self._sampler.stop()
+        except Exception as error:
+            self._fail(target, f"자체 사용량 기록을 멈추지 못했습니다: {error}")
+        self._self_stopped = True
+        with self._state:
+            if self._sampler.status == "failed" and target.status == "running":
+                self._fail(target, self._sampler.error or "자체 사용량 기록이 실패했습니다.")
+
+    def _finish_linux(self, target: Target, force: bool) -> None:
+        if target.done:
+            return
+        if not target.fetched:
+            try:
+                target.collector.stop()
+            except Exception as error:
+                if force:
+                    remote = target.collector.remote_info or {}
+                    self._fail(target, f"{error} 서버의 PID {remote.get('pid')}, 로그 "
+                                       f"{remote.get('path')}를 직접 정리하세요.")
+                    target.done = True
+                    return
+                raise FinishPending(f"장비 '{target.name}': {error}") from None
+            target.fetched = True
+            with self._state:
+                target.missing = list(target.collector.missing_metrics())
+                if target.collector.status == "failed":
+                    self._fail(target, target.collector.error or "수집이 실패했습니다.")
+        # 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함). 원본 로그는 그대로 둔다.
+        keep = [(target.name, s) for s in target.pending if self.started_at <= s.time <= self.ended_at]
+        if keep:
+            try:
+                run_store.save_samples(self.run_id, keep)
+            except Exception as error:
+                raise FinishPending(f"장비 '{target.name}': 값을 저장하지 못했습니다: {error}") from None
+            with self._state:
+                target.stored += len(keep)
+        with self._state:
+            target.pending = []
+        target.done = True
+
+    def _finalize(self) -> None:
+        with self._state:
+            device_failed = False
+            for target in self.targets.values():
+                if target.status == "running":
+                    if target.stored == 0:
+                        self._fail(target, "측정값이 없습니다.")
+                    else:
+                        target.status = "completed"
+                        self._persist(target.name, status="completed")
+                if target.kind != "self" and target.status == "failed":
+                    device_failed = True
+                self._persist(target.name, missing_metrics=list(target.missing))
+            self._flush_unsaved()
+            if self._unsaved:
+                self.last_error = "측정 기록을 DB에 쓰지 못했습니다. 다시 종료하세요."
+                raise FinishPending(self.last_error)
+            run_status = "failed" if device_failed else "completed"
+            try:
+                run_store.update_run(self.run_id, status=run_status, ended_at=self.ended_at)
+            except Exception as error:
+                self.last_error = f"측정 기록을 DB에 쓰지 못했습니다: {error}"
+                raise FinishPending(self.last_error) from None
+            self.finished = True
+            self.stopping = False
+            self.last_error = None
+            for target in self.targets.values():
+                target.collector = None  # 비밀번호를 가진 객체의 참조를 없앤다
+                target.pending = []
+            self._sampler = None
+            self._closed.set()
+        self._on_done(self.run_id)
+
+    # ---- 시작 실패 정리 ----
+
+    def abort(self) -> list[str]:
+        """시작한 것을 모두 멈춘다. 각 단계가 실패해도 나머지를 계속하고, 못 한 것을 돌려준다."""
+        leftovers: list[str] = []
+        self._closed.set()
+        if self._sampler is not None and not self._self_stopped:
+            try:
+                self._sampler.stop()
+            except Exception as error:
+                leftovers.append(f"자체 사용량 기록: {error}")
+        for target in self.targets.values():
+            if target.collector is None:
+                continue
+            try:
+                target.collector.stop()
+            except Exception as error:
+                remote = getattr(target.collector, "remote_info", None) or {}
+                note = f" 서버의 PID {remote.get('pid')}, 로그 {remote.get('path')}를 직접 정리하세요." \
+                    if remote else ""
+                leftovers.append(f"장비 '{target.name}': {error}{note}")
+        try:
+            self.writer.close()
+        except Exception as error:
+            leftovers.append(f"값 저장 스레드를 닫지 못했습니다: {error}")
+        return leftovers

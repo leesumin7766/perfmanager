@@ -2,7 +2,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import Path
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
 # SQLite INTEGER 범위를 넘는 값은 조회 전에 거른다.
 Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
@@ -62,6 +62,13 @@ class ProjectOut(BaseModel):
 class DeviceCreate(InputModel):
     name: Name
     kind: Literal["windows", "linux"]
+
+    @field_validator("name")
+    @classmethod
+    def not_reserved(cls, value: str) -> str:
+        if value.casefold() == "perfmanager":
+            raise ValueError("이 이름은 자체 사용량 기록에 쓰이므로 사용할 수 없습니다.")
+        return value
     host: OptionalText = None
     port: Annotated[int, Field(ge=1, le=65535)] | None = None
     username: OptionalText = None
@@ -105,3 +112,23 @@ class DeviceCheckOut(BaseModel):
     mem_total_bytes: int
     missing_metrics: list[str]
     clock_offset_sec: float | None = None  # Linux만 돌려준다
+
+
+class RunCreate(InputModel):
+    name: Name
+    device_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(min_length=1)
+    interval_sec: Annotated[StrictInt, Field(ge=1, le=60)] = 1
+    duration_sec: Annotated[StrictInt, Field(ge=1, le=86400)] | None = None
+    passwords: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def check_run(self):
+        if len(set(self.device_ids)) != len(self.device_ids):
+            raise ValueError("같은 장비를 두 번 고를 수 없습니다.")
+        if self.duration_sec is not None and self.duration_sec < self.interval_sec:
+            raise ValueError("측정 시간은 측정 간격보다 작을 수 없습니다.")
+        return self
+
+
+class RunStop(InputModel):
+    force: StrictBool = False
