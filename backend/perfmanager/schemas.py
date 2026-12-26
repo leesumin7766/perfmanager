@@ -93,3 +93,9 @@ class DeviceOut(BaseModel):
     key_path: str | None
     mem_total_bytes: int | None
     created_at: str
+
+
+class DeviceCheckOut(BaseModel):
+    ok: bool
+    mem_total_bytes: int
+    missing_metrics: list[str]

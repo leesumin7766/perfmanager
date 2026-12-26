@@ -3,7 +3,8 @@ import sqlite3
 from fastapi import APIRouter, HTTPException
 
 from ..db import Conn, now_text
-from ..schemas import DeviceCreate, DeviceOut, Id
+from ..collectors.windows import CHECK_TIMEOUT_SEC, CollectError, read_once
+from ..schemas import DeviceCheckOut, DeviceCreate, DeviceOut, Id
 from .projects import get_project_or_404
 
 router = APIRouter(prefix="/api")
@@ -42,3 +43,19 @@ def delete_device(device_id: Id, conn: Conn) -> None:
         cursor = conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
     if cursor.rowcount == 0:
         raise HTTPException(404, "장비를 찾을 수 없습니다.")
+
+
+@router.post("/devices/{device_id}/check", response_model=DeviceCheckOut)
+def check_device(device_id: Id, conn: Conn):
+    row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "장비를 찾을 수 없습니다.")
+    if row["kind"] == "linux":
+        raise HTTPException(501, "Linux 연결 확인은 아직 지원하지 않습니다.")
+    try:
+        total, missing = read_once(row["name"], CHECK_TIMEOUT_SEC)
+    except CollectError as error:
+        raise HTTPException(502, str(error)) from None
+    with conn:
+        conn.execute("UPDATE devices SET mem_total_bytes = ? WHERE id = ?", (total, device_id))
+    return {"ok": True, "mem_total_bytes": total, "missing_metrics": missing}
