@@ -59,6 +59,8 @@ def test_samples_are_ordered_by_time_and_after_filters(env):
     app, client, fakes = env
     run_id = _finished_run(client, [("내 PC", "windows")])
     client.post(f"/api/runs/{run_id}/stop", json={})
+    with closing(connect()) as conn, conn:  # 수집기가 낸 실제 시각의 값을 지우고, 이 테스트의 값만 남긴다
+        conn.execute("DELETE FROM samples WHERE run_id = ?", (run_id,))
     run_store.save_samples(run_id, [
         ("내 PC", _sample("2026-12-26 10:00:03", "cpu_percent", 3.0)),
         ("내 PC", _sample("2026-12-26 10:00:01", "cpu_percent", 1.0)),

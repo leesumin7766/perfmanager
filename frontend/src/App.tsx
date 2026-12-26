@@ -1,24 +1,29 @@
-import { useEffect, useState } from 'react'
-
-const MESSAGES = {
-  checking: '서버 확인 중',
-  connected: '서버 연결됨',
-  failed: '서버에 연결할 수 없음',
-}
+import { Shell } from './components/Shell'
+import { useRoute } from './hooks'
+import { ComparePage } from './pages/ComparePage'
+import { NotFoundPage } from './pages/NotFoundPage'
+import { RunPage } from './pages/RunPage'
+import { ProjectPage } from './pages/ProjectPage'
+import { ProjectsPage } from './pages/ProjectsPage'
 
 export default function App() {
-  const [status, setStatus] = useState<keyof typeof MESSAGES>('checking')
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then((response) => setStatus(response.ok ? 'connected' : 'failed'))
-      .catch(() => setStatus('failed'))
-  }, [])
-
-  return (
-    <main>
-      <h1>perfmanager</h1>
-      <p role="status">{MESSAGES[status]}</p>
-    </main>
-  )
+  const route = useRoute()
+  let page
+  switch (route.name) {
+    case 'home':
+      page = <ProjectsPage />
+      break
+    case 'project':
+      page = <ProjectPage key={route.id} id={route.id} />
+      break
+    case 'run':
+      page = <RunPage key={route.id} id={route.id} />
+      break
+    case 'compare':
+      page = <ComparePage id={route.id} base={route.base} other={route.other} />
+      break
+    default:
+      page = <NotFoundPage />
+  }
+  return <Shell>{page}</Shell>
 }

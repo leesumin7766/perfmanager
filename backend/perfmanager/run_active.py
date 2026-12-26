@@ -293,6 +293,7 @@ class ActiveRun:
                 if not self.begun:
                     raise RunStarting()
                 self.stopping = True
+                self.last_error = None  # 다시 처리하는 동안에는 이전 실패 문구를 보이지 않는다
                 if self.ended_at is None:
                     self.ended_at = now_text()
             self._stop_windows()

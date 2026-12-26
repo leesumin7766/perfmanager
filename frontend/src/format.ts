@@ -1,0 +1,168 @@
+// 표시 형식. 계산은 여기나 series.ts에서 하고, 화면 코드에서는 하지 않는다.
+
+
+const UNITS = ['B', 'KB', 'MB', 'GB']
+
+// 사용률: 소수점 한 자리와 %. 값이 없으면 -
+export function formatPercent(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return '-'
+  }
+  return `${value.toFixed(1)}%`
+}
+
+// 바이트: 1024 단위, 소수점 한 자리. suffix는 '/s' 같은 뒤에 붙일 말
+export function formatBytes(value: number | null | undefined, suffix = ''): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return '-'
+  }
+  let scaled = value
+  let index = 0
+  while (Math.abs(scaled) >= 1024 && index < UNITS.length - 1) {
+    scaled /= 1024
+    index += 1
+  }
+  return `${scaled.toFixed(1)} ${UNITS[index]}${suffix}`
+}
+
+export function formatRate(value: number | null | undefined): string {
+  return formatBytes(value, '/s')
+}
+
+// 길이: "1시간 2분 3초" 형식. 0이면 "0초"
+export function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const rest = seconds % 60
+  const parts: string[] = []
+  if (hours > 0) {
+    parts.push(`${hours}시간`)
+  }
+  if (hours > 0 || minutes > 0) {
+    parts.push(`${minutes}분`)
+  }
+  parts.push(`${rest}초`)
+  return parts.join(' ')
+}
+
+// 시각 문자열 "YYYY-MM-DD HH:MM:SS"는 그대로 보여 준다. 없으면 -
+export function formatTime(value: string | null | undefined): string {
+  return value ? value : '-'
+}
+
+// 측정 상태: 색만으로 구분하지 않도록 글자를 쓴다.
+export function statusLabel(status: string): string {
+  switch (status) {
+    case 'running':
+      return '측정 중'
+    case 'completed':
+      return '완료'
+    case 'failed':
+      return '실패'
+    default:
+      return status
+  }
+}
+
+export function dashIfEmpty(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === '') {
+    return '-'
+  }
+  return String(value)
+}
+
+// "YYYY-MM-DD HH:MM:SS"를 PC 현지 시각으로 읽는다. 잘못된 형식이면 null
+export function parseLocalTime(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(value)
+  if (!match) {
+    return null
+  }
+  const [, year, month, day, hour, minute, second] = match
+  return new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second))
+}
+
+// 측정하지 못한 항목을 코드 대신 한국어로 보여 준다.
+const METRIC_LABELS: Record<string, string> = {
+  cpu_percent: 'CPU 사용률',
+  mem_percent: '메모리 사용률',
+  disk_read_bytes_per_sec: '디스크 읽기',
+  disk_write_bytes_per_sec: '디스크 쓰기',
+  net_recv_bytes_per_sec: '네트워크 수신',
+  net_sent_bytes_per_sec: '네트워크 송신',
+}
+
+export function metricLabel(metric: string): string {
+  return METRIC_LABELS[metric] ?? metric
+}
+
+// 장비 이름 옆에 붙이는 종류. perfmanager 자체 사용량은 따로 적는다.
+export function targetLabel(target: { name: string; kind: string }): string {
+  if (target.kind === 'self') {
+    return 'perfmanager 자체 사용량'
+  }
+  return target.kind === 'windows' ? `${target.name} (Windows)` : `${target.name} (Linux)`
+}
+
+// 통계 값의 표시 형식. 값이 없으면 -
+export function formatMetricValue(metric: string, value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return '-'
+  }
+  if (metric.endsWith('_percent')) {
+    return formatPercent(value)
+  }
+  if (metric.endsWith('_bytes_per_sec')) {
+    return formatRate(value)
+  }
+  return String(value)
+}
+
+// 차이: 사용률은 %p, 바이트는 단위를 맞춘다. 반올림하면 0이 되는 값에는 부호를 붙이지 않는다.
+// 입력은 반올림 전 값이다.
+export function formatDiff(metric: string, diff: number | null): string {
+  if (diff === null || Number.isNaN(diff)) {
+    return '-'
+  }
+  if (metric.endsWith('_percent')) {
+    const rounded = Number(diff.toFixed(1))
+    const sign = rounded > 0 ? '+' : rounded < 0 ? '-' : ''
+    return `${sign}${Math.abs(rounded).toFixed(1)}%p`
+  }
+  const text = formatRate(Math.abs(diff))
+  if (text === formatRate(0)) {
+    return text
+  }
+  return `${diff > 0 ? '+' : '-'}${text}`
+}
+
+// 증감률: 소수점 한 자리와 %. 기준이 0이면 -
+export function formatPercentChange(percent: number | null): string {
+  if (percent === null || Number.isNaN(percent)) {
+    return '-'
+  }
+  const rounded = Number(percent.toFixed(1))
+  const sign = rounded > 0 ? '+' : rounded < 0 ? '-' : ''
+  return `${sign}${Math.abs(rounded).toFixed(1)}%`
+}
+
+// 가로축 눈금용 짧은 경과 시간. 0인 앞뒤 단위는 뺀다: "0초", "30초", "1분 30초", "2시간", "2시간 30분".
+// 마우스를 올렸을 때의 값은 formatDuration을 쓴다.
+export function formatElapsedTick(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(totalSeconds))
+  const units = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
+  const labels = ['시간', '분', '초']
+  const first = units.findIndex((value) => value > 0)
+  if (first < 0) {
+    return '0초'
+  }
+  let last = units.length - 1
+  while (units[last] === 0) {
+    last -= 1
+  }
+  const parts: string[] = []
+  for (let index = first; index <= last; index += 1) {
+    parts.push(`${units[index]}${labels[index]}`)
+  }
+  return parts.join(' ')
+}

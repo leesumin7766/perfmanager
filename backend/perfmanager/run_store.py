@@ -2,8 +2,10 @@
 
 import json
 import queue
+import shutil
 import threading
 import time
+from pathlib import Path
 from collections import Counter
 from collections.abc import Callable
 from contextlib import closing
@@ -16,14 +18,39 @@ _STOP = object()
 FLUSH_SEC = 1.0
 
 
+def next_run_id(runs_dir: Path) -> int:
+    """새 측정 번호: DB의 가장 큰 번호와 runs 폴더의 가장 큰 숫자 폴더보다 크다.
+
+    프로젝트를 지우면 SQLite가 번호를 다시 쓰므로, 폴더 이름까지 봐야 옛 폴더와 겹치지 않는다.
+    """
+    with closing(connect()) as conn:
+        largest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
+    if runs_dir.is_dir():
+        for child in runs_dir.iterdir():
+            if child.is_dir() and child.name.isdigit():
+                largest = max(largest, int(child.name))
+    return largest + 1
+
+
+def remove_run_folders(run_ids: list[int], runs_dir: Path) -> None:
+    """지운 측정의 폴더만 지운다. 지우지 못해도 호출한 쪽의 삭제는 성공이다."""
+    for run_id in run_ids:
+        path = runs_dir / str(run_id)
+        try:
+            if path.is_dir():
+                shutil.rmtree(path)
+        except OSError:
+            pass  # 못 지운 폴더는 번호가 겹치지 않으므로 다음 측정에 영향이 없다
+
+
 def insert_run(name: str, project_id: int, interval_sec: int, duration_sec: int | None,
-               started_at: str, targets: list[tuple]) -> int:
+               started_at: str, targets: list[tuple], run_id: int | None = None) -> int:
     """측정과 장비 기록을 한 트랜잭션으로 남긴다. targets: (device_id, name, kind)."""
     with closing(connect()) as conn, conn:
         cursor = conn.execute(
-            "INSERT INTO runs (project_id, name, interval_sec, duration_sec, status, started_at)"
-            " VALUES (?, ?, ?, ?, 'running', ?)",
-            (project_id, name, interval_sec, duration_sec, started_at),
+            "INSERT INTO runs (id, project_id, name, interval_sec, duration_sec, status, started_at)"
+            " VALUES (?, ?, ?, ?, ?, 'running', ?)",
+            (run_id, project_id, name, interval_sec, duration_sec, started_at),
         )
         run_id = cursor.lastrowid
         for device_id, target_name, kind in targets:

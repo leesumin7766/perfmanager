@@ -34,6 +34,14 @@ def list_runs(project_id: Id, conn: Conn):
     return [dict(row) for row in rows]
 
 
+@router.get("/runs/active")
+def get_active_run(runs: RunManager = Depends(get_manager)):
+    """진행 중인 측정 정보. 없으면 null이다. /runs/{run_id}보다 먼저 등록해야 한다."""
+    with closing(connect()) as conn:
+        row = conn.execute("SELECT id FROM runs WHERE status = 'running' ORDER BY id DESC LIMIT 1").fetchone()
+    return get_run_info(row["id"], runs) if row else None
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: Id, runs: RunManager = Depends(get_manager)):
     try:

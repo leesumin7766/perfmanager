@@ -114,6 +114,28 @@ def test_linux_fetch_failure_is_502_running_then_retry_completes(env):
     assert _count(run_id, "DB 서버") == linux.deliver
 
 
+def test_retry_clears_last_error_while_stopping(env):
+    app, client, fakes, clock = env
+    project, ids = _project(client, [("DB 서버", "linux")])
+    run_id = _start(client, project, [ids["DB 서버"]])
+    linux = fakes.by_name("DB 서버")[0]
+    linux.stop_errors = [CollectError("서버가 응답하지 않습니다.")]
+    assert client.post(f"/api/runs/{run_id}/stop", json={}).status_code == 502
+    info = client.get(f"/api/runs/{run_id}").json()
+    assert info["stopping"] is True and info["last_error"]  # 실패 뒤에는 문구가 남는다
+    linux.delay = 1.0  # 다시 종료하는 동안 확인할 수 있게 지연시킨다
+    stopper = threading.Thread(target=lambda: client.post(f"/api/runs/{run_id}/stop", json={}))
+    stopper.start()
+    try:
+        assert _wait_for(lambda: linux.stops == 2, 5)
+        info = client.get(f"/api/runs/{run_id}").json()
+        assert info["stopping"] is True
+        assert info["last_error"] is None
+    finally:
+        stopper.join()
+    assert client.get(f"/api/runs/{run_id}").json()["status"] == "completed"
+
+
 def test_force_gives_failed_with_pid_and_path(env):
     app, client, fakes, clock = env
     project, ids = _project(client, [("DB 서버", "linux")])

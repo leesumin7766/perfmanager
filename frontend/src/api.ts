@@ -1,0 +1,223 @@
+// 서버 요청과 응답 형식. 비밀번호는 요청 본문에만 실리고 여기서 저장하지 않는다.
+
+export const CONNECTION_LOST = '서버에 연결할 수 없습니다. perfmanager가 켜져 있는지 확인하세요.'
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly detail: unknown
+
+  constructor(status: number, message: string, detail: unknown) {
+    super(message)
+    this.status = status
+    this.detail = detail
+  }
+}
+
+export type Project = {
+  id: number
+  name: string
+  start_date: string | null
+  end_date: string | null
+  created_at: string
+}
+
+export type Device = {
+  id: number
+  project_id: number
+  name: string
+  kind: 'windows' | 'linux'
+  host: string | null
+  port: number | null
+  username: string | null
+  key_path: string | null
+  mem_total_bytes: number | null
+  created_at: string
+}
+
+export type DeviceCreate = {
+  name: string
+  kind: 'windows' | 'linux'
+  host?: string
+  port?: number
+  username?: string
+  key_path?: string
+}
+
+export type CheckResult = {
+  ok: boolean
+  mem_total_bytes: number
+  missing_metrics: string[]
+  clock_offset_sec?: number
+}
+
+export type CheckBody = {
+  password?: string
+  accept_host_key?: string
+}
+
+// 서버의 detail은 문자열, 목록([{loc, msg, type}]), 객체({code, message, ...}) 세 가지다.
+// 모두 한국어 문장으로 바꾼다. 객체나 [object Object]가 화면에 나오면 안 된다.
+const FIELD_LABELS: Record<string, string> = {
+  name: '이름',
+  kind: '종류',
+  host: '호스트',
+  port: '포트',
+  username: '사용자 이름',
+  key_path: 'SSH 키 파일 경로',
+  start_date: '시작일',
+  end_date: '종료일',
+  device_ids: '장비',
+  interval_sec: '측정 간격',
+  duration_sec: '측정 시간',
+  passwords: '비밀번호',
+  password: '비밀번호',
+  accept_host_key: '서버 지문',
+  force: '강제 종료',
+}
+
+export function detailMessage(detail: unknown): string {
+  if (typeof detail === 'string') {
+    return detail
+  }
+  if (Array.isArray(detail)) {
+    const lines = detail
+      .map((item) => {
+        if (!item || typeof item !== 'object' || !('msg' in item)) {
+          return ''
+        }
+        const message = String(item.msg)
+        const loc = 'loc' in item && Array.isArray(item.loc) ? item.loc : []
+        const field = loc.length > 0 ? String(loc[loc.length - 1]) : ''
+        const label = FIELD_LABELS[field]
+        return label ? `${label}: ${message}` : message
+      })
+      .filter((line) => line !== '')
+    return lines.length > 0 ? lines.join('\n') : '입력값을 확인하세요.'
+  }
+  if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
+    return detail.message
+  }
+  return '요청을 처리하지 못했습니다.'
+}
+
+// 연결 상태를 화면에 알리기 위한 구독. 요청이 연결되면 true, 안 되면 false를 보낸다.
+type ConnectionListener = (online: boolean) => void
+const connectionListeners = new Set<ConnectionListener>()
+
+export function subscribeConnection(listener: ConnectionListener): () => void {
+  connectionListeners.add(listener)
+  return () => {
+    connectionListeners.delete(listener)
+  }
+}
+
+function reportConnection(online: boolean): void {
+  connectionListeners.forEach((listener) => listener(online))
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(path, {
+      method,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    })
+  } catch (caught) {
+    if (signal?.aborted) {
+      throw caught // 화면을 떠나 취소한 요청은 연결 문제가 아니다
+    }
+    reportConnection(false)
+    throw new ApiError(0, CONNECTION_LOST, null)
+  }
+  reportConnection(true)
+  const text = await response.text()
+  let data: unknown = null
+  if (text !== '') {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+  }
+  if (!response.ok) {
+    const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
+    throw new ApiError(response.status, detailMessage(detail), detail)
+  }
+  return data as T
+}
+
+export type RunSummary = {
+  id: number
+  project_id: number
+  name: string
+  status: string
+  started_at: string | null
+  ended_at: string | null
+  interval_sec: number
+  duration_sec: number | null
+}
+
+export type RunTarget = {
+  name: string
+  device_id: number | null
+  kind: 'windows' | 'linux' | 'self'
+  status: 'running' | 'completed' | 'failed'
+  error: string | null
+  log_file: string | null
+  missing_metrics: string[]
+  clock_offset_sec: number | null
+}
+
+export type RunInfo = RunSummary & {
+  stopping: boolean
+  last_error: string | null
+  targets: RunTarget[]
+}
+
+export type RunCreate = {
+  name: string
+  device_ids: number[]
+  interval_sec: number
+  duration_sec?: number
+  passwords?: Record<string, string>
+}
+
+export type SamplePoint = { time: string; value: number }
+
+export type SampleList = { target: string; metric: string; samples: SamplePoint[] }
+
+export type MetricSummary = { count: number; avg: number; max: number; p95: number }
+export type RunStats = {
+  run_id: number
+  targets: { name: string; metrics: Record<string, MetricSummary>; gaps: { start: string; end: string; seconds: number }[] }[]
+}
+
+export const api = {
+  health: () => request<{ status: string }>('GET', '/api/health'),
+  activeRun: () => request<RunInfo | null>('GET', '/api/runs/active'),
+  listRuns: (projectId: number) => request<RunSummary[]>('GET', `/api/projects/${projectId}/runs`),
+  createRun: (projectId: number, body: RunCreate) => request<RunInfo>('POST', `/api/projects/${projectId}/runs`, body),
+  getRun: (id: number, signal?: AbortSignal) => request<RunInfo>('GET', `/api/runs/${id}`, undefined, signal),
+  getStats: (runId: number, signal?: AbortSignal) => request<RunStats>('GET', `/api/runs/${runId}/stats`, undefined, signal),
+  stopRun: (id: number, force: boolean) => request<RunInfo>('POST', `/api/runs/${id}/stop`, { force }),
+  getSamples: (runId: number, target: string, metric: string, after?: string, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ target, metric })
+    if (after !== undefined) {
+      query.set('after', after)
+    }
+    return request<SampleList>('GET', `/api/runs/${runId}/samples?${query.toString()}`, undefined, signal)
+  },
+  listProjects: () => request<Project[]>('GET', '/api/projects'),
+  createProject: (body: { name: string; start_date?: string; end_date?: string }) =>
+    request<Project>('POST', '/api/projects', body),
+  deleteProject: (id: number) => request<null>('DELETE', `/api/projects/${id}`),
+  getProject: (id: number) => request<Project>('GET', `/api/projects/${id}`),
+  listDevices: (projectId: number, signal?: AbortSignal) =>
+    request<Device[]>('GET', `/api/projects/${projectId}/devices`, undefined, signal),
+  createDevice: (projectId: number, body: DeviceCreate) =>
+    request<Device>('POST', `/api/projects/${projectId}/devices`, body),
+  deleteDevice: (id: number) => request<null>('DELETE', `/api/devices/${id}`),
+  checkDevice: (id: number, body: CheckBody) => request<CheckResult>('POST', `/api/devices/${id}/check`, body),
+}

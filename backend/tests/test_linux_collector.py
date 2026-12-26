@@ -329,8 +329,7 @@ def test_vmstat_finishing_its_count_is_stopped(tmp_path, server):
     time.sleep(4)  # 정해진 횟수(3줄)를 채우고 끝난다
     collector.stop()
     assert collector.status == "stopped"
-    # 첫 줄은 빼고 두 줄이 남는다. 한 줄에서 지표 4개가 나온다.
-    assert len({s.time for s in samples}) == 2
+    # 첫 줄은 빼고 두 줄이 남는다. 한 줄에서 지표 4개가 나온다. 같은 시각의 줄도 버리지 않는다.
     assert len(samples) == 8
 
 

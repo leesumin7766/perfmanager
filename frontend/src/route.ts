@@ -1,0 +1,65 @@
+// 주소는 #/... 형식이다. 새로 고침과 뒤로 가기가 되도록 상태를 주소에 둔다.
+
+export type Route =
+  | { name: 'home' }
+  | { name: 'project'; id: number }
+  | { name: 'run'; id: number }
+  | { name: 'compare'; id: number; base: number | null; other: number | null }
+  | { name: 'notFound' }
+
+function positiveInt(text: string | null | undefined): number | null {
+  if (text === null || text === undefined || !/^[1-9][0-9]*$/.test(text)) {
+    return null
+  }
+  return Number(text)
+}
+
+export function parseRoute(hash: string): Route {
+  const body = hash.startsWith('#') ? hash.slice(1) : hash
+  const [pathPart, queryPart = ''] = body.split('?')
+  const segments = pathPart.split('/').filter((segment) => segment !== '')
+  if (segments.length === 0) {
+    return { name: 'home' }
+  }
+  if (segments[0] === 'projects' && segments.length === 2) {
+    const id = positiveInt(segments[1])
+    return id === null ? { name: 'notFound' } : { name: 'project', id }
+  }
+  if (segments[0] === 'projects' && segments.length === 3 && segments[2] === 'compare') {
+    const id = positiveInt(segments[1])
+    if (id === null) {
+      return { name: 'notFound' }
+    }
+    const query = new URLSearchParams(queryPart)
+    return { name: 'compare', id, base: positiveInt(query.get('base')), other: positiveInt(query.get('other')) }
+  }
+  if (segments[0] === 'runs' && segments.length === 2) {
+    const id = positiveInt(segments[1])
+    return id === null ? { name: 'notFound' } : { name: 'run', id }
+  }
+  return { name: 'notFound' }
+}
+
+export function routeHref(route: Route): string {
+  switch (route.name) {
+    case 'home':
+      return '#/'
+    case 'project':
+      return `#/projects/${route.id}`
+    case 'run':
+      return `#/runs/${route.id}`
+    case 'compare': {
+      const query = new URLSearchParams()
+      if (route.base !== null) {
+        query.set('base', String(route.base))
+      }
+      if (route.other !== null) {
+        query.set('other', String(route.other))
+      }
+      const text = query.toString()
+      return `#/projects/${route.id}/compare${text ? `?${text}` : ''}`
+    }
+    case 'notFound':
+      return '#/missing'
+  }
+}

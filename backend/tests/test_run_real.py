@@ -107,6 +107,6 @@ def test_real_windows_linux_self_run_matches_raw_logs(tmp_path):
 
 def _tasklist():
     import subprocess
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq typeperf.exe", "/NH"],
-                         capture_output=True, text=True).stdout
-    return None, out.count("typeperf.exe")
+    # tasklist 출력은 콘솔 코드 페이지다. PYTHONUTF8=1에서도 읽히도록 bytes로 비교한다.
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq typeperf.exe", "/NH"], capture_output=True).stdout
+    return None, out.count(b"typeperf.exe")

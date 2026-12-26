@@ -6,6 +6,7 @@ import shutil
 import threading
 import time
 from contextlib import closing
+from pathlib import Path
 
 from . import run_store
 from .config import data_dir
@@ -67,18 +68,19 @@ class RunManager:
             if self._active or self._db_has_running_run():
                 raise RunError(409, "이미 진행 중인 측정이 있습니다.")
             targets = [(d["id"], d["name"], d["kind"]) for d in devices] + [(None, SELF_TARGET, "self")]
+            run_id, run_dir = self._reserve_run_folder()
             try:
-                run_id = run_store.insert_run(
-                    body.name, project_id, body.interval_sec, body.duration_sec, now_text(), targets)
+                run_store.insert_run(
+                    body.name, project_id, body.interval_sec, body.duration_sec, now_text(), targets,
+                    run_id=run_id)
             except Exception as error:
+                shutil.rmtree(run_dir, ignore_errors=True)  # 방금 만든 폴더만 지운다
                 raise RunError(502, f"측정 기록을 만들지 못했습니다: {error}") from None
-            run_dir = data_dir() / "runs" / str(run_id)
             run = ActiveRun(run_id, run_dir, self.factories, body.interval_sec, clock=self.clock,
                             watch_sec=self.watch_sec, retry_sec=self.retry_sec, on_done=self._forget)
             self._active[run_id] = run
         try:
             try:
-                run_dir.mkdir(parents=True, exist_ok=True)
                 ordered = sorted(devices, key=lambda d: d["kind"] != "linux")  # Linux를 먼저 시작한다
                 run.start(ordered, passwords, body.duration_sec)
                 started_at = now_text()
@@ -91,6 +93,22 @@ class RunManager:
             raise _with_leftovers(error, self._cleanup(run, run_id, run_dir)) from None
         run.begin(started_at, self.clock() + (body.duration_sec or DEFAULT_DURATION_SEC))
         return get_run_info(run_id, self)
+
+    def _reserve_run_folder(self) -> tuple[int, Path]:
+        """새 측정 번호를 정하고 그 폴더를 새로 만든다. 이미 있으면 다음 번호를 쓴다."""
+        runs_dir = data_dir() / "runs"
+        try:
+            runs_dir.mkdir(parents=True, exist_ok=True)
+            candidate = run_store.next_run_id(runs_dir)
+            while True:
+                path = runs_dir / str(candidate)
+                try:
+                    path.mkdir()
+                    return candidate, path
+                except FileExistsError:
+                    candidate += 1
+        except OSError as error:
+            raise RunError(502, f"측정을 시작하지 못했습니다: 측정 폴더를 만들지 못했습니다: {error}") from None
 
     def _cleanup(self, run: ActiveRun, run_id: int, run_dir) -> list[str]:
         """시작 실패 뒤 정리. 한 단계가 실패해도 나머지를 모두 한다."""
