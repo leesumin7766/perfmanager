@@ -1,0 +1,413 @@
+"""엑셀 저장: 끝난 측정 하나를 .xlsx 파일 하나로 만든다.
+
+- 값은 장비마다 짧게 읽고(읽기가 끝나면 연결을 닫는다), 그 뒤에 파일에 쓴다.
+  파일을 쓰는 동안에는 DB 읽기 연결을 열어 두지 않는다.
+- 통계와 측정 공백은 stats.py의 계산을 그대로 쓴다. 여기서 다시 계산하지 않는다.
+- 파일은 메모리에 만들고, 임시 파일은 전용 임시 폴더에 두어 성공해도 실패해도 지운다.
+"""
+
+import io
+import json
+import re
+import tempfile
+from contextlib import closing
+from urllib.parse import quote
+
+import xlsxwriter
+
+from .db import connect
+from .stats import build_stats, parse_time
+
+EXPORT_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+NOT_FOUND = "측정을 찾을 수 없습니다."
+RUNNING = "진행 중인 측정은 저장할 수 없습니다. 끝난 뒤에 다시 시도하세요."
+FALLBACK_NAME = "perfmanager.xlsx"
+NAME_LIMIT = 50  # 파일 이름에 쓰는 프로젝트와 측정 이름의 글자 수
+SHEET_LIMIT = 31  # 엑셀 시트 이름의 최대 길이(UTF-16 기준)
+
+METRIC_LABELS = {
+    "cpu_percent": "CPU 사용률",
+    "mem_percent": "메모리 사용률",
+    "disk_read_bytes_per_sec": "디스크 읽기",
+    "disk_write_bytes_per_sec": "디스크 쓰기",
+    "net_recv_bytes_per_sec": "네트워크 수신",
+    "net_sent_bytes_per_sec": "네트워크 송신",
+}
+WINDOWS_METRICS = [
+    "cpu_percent", "mem_percent", "disk_read_bytes_per_sec", "disk_write_bytes_per_sec",
+    "net_recv_bytes_per_sec", "net_sent_bytes_per_sec",
+]
+LINUX_METRICS = ["cpu_percent", "mem_percent", "disk_read_bytes_per_sec", "disk_write_bytes_per_sec"]
+SELF_METRICS = ["cpu_percent", "mem_percent"]
+STATUS_LABELS = {"running": "측정 중", "completed": "완료", "failed": "실패"}
+KIND_LABELS = {"windows": "Windows", "linux": "Linux", "self": "perfmanager 자체 사용량"}
+STATS_KEYS = ("avg", "max", "p95", "count")
+
+_FORBIDDEN_FILE_CHARS = set('<>:"/\\|?*')
+# XML 1.0에 쓸 수 없는 글자(제어 문자, U+FFFE, U+FFFF, 짝 없는 서로게이트). 들어가면 파일이 깨진다.
+_XML_INVALID = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+_FORBIDDEN_SHEET_CHARS = set("[]:*?/\\")
+
+
+class ExportError(Exception):
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def metrics_for(kind: str) -> list[str]:
+    if kind == "windows":
+        return WINDOWS_METRICS
+    return LINUX_METRICS if kind == "linux" else SELF_METRICS
+
+
+def metric_unit(metric: str) -> str:
+    return "%" if metric.endswith("_percent") else "B/s"
+
+
+def metric_title(metric: str) -> str:
+    return f"{METRIC_LABELS.get(metric, metric)} ({metric_unit(metric)})"
+
+
+def xml_safe(text: str) -> str:
+    """셀과 시트 이름에 쓸 수 있는 글자만 남긴다. 쓸 수 없는 글자는 _로 바꾼다."""
+    return _XML_INVALID.sub("_", text)
+
+
+def target_label(name: str, kind: str) -> str:
+    if kind == "self":
+        return KIND_LABELS["self"]
+    return f"{xml_safe(name)} ({KIND_LABELS.get(kind, kind)})"
+
+
+def _utf16_length(text: str) -> int:
+    return sum(2 if ord(char) > 0xFFFF else 1 for char in text)
+
+
+def _cut_utf16(text: str, limit: int) -> str:
+    """UTF-16 글자 수로 자른다. 글자(서로게이트 쌍) 중간에서는 자르지 않는다."""
+    used = 0
+    out = []
+    for char in text:
+        width = 2 if ord(char) > 0xFFFF else 1
+        if used + width > limit:
+            break
+        used += width
+        out.append(char)
+    return "".join(out)
+
+
+def sheet_name(index: int, name: str) -> str:
+    """번호를 앞에 붙인 시트 이름. 금지 글자는 _로 바꾸고 31자까지 자른 뒤, 끝의 작은따옴표를 _로 바꾼다.
+    자른 뒤에 바꿔야 끝이 작은따옴표로 잘린 이름도 막힌다."""
+    cleaned = "".join(
+        "_" if (char in _FORBIDDEN_SHEET_CHARS or ord(char) < 32 or ord(char) == 127) else char
+        for char in xml_safe(name)
+    )
+    prefix = f"{index}_"
+    cut = _cut_utf16(cleaned, SHEET_LIMIT - _utf16_length(prefix))
+    if cut.endswith("'"):
+        cut = cut[:-1] + "_"
+    return prefix + cut
+
+
+def _safe_part(text: str) -> str:
+    cleaned = "".join(
+        "_" if (char in _FORBIDDEN_FILE_CHARS or ord(char) < 32 or ord(char) == 127) else char
+        for char in xml_safe(text)
+    )
+    return cleaned[:NAME_LIMIT]
+
+
+def export_filename(project_name: str, run_name: str, started_at: str) -> str:
+    stamp = parse_time(started_at).strftime("%Y%m%d-%H%M%S")
+    return f"{_safe_part(project_name)}_{_safe_part(run_name)}_{stamp}.xlsx"
+
+
+def content_disposition(filename: str) -> str:
+    """한글 이름은 filename*=UTF-8''로 보낸다. 헤더는 한 줄이고 ASCII만 쓴다."""
+    return f'attachment; filename="{FALLBACK_NAME}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
+
+
+def _duration_text(seconds: float) -> str:
+    """화면의 formatDuration과 같은 형식: "1시간 2분 3초"."""
+    total = max(0, int(seconds))
+    hours, minutes, rest = total // 3600, (total % 3600) // 60, total % 60
+    parts = []
+    if hours > 0:
+        parts.append(f"{hours}시간")
+    if hours > 0 or minutes > 0:
+        parts.append(f"{minutes}분")
+    parts.append(f"{rest}초")
+    return " ".join(parts)
+
+
+def _rank(target: dict, devices: list[str]) -> tuple[int, int]:
+    if target["kind"] == "self":
+        return (2, 0)
+    if target["name"] in devices:
+        return (0, devices.index(target["name"]))
+    return (1, 0)  # 삭제된 장비는 등록된 장비 뒤, perfmanager 앞
+
+
+def _load(run_id: int) -> tuple[dict, str, list[str], list[dict]]:
+    """읽기는 짧게 끝낸다. 이 함수가 끝나면 DB 연결을 닫는다."""
+    with closing(connect()) as conn:
+        run = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if run is None:
+            raise ExportError(404, NOT_FOUND)
+        if run["status"] == "running":
+            raise ExportError(409, RUNNING)
+        project = conn.execute("SELECT name FROM projects WHERE id = ?", (run["project_id"],)).fetchone()
+        if project is None:
+            raise ExportError(404, NOT_FOUND)
+        devices = [row["name"] for row in conn.execute(
+            "SELECT name FROM devices WHERE project_id = ? ORDER BY id", (run["project_id"],))]
+        targets = [dict(row) for row in conn.execute(
+            "SELECT name, kind, status, error, missing_metrics FROM run_targets WHERE run_id = ? ORDER BY rowid",
+            (run_id,))]
+    targets.sort(key=lambda target: _rank(target, devices))  # 같은 순위는 저장된 순서를 지킨다
+    return dict(run), project["name"], devices, targets
+
+
+def _read_samples(run_id: int, name: str) -> list[tuple]:
+    """장비 하나의 값을 한 번에 읽고 연결을 닫는다. 파일을 쓰는 동안에는 연결이 없다."""
+    with closing(connect()) as conn:
+        rows = conn.execute(
+            "SELECT target, metric, time, value FROM samples WHERE run_id = ? AND target = ?"
+            " ORDER BY time, rowid",
+            (run_id, name),
+        ).fetchall()
+    return [tuple(row) for row in rows]
+
+
+def _run_still_exists(run_id: int) -> bool:
+    with closing(connect()) as conn:
+        return conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone() is not None
+
+
+def _group_by_time(rows: list[tuple]) -> dict[str, dict[str, list[float]]]:
+    """같은 시각, 같은 지표의 값은 모두 리스트로 모은다(덮어쓰지 않는다)."""
+    by_time: dict[str, dict[str, list[float]]] = {}
+    for _target, metric, moment, value in rows:
+        by_time.setdefault(moment, {}).setdefault(metric, []).append(value)
+    return by_time
+
+
+def _write_value_sheet(sheet, formats: dict, metrics: list[str], by_time: dict) -> None:
+    """시각마다 행을 만든다. 같은 시각에 값이 여러 개면 행을 나눈다. 값이 없는 칸은 비운다."""
+    row = 1
+    for moment in sorted(by_time):
+        per_metric = by_time[moment]
+        count = max(len(values) for values in per_metric.values())
+        for index in range(count):
+            sheet.write_datetime(row, 0, parse_time(moment), formats["time"])
+            for column, metric in enumerate(metrics, start=1):
+                values = per_metric.get(metric, [])
+                if index < len(values):
+                    sheet.write_number(row, column, values[index], formats[metric_format(metric)])
+            row += 1
+
+
+def metric_format(metric: str) -> str:
+    return "percent" if metric.endswith("_percent") else "bytes"
+
+
+def _release_workbook(workbook) -> None:
+    """실패했을 때 XlsxWriter가 열어 둔 행 데이터 임시 파일을 닫는다.
+    close()를 다시 부르지 않는다(zip을 다시 쓰다 또 실패할 수 있고, 원래 오류를 가린다).
+    닫히지 않은 파일이 있으면 임시 폴더를 지울 때 Windows가 막는다."""
+    for sheet in workbook.worksheets():
+        try:
+            sheet._opt_close()  # XlsxWriter의 constant_memory 파일 닫기
+        except Exception:  # noqa: BLE001 - 정리 중 오류가 원래 오류를 가리지 않게 한다
+            pass
+
+
+def build_workbook(run_id: int) -> tuple[bytes, str]:
+    try:
+        return _build(run_id)
+    except ExportError:
+        raise
+    except Exception as error:  # noqa: BLE001 - 디스크 부족 등은 500으로 알린다
+        raise ExportError(500, f"엑셀 파일을 만들지 못했습니다: {error}") from None
+
+
+def _build(run_id: int) -> tuple[bytes, str]:
+    run, project_name, devices, targets = _load(run_id)
+    interval = run["interval_sec"]
+    started, ended = run["started_at"], run["ended_at"]
+    filename = export_filename(project_name, run["name"], started)
+    sheet_names = {target["name"]: sheet_name(index + 1, target["name"]) for index, target in enumerate(targets)}
+
+    with tempfile.TemporaryDirectory(prefix="perfmanager-xlsx-") as scratch:
+        buffer = io.BytesIO()
+        workbook = xlsxwriter.Workbook(buffer, {
+            "constant_memory": True,
+            "tmpdir": scratch,
+            "strings_to_formulas": False,
+            "strings_to_urls": False,
+            "strings_to_numbers": False,
+        })
+        try:
+            _fill(workbook, run_id, interval, started, ended, targets, sheet_names, project_name, run)
+            workbook.close()
+            data = buffer.getvalue()
+        except BaseException:
+            _release_workbook(workbook)
+            raise
+    if not _run_still_exists(run_id):  # 만드는 도중 프로젝트가 삭제되었다
+        raise ExportError(404, NOT_FOUND)
+    return data, filename
+
+
+def _formats(workbook) -> dict:
+    return {
+        "title": workbook.add_format({"bold": True}),
+        "header": workbook.add_format({"bold": True, "bottom": 1}),
+        "time": workbook.add_format({"num_format": "yyyy-mm-dd hh:mm:ss"}),
+        "percent": workbook.add_format({"num_format": "0.0"}),
+        "bytes": workbook.add_format({"num_format": "#,##0"}),
+        "count": workbook.add_format({"num_format": "#,##0"}),
+        "number": workbook.add_format({"num_format": "#,##0"}),
+    }
+
+
+def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, project_name, run) -> None:
+    formats = _formats(workbook)
+    info = workbook.add_worksheet("측정 정보")
+    stats_sheet = workbook.add_worksheet("통계")
+    gaps_sheet = workbook.add_worksheet("측정 공백")
+    value_sheets = {
+        target["name"]: workbook.add_worksheet(sheet_names[target["name"]]) for target in targets
+    }
+
+    stats_sheet.write_string(0, 0, "장비", formats["header"])
+    for column, title in enumerate(["지표", "단위", "평균", "최대", "95백분위", "값 개수"], start=1):
+        stats_sheet.write_string(0, column, title, formats["header"])
+    stats_sheet.set_column(0, 0, 28)
+    stats_sheet.set_column(1, 1, 22)
+    stats_sheet.set_column(2, 6, 16)
+    stats_row = 1
+
+    gaps_sheet.write_string(0, 0, "장비", formats["header"])
+    for column, title in enumerate(["시작", "끝", "길이(초)"], start=1):
+        gaps_sheet.write_string(0, column, title, formats["header"])
+    gaps_sheet.set_column(0, 0, 28)
+    gaps_sheet.set_column(1, 2, 22)
+    gaps_sheet.set_column(3, 3, 14)
+    gaps_row = 1
+    gap_count = 0
+
+    memory_by_kind = {"windows": False, "linux": False}
+    for target in targets:
+        name, kind = target["name"], target["kind"]
+        rows = _read_samples(run_id, name)  # 읽기 끝, 연결 닫힘
+        result = build_stats(run_id, interval, started, ended, False, [name], rows)["targets"][0]
+        if kind in memory_by_kind and "mem_percent" in result["metrics"]:
+            memory_by_kind[kind] = True
+
+        label = target_label(name, kind)
+        metrics = metrics_for(kind)
+        for metric in metrics:
+            stats_sheet.write_string(stats_row, 0, label)
+            stats_sheet.write_string(stats_row, 1, METRIC_LABELS.get(metric, metric))
+            stats_sheet.write_string(stats_row, 2, metric_unit(metric))
+            summary = result["metrics"].get(metric)
+            if summary is not None:
+                stats_sheet.write_number(stats_row, 3, summary["avg"], formats[metric_format(metric)])
+                stats_sheet.write_number(stats_row, 4, summary["max"], formats[metric_format(metric)])
+                stats_sheet.write_number(stats_row, 5, summary["p95"], formats[metric_format(metric)])
+                stats_sheet.write_number(stats_row, 6, summary["count"], formats["count"])
+            stats_row += 1
+
+        for gap in result["gaps"]:
+            gaps_sheet.write_string(gaps_row, 0, label)
+            gaps_sheet.write_datetime(gaps_row, 1, parse_time(gap["start"]), formats["time"])
+            gaps_sheet.write_datetime(gaps_row, 2, parse_time(gap["end"]), formats["time"])
+            gaps_sheet.write_number(gaps_row, 3, gap["seconds"], formats["number"])
+            gaps_row += 1
+            gap_count += 1
+
+        value_sheet = value_sheets[name]
+        value_sheet.write_string(0, 0, "시각", formats["header"])
+        for column, metric in enumerate(metrics, start=1):
+            value_sheet.write_string(0, column, metric_title(metric), formats["header"])
+        value_sheet.set_column(0, 0, 22)
+        value_sheet.set_column(1, len(metrics), 20)
+        value_sheet.freeze_panes(1, 0)
+        _write_value_sheet(value_sheet, formats, metrics, _group_by_time(rows))
+
+    if gap_count == 0:
+        gaps_sheet.write_string(gaps_row, 0, "없음")
+
+    _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind)
+
+
+def _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind) -> None:
+    info.write_string(0, 0, "측정 정보", formats["title"])
+    info.set_column(0, 0, 18)
+    info.set_column(1, 1, 30)
+    info.set_column(2, 2, 12)
+    info.set_column(3, 3, 40)
+    info.set_column(4, 4, 36)
+    info.set_column(5, 5, 22)
+
+    ended = run["ended_at"]
+    duration = ""
+    if ended is not None:
+        duration = _duration_text((parse_time(ended) - parse_time(run["started_at"])).total_seconds())
+    pairs = [
+        ("프로젝트", project_name),
+        ("측정 이름", run["name"]),
+        ("상태", STATUS_LABELS.get(run["status"], run["status"])),
+    ]
+    row = 1
+    for label, value in pairs:
+        info.write_string(row, 0, label, formats["title"])
+        info.write_string(row, 1, xml_safe(value))
+        row += 1
+    info.write_string(row, 0, "시작 시각", formats["title"])
+    info.write_datetime(row, 1, parse_time(run["started_at"]), formats["time"])
+    row += 1
+    info.write_string(row, 0, "종료 시각", formats["title"])
+    if ended is not None:
+        info.write_datetime(row, 1, parse_time(ended), formats["time"])
+    row += 1
+    info.write_string(row, 0, "걸린 시간", formats["title"])
+    if duration:
+        info.write_string(row, 1, duration)
+    row += 1
+    info.write_string(row, 0, "측정 간격(초)", formats["title"])
+    info.write_number(row, 1, run["interval_sec"], formats["number"])
+    row += 2
+
+    headers = ["장비", "종류", "상태", "오류", "측정하지 못한 항목", "값 시트"]
+    for column, title in enumerate(headers):
+        info.write_string(row, column, title, formats["header"])
+    row += 1
+    for target in targets:
+        missing = json.loads(target["missing_metrics"] or "[]")
+        info.write_string(row, 0, xml_safe(target["name"]))
+        info.write_string(row, 1, KIND_LABELS.get(target["kind"], target["kind"]))
+        info.write_string(row, 2, STATUS_LABELS.get(target["status"], target["status"]))
+        if target["error"]:
+            info.write_string(row, 3, xml_safe(target["error"]))
+        info.write_string(row, 4, ", ".join(METRIC_LABELS.get(item, item) for item in missing) or "없음")
+        info.write_string(row, 5, sheet_names[target["name"]])
+        row += 1
+    row += 1
+
+    kinds = {target["kind"] for target in targets}
+    notes = []
+    if "self" in kinds:
+        notes.append("perfmanager 자체 사용량은 perfmanager 프로세스만 센 값입니다. typeperf의 사용량은 포함하지 않습니다.")
+    if memory_by_kind["windows"] and memory_by_kind["linux"]:
+        notes.append("메모리는 Windows와 Linux의 계산 기준이 달라 직접 비교할 때 주의하세요.")
+    if "linux" in kinds:
+        notes.append("Linux는 네트워크를 측정하지 않습니다.")
+    for note in notes:
+        info.write_string(row, 0, note)
+        row += 1
+

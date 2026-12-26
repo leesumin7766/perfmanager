@@ -1,8 +1,9 @@
 import re
 from contextlib import closing
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from .. import export
 from ..db import Conn, connect
 from ..run_active import FinishPending, RunError, RunStarting
 from ..runs import RunManager, get_run_info
@@ -111,3 +112,17 @@ def get_stats(run_id: Id, conn: Conn, runs: RunManager = Depends(get_manager)):
     active = runs.get(run_id)
     running = run["status"] == "running"  # 진행 중이면 아직 없는 값을 공백으로 세지 않는다
     return build_stats(run_id, run["interval_sec"], run["started_at"], run["ended_at"], running, names, samples)
+
+
+@router.get("/runs/{run_id}/export")
+def export_run(run_id: Id):
+    """끝난 측정 하나를 엑셀 파일로 내려준다. 파일 이름은 프로젝트_측정_시작시각.xlsx다."""
+    try:
+        content, filename = export.build_workbook(run_id)
+    except export.ExportError as error:
+        raise HTTPException(error.status, error.detail) from None
+    return Response(
+        content=content,
+        media_type=export.EXPORT_MIME,
+        headers={"Content-Disposition": export.content_disposition(filename)},
+    )

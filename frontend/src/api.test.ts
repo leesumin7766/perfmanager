@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, CONNECTION_LOST, api, detailMessage } from './api'
+import { ApiError, CONNECTION_LOST, api, detailMessage, fileNameFrom, subscribeConnection } from './api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -49,5 +49,96 @@ describe('요청 실패 처리', () => {
   it('성공하면 응답 본문을 돌려준다', async () => {
     vi.stubGlobal('fetch', () => Promise.resolve(new Response('{"status":"ok"}', { status: 200 })))
     await expect(api.health()).resolves.toEqual({ status: 'ok' })
+  })
+})
+
+describe('파일 이름 읽기', () => {
+  it('filename*=UTF-8 퍼센트 인코딩을 한글로 읽는다', () => {
+    const header = `attachment; filename="perfmanager.xlsx"; filename*=UTF-8''${encodeURIComponent('프로젝트_측정_20261226-100001.xlsx')}`
+    expect(fileNameFrom(header)).toBe('프로젝트_측정_20261226-100001.xlsx')
+  })
+  it('헤더가 없으면 perfmanager.xlsx', () => {
+    expect(fileNameFrom(null)).toBe('perfmanager.xlsx')
+    expect(fileNameFrom('')).toBe('perfmanager.xlsx')
+  })
+  it('잘못된 퍼센트 인코딩은 무시하고 filename="..."을 쓴다', () => {
+    const header = `attachment; filename="perfmanager.xlsx"; filename*=UTF-8''%E0%A4%A`
+    expect(fileNameFrom(header)).toBe('perfmanager.xlsx')
+  })
+  it('filename*가 없으면 filename="..."을 쓴다', () => {
+    expect(fileNameFrom('attachment; filename="report.xlsx"')).toBe('report.xlsx')
+  })
+  it('경로 구분 글자는 _로 바꾼다', () => {
+    const header = `attachment; filename*=UTF-8''${encodeURIComponent('a/b\\c:d.xlsx')}`
+    expect(fileNameFrom(header)).toBe('a_b_c_d.xlsx')
+  })
+})
+
+describe('엑셀 저장 요청', () => {
+  const xlsxHeader = `attachment; filename="perfmanager.xlsx"; filename*=UTF-8''${encodeURIComponent('프로젝트_측정_20261226-100001.xlsx')}`
+
+  it('성공하면 파일과 한글 이름을 돌려준다', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(new Blob(['xlsx-bytes']), {
+      status: 200,
+      headers: { 'Content-Disposition': xlsxHeader },
+    })))
+    const file = await api.exportRun(1)
+    expect(file.filename).toBe('프로젝트_측정_20261226-100001.xlsx')
+    expect(file.blob.size).toBe('xlsx-bytes'.length)
+  })
+  it('404는 서버 문장을 그대로 보이고 파일을 돌려주지 않는다', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(JSON.stringify({ detail: '측정을 찾을 수 없습니다.' }), { status: 404 })))
+    const error = (await api.exportRun(9).catch((caught: unknown) => caught)) as ApiError
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.status).toBe(404)
+    expect(error.message).toBe('측정을 찾을 수 없습니다.')
+  })
+  it('500은 디스크 오류 문장을 그대로 보인다', async () => {
+    const detail = '엑셀 파일을 만들지 못했습니다: [Errno 28] 디스크가 가득 찼습니다'
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(JSON.stringify({ detail }), { status: 500 })))
+    const error = (await api.exportRun(1).catch((caught: unknown) => caught)) as ApiError
+    expect(error.status).toBe(500)
+    expect(error.message).toBe(detail)
+  })
+  it('연결이 안 되면 연결 안내와 status 0, 연결 상태를 끊김으로 알린다', async () => {
+    const seen: boolean[] = []
+    const unsubscribe = subscribeConnection((online) => seen.push(online))
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    const error = (await api.exportRun(1).catch((caught: unknown) => caught)) as ApiError
+    unsubscribe()
+    expect(error.status).toBe(0)
+    expect(error.message).toBe(CONNECTION_LOST)
+    expect(seen).toEqual([false])
+  })
+  it('요청을 취소하면 취소 오류를 그대로 돌리고 연결 끊김으로 알리지 않는다', async () => {
+    const seen: boolean[] = []
+    const unsubscribe = subscribeConnection((online) => seen.push(online))
+    const controller = new AbortController()
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      controller.abort()
+    }))
+    const error = (await api.exportRun(1, controller.signal).catch((caught: unknown) => caught)) as Error
+    unsubscribe()
+    expect(error.name).toBe('AbortError')
+    expect(seen).toEqual([])
+  })
+  it('파일을 받는 도중 취소해도 연결 끊김으로 알리지 않는다', async () => {
+    const seen: boolean[] = []
+    const unsubscribe = subscribeConnection((online) => seen.push(online))
+    const controller = new AbortController()
+    vi.stubGlobal('fetch', () => Promise.resolve({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'Content-Disposition': xlsxHeader }),
+      blob: () => {
+        controller.abort()
+        return Promise.reject(new DOMException('aborted', 'AbortError'))
+      },
+    } as unknown as Response))
+    const error = (await api.exportRun(1, controller.signal).catch((caught: unknown) => caught)) as Error
+    unsubscribe()
+    expect(error.name).toBe('AbortError')
+    expect(seen).not.toContain(false) // 응답 머리는 받았으므로 true만 올 수 있다
   })
 })

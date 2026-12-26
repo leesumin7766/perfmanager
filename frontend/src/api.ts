@@ -115,7 +115,9 @@ function reportConnection(online: boolean): void {
   connectionListeners.forEach((listener) => listener(online))
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+// 요청을 보내고 응답 머리를 받는다. 연결이 안 되면 연결 실패로 알린다.
+// 화면을 떠나 취소한 요청(AbortError)은 연결 문제가 아니므로 그대로 던진다.
+async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   let response: Response
   try {
     response = await fetch(path, {
@@ -126,13 +128,17 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     })
   } catch (caught) {
     if (signal?.aborted) {
-      throw caught // 화면을 떠나 취소한 요청은 연결 문제가 아니다
+      throw caught
     }
     reportConnection(false)
     throw new ApiError(0, CONNECTION_LOST, null)
   }
   reportConnection(true)
-  const text = await response.text()
+  return response
+}
+
+// 실패 응답 본문에서 detail을 꺼내 한국어 문장으로 만든다. 본문이 JSON이 아니면 일반 안내다.
+function errorFrom(status: number, text: string): ApiError {
   let data: unknown = null
   if (text !== '') {
     try {
@@ -141,11 +147,53 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
       data = null
     }
   }
+  const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
+  return new ApiError(status, detailMessage(detail), detail)
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await send(method, path, body, signal)
+  const text = await response.text()
   if (!response.ok) {
-    const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
-    throw new ApiError(response.status, detailMessage(detail), detail)
+    throw errorFrom(response.status, text)
+  }
+  let data: unknown = null
+  if (text !== '') {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
   }
   return data as T
+}
+
+const DEFAULT_FILE_NAME = 'perfmanager.xlsx'
+
+// Content-Disposition에서 파일 이름을 읽는다. filename*=UTF-8''(퍼센트 인코딩)을 먼저 쓰고,
+// 읽지 못하면 filename="..."을, 그것도 없으면 perfmanager.xlsx를 쓴다.
+// 파일 이름에 경로 구분 글자가 있으면 _로 바꾼다.
+export function fileNameFrom(header: string | null): string {
+  if (!header) {
+    return DEFAULT_FILE_NAME
+  }
+  let name: string | null = null
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (encoded) {
+    try {
+      name = decodeURIComponent(encoded[1].trim())
+    } catch {
+      name = null // 잘못된 퍼센트 인코딩은 무시하고 다음 방법을 쓴다
+    }
+  }
+  if (!name) {
+    const plain = /filename="([^"]+)"/i.exec(header)
+    name = plain ? plain[1] : null
+  }
+  if (!name) {
+    return DEFAULT_FILE_NAME
+  }
+  return name.replace(/[\\/:*?"<>|]/g, '_')
 }
 
 export type RunSummary = {
@@ -201,6 +249,24 @@ export const api = {
   createRun: (projectId: number, body: RunCreate) => request<RunInfo>('POST', `/api/projects/${projectId}/runs`, body),
   getRun: (id: number, signal?: AbortSignal) => request<RunInfo>('GET', `/api/runs/${id}`, undefined, signal),
   getStats: (runId: number, signal?: AbortSignal) => request<RunStats>('GET', `/api/runs/${runId}/stats`, undefined, signal),
+  // 엑셀 파일. 실패하면 서버 문장(또는 연결 안내)으로 ApiError를 던진다. 실패 본문은 파일로 저장되지 않는다.
+  exportRun: async (runId: number, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> => {
+    const response = await send('GET', `/api/runs/${runId}/export`, undefined, signal)
+    if (!response.ok) {
+      throw errorFrom(response.status, await response.text())
+    }
+    let blob: Blob
+    try {
+      blob = await response.blob()
+    } catch (caught) {
+      if (signal?.aborted) {
+        throw caught
+      }
+      reportConnection(false)
+      throw new ApiError(0, CONNECTION_LOST, null)
+    }
+    return { blob, filename: fileNameFrom(response.headers.get('Content-Disposition')) }
+  },
   stopRun: (id: number, force: boolean) => request<RunInfo>('POST', `/api/runs/${id}/stop`, { force }),
   getSamples: (runId: number, target: string, metric: string, after?: string, signal?: AbortSignal) => {
     const query = new URLSearchParams({ target, metric })

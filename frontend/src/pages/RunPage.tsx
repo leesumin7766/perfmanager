@@ -3,6 +3,7 @@ import { api, type RunInfo, type RunTarget } from '../api'
 import { LineChart, type ChartLine } from '../components/Chart'
 import { HomeLink, ErrorText } from '../components/common'
 import { ResultGraphs } from '../components/ResultGraphs'
+import { ExportButton } from '../components/ExportButton'
 import { ResultStats } from '../components/ResultStats'
 import { useNow } from '../components/useNow'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
@@ -176,6 +177,7 @@ function ResultView({ info }: { info: RunInfo }) {
         상태: {statusLabel(info.status)} · 시작 {dashIfEmpty(info.started_at)} · 종료 {dashIfEmpty(info.ended_at)} ·
         걸린 시간 {durationOf(info, now)} · 간격 {info.interval_sec}초
       </p>
+      <ExportButton key={info.id} runId={info.id} />
       <TargetTable targets={targets} />
       <ResultStats targets={targets} stats={stats} />
       <ResultGraphs info={info} targets={targets} stats={stats} />
