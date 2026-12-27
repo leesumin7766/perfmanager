@@ -2,6 +2,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends
@@ -43,7 +44,8 @@ CREATE TABLE IF NOT EXISTS runs (
     duration_sec INTEGER,
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     started_at TEXT NOT NULL,
-    ended_at TEXT
+    ended_at TEXT,
+    job TEXT
 );
 
 CREATE TABLE IF NOT EXISTS samples (
@@ -61,7 +63,7 @@ CREATE TABLE IF NOT EXISTS run_targets (
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'self')),
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'self', 'llm', 'load')),
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     error TEXT,
     log_file TEXT,
@@ -72,6 +74,36 @@ CREATE TABLE IF NOT EXISTS run_targets (
 );
 """
 
+# 9단계에서 더한 표. 새 DB와 옛 DB 마이그레이션이 같은 문장을 쓴다.
+LLM_TABLES = [
+    """CREATE TABLE IF NOT EXISTS llm_models (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    api TEXT NOT NULL CHECK (api IN ('ollama', 'openai')),
+    base_url TEXT NOT NULL,
+    model TEXT NOT NULL,
+    needs_key INTEGER NOT NULL CHECK (needs_key IN (0, 1)),
+    created_at TEXT NOT NULL,
+    UNIQUE (project_id, name)
+)""",
+    """CREATE TABLE IF NOT EXISTS llm_answers (
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    prompt_index INTEGER NOT NULL,
+    repeat_index INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('completed', 'failed', 'cancelled')),
+    error TEXT,
+    text TEXT,
+    started_at TEXT NOT NULL,
+    metrics TEXT,
+    PRIMARY KEY (run_id, target, prompt_index, repeat_index)
+)""",
+]
+
+# 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB다.
+SCHEMA_VERSION = 1
+
 
 def connect() -> sqlite3.Connection:
     # FastAPI는 한 요청의 연결 생성과 처리를 서로 다른 스레드에서 할 수 있다.
@@ -81,10 +113,147 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+class DatabaseVersionError(RuntimeError):
+    """이 프로그램보다 새 DB다. 아무것도 바꾸지 않고 멈춘다."""
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+
+
 def init_db() -> None:
+    """DB를 준비한다. 새 DB는 최신 판으로 만들고, 0판 DB는 백업 뒤 한 트랜잭션으로 바꾼다."""
     db_path().parent.mkdir(parents=True, exist_ok=True)
     with closing(connect()) as conn:
-        conn.executescript(SCHEMA)
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        has_projects = _has_table(conn, "projects")
+    if version > SCHEMA_VERSION:
+        raise DatabaseVersionError(
+            f"데이터 파일이 더 새 버전의 perfmanager에서 만들어졌습니다(판 {version}). "
+            f"이 버전(판 {SCHEMA_VERSION})으로는 열 수 없습니다. 아무것도 바꾸지 않았습니다.")
+    if version == 0 and has_projects:
+        migrate_v0_to_v1(db_path())
+        return
+    if version == 0:
+        create_new_database(db_path())  # 판이 1인 DB는 아무것도 쓰지 않는다
+
+
+
+def _statements(text: str) -> list[str]:
+    return [part.strip() for part in text.split(";") if part.strip()]
+
+
+def create_new_database(path: Path) -> None:
+    """새 DB의 표와 판 번호를 한 트랜잭션으로 만든다. 중간에 꺼지면 아무 표도 남지 않는다.
+    executescript는 쓰지 않는다. 그것은 중간에 commit하므로 표만 있고 판 번호가 0인 DB가 남을 수 있다."""
+    conn = sqlite3.connect(path, isolation_level=None)  # 트랜잭션은 아래에서 직접 연다
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in _statements(SCHEMA) + LLM_TABLES:
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+
+
+def _backup_path(path: Path) -> Path:
+    candidate = path.with_name("perfmanager.v0.bak")
+    number = 1
+    while candidate.exists():  # 이미 있으면 덮어쓰지 않고 번호를 붙인다
+        candidate = path.with_name(f"perfmanager.v0.bak.{number}")
+        number += 1
+    return candidate
+
+
+def _count_rows(conn: sqlite3.Connection) -> tuple[int, int, int, int]:
+    return tuple(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                 for table in ("projects", "devices", "runs", "samples", "run_targets"))
+
+
+def backup_database(path: Path) -> Path:
+    """DB를 sqlite3 백업 기능으로 복사하고, 행 수가 같은지 확인한다. 실패하면 복사본을 지우고 예외를 올린다."""
+    target = _backup_path(path)
+    try:
+        source = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            copy = sqlite3.connect(target)
+            try:
+                source.backup(copy)
+            finally:
+                copy.close()
+        finally:
+            source.close()
+        with closing(sqlite3.connect(target)) as check, closing(sqlite3.connect(path)) as original:
+            if _count_rows(check) != _count_rows(original):
+                raise sqlite3.DatabaseError("백업의 행 수가 원본과 다릅니다")
+    except Exception as error:
+        target.unlink(missing_ok=True)
+        raise RuntimeError(f"DB를 백업하지 못해 바꾸지 않았습니다: {error}") from None
+    return target
+
+
+def _rebuild_run_targets(conn) -> None:
+    """run_targets를 새 CHECK로 다시 만든다. rowid를 그대로 옮겨 행의 순서를 지킨다.
+    이 함수는 트랜잭션 안에서 불린다."""
+    conn.execute("DROP TABLE IF EXISTS run_targets_v1")
+    conn.execute("""CREATE TABLE run_targets_v1 (
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'self', 'llm', 'load')),
+    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+    error TEXT,
+    log_file TEXT,
+    missing_metrics TEXT NOT NULL DEFAULT '[]',
+    clock_offset_sec REAL,
+    remote_info TEXT,
+    PRIMARY KEY (run_id, name)
+)""")
+    conn.execute("""INSERT INTO run_targets_v1 (rowid, run_id, device_id, name, kind, status, error, log_file,
+    missing_metrics, clock_offset_sec, remote_info)
+    SELECT rowid, run_id, device_id, name, kind, status, error, log_file,
+    missing_metrics, clock_offset_sec, remote_info FROM run_targets""")
+    conn.execute("DROP TABLE run_targets")
+    conn.execute("ALTER TABLE run_targets_v1 RENAME TO run_targets")
+
+
+def migrate_v0_to_v1(path: Path) -> None:
+    """0판 → 1판. SQLite 문서의 절차를 따른다: 외래 키 검사를 끄고, 새 표를 만들어 옮기고, 바꾸고, 다시 검사한다.
+    전부 한 트랜잭션이다. 중간에 실패하면 원래 상태로 남고 다음 실행 때 다시 시도한다.
+    이전에 중간에 멈춘 시도가 남긴 변경은 건너뛴다(예: 이미 있는 job 열)."""
+    backup_database(path)
+    conn = sqlite3.connect(path, isolation_level=None)  # 트랜잭션은 아래에서 직접 연다
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("BEGIN IMMEDIATE")
+        run_targets_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'run_targets'").fetchone()
+        if run_targets_sql is None or "'llm'" not in run_targets_sql[0]:
+            _rebuild_run_targets(conn)
+        if "job" not in [row[1] for row in conn.execute("PRAGMA table_info(runs)")]:
+            conn.execute("ALTER TABLE runs ADD COLUMN job TEXT")
+        for statement in LLM_TABLES:
+            conn.execute(statement)
+        problems = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if problems:
+            raise RuntimeError(f"외래 키 검사에서 {len(problems)}건이 맞지 않아 바꾸지 않았습니다")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.close()
 
 
 def get_conn() -> Iterator[sqlite3.Connection]:

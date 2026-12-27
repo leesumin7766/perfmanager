@@ -45,6 +45,10 @@ def _wait_completed(client, run_id, seconds):
 def test_real_windows_linux_self_run_matches_raw_logs(tmp_path):
     require_server()
     trust_server()  # 임시 데이터 폴더에 서버 키를 먼저 저장한다
+    # 다른 측정(예: 실제 24시간 측정)이 같은 PC에서 typeperf와 vmstat을 쓰고 있을 수 있다.
+    # 그래서 0개를 기대하지 않고, 이 테스트 시작 전보다 늘지 않았는지만 본다.
+    typeperf_before = _tasklist()[1]
+    vmstat_before = int(run_remote("ps -eo comm | grep -c '^vmstat$' || true")[1].strip() or b"0")
     app = create_app()
     client = TestClient(app, base_url="http://localhost")
     project = client.post("/api/projects", json={"name": "실제"}).json()["id"]
@@ -98,11 +102,11 @@ def test_real_windows_linux_self_run_matches_raw_logs(tmp_path):
         assert win.total_memory_bytes() > 0
         assert remote_log_names() == []
         _, vm = run_remote("ps -eo comm | grep -c '^vmstat$' || true")
-        assert vm.strip() == b"0"
+        assert int(vm.strip() or b"0") <= vmstat_before  # 이 테스트가 남긴 vmstat이 없다
     finally:
         cleanup_remote_vmstat()
     _, tp = _tasklist()
-    assert tp == 0
+    assert tp <= typeperf_before  # 이 테스트가 남긴 typeperf가 없다
 
 
 def _tasklist():

@@ -1,5 +1,7 @@
+import re
 from datetime import date
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Path
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
@@ -114,20 +116,129 @@ class DeviceCheckOut(BaseModel):
     clock_offset_sec: float | None = None  # Linux만 돌려준다
 
 
+PROMPT_LIMIT = 20000
+
+
+def _ascii_key(value: str) -> str:
+    if not value or value != value.strip() or not value.isascii() or not value.isprintable():
+        raise ValueError("API 키는 공백 없는 영문과 숫자 등으로 입력하세요.")
+    return value
+
+
+class LlmJobIn(InputModel):
+    type: Literal["llm"]
+    model_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(min_length=1, max_length=10)
+    prompts: list[str] = Field(min_length=1, max_length=20)
+    repeat: Annotated[StrictInt, Field(ge=1, le=20)] = 1
+    max_tokens: Annotated[StrictInt, Field(ge=1, le=32768)] | None = None
+    temperature: Annotated[float, Field(ge=0, le=2)] | None = None
+    timeout_sec: Annotated[StrictInt, Field(ge=10, le=1800)] = 300
+    allow_external: StrictBool = False
+    api_keys: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("model_ids")
+    @classmethod
+    def unique_models(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("같은 모델을 두 번 고를 수 없습니다.")
+        return value
+
+    @field_validator("prompts")
+    @classmethod
+    def clean_prompts(cls, value: list[str]) -> list[str]:
+        cleaned = []
+        for prompt in value:
+            prompt = prompt.strip()
+            if not prompt:
+                raise ValueError("질문은 비워 둘 수 없습니다.")
+            if len(prompt) > PROMPT_LIMIT:
+                raise ValueError(f"질문은 {PROMPT_LIMIT}자 이하로 입력하세요.")
+            cleaned.append(prompt)
+        return cleaned
+
+    @field_validator("api_keys")
+    @classmethod
+    def clean_keys(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, secret in value.items():
+            if re.fullmatch(r"[0-9]+", key) is None:  # isdigit()은 ²처럼 숫자가 아닌 글자도 통과시킨다
+                raise ValueError("API 키의 모델 번호가 올바르지 않습니다.")
+            _ascii_key(secret)
+        return value
+
+
 class RunCreate(InputModel):
     name: Name
-    device_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(min_length=1)
+    device_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(default_factory=list)
     interval_sec: Annotated[StrictInt, Field(ge=1, le=60)] = 1
     duration_sec: Annotated[StrictInt, Field(ge=1, le=86400)] | None = None
     passwords: dict[str, str] | None = None
+    job: LlmJobIn | None = None
 
     @model_validator(mode="after")
     def check_run(self):
         if len(set(self.device_ids)) != len(self.device_ids):
             raise ValueError("같은 장비를 두 번 고를 수 없습니다.")
+        if not self.device_ids and self.job is None:
+            raise ValueError("장비나 작업 가운데 하나는 골라야 합니다.")
         if self.duration_sec is not None and self.duration_sec < self.interval_sec:
             raise ValueError("측정 시간은 측정 간격보다 작을 수 없습니다.")
         return self
+
+
+class LlmModelCreate(InputModel):
+    name: Name
+    api: Literal["ollama", "openai"]
+    base_url: str
+    model: Annotated[str, AfterValidator(_strip_name)]
+    needs_key: StrictBool = False
+
+    @field_validator("name")
+    @classmethod
+    def not_reserved(cls, value: str) -> str:
+        if value.casefold() == "perfmanager":
+            raise ValueError("이 이름은 자체 사용량 기록에 쓰이므로 사용할 수 없습니다.")
+        return value
+
+    @field_validator("base_url")
+    @classmethod
+    def clean_url(cls, value: str) -> str:
+        value = value.strip()
+        # 요청 줄과 헤더는 우리가 직접 만든다. 공백, 줄바꿈, 제어 문자, ASCII가 아닌 글자는 요청을 깨뜨린다.
+        if not value.isascii() or any(ch.isspace() or not ch.isprintable() for ch in value):
+            raise ValueError("주소에 공백, 줄바꿈, 제어 문자, 한글 같은 글자는 쓸 수 없습니다.")
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("주소는 http:// 또는 https://로 시작하고 호스트가 있어야 합니다.")
+        if "@" in parts.netloc:
+            raise ValueError("주소에 사용자 정보(user:pass@)를 넣을 수 없습니다.")
+        if "?" in value or "#" in value:
+            raise ValueError("주소에 ?나 #을 넣을 수 없습니다.")
+        try:
+            parts.port  # 잘못된 포트는 여기서 걸린다
+        except ValueError:
+            raise ValueError("주소의 포트가 올바르지 않습니다.") from None
+        return value.rstrip("/")
+
+
+class LlmModelOut(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    api: str
+    base_url: str
+    model: str
+    needs_key: bool
+    external: bool
+    created_at: str
+
+
+class LlmCheckIn(InputModel):
+    api_key: str | None = None
+
+    @field_validator("api_key")
+    @classmethod
+    def ascii_key(cls, value: str | None) -> str | None:
+        return None if value is None else _ascii_key(value)
 
 
 class RunStop(InputModel):

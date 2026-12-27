@@ -23,6 +23,8 @@ def list_devices(project_id: Id, conn: Conn):
 @router.post("/projects/{project_id}/devices", status_code=201, response_model=DeviceOut)
 def create_device(project_id: Id, body: DeviceCreate, conn: Conn):
     get_project_or_404(conn, project_id)
+    if conn.execute("SELECT 1 FROM llm_models WHERE project_id = ? AND name = ?", (project_id, body.name)).fetchone():
+        raise HTTPException(409, "같은 이름의 LLM 모델이 이미 있습니다.")  # 측정 대상 이름이 겹치면 값이 섞인다
     try:
         with conn:
             cursor = conn.execute(

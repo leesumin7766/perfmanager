@@ -32,7 +32,22 @@ METRIC_LABELS = {
     "disk_write_bytes_per_sec": "디스크 쓰기",
     "net_recv_bytes_per_sec": "네트워크 수신",
     "net_sent_bytes_per_sec": "네트워크 송신",
+    "llm_first_token_sec": "첫 글자까지",
+    "llm_total_sec": "전체 응답 시간",
+    "llm_output_tokens": "출력 토큰",
+    "llm_input_tokens": "입력 토큰",
+    "llm_tokens_per_sec": "생성 속도",
+    "llm_load_sec": "모델 불러오기",
 }
+LLM_METRICS = [
+    "llm_first_token_sec", "llm_total_sec", "llm_output_tokens", "llm_input_tokens",
+    "llm_tokens_per_sec", "llm_load_sec",
+]
+LLM_ANSWER_HEADERS = ["질문 번호", "반복", "모델", "상태", "첫 글자까지 (초)", "전체 응답 시간 (초)",
+                      "출력 토큰 (개)", "입력 토큰 (개)", "생성 속도 (토큰/초)", "모델 불러오기 (초)",
+                      "질문", "답변", "오류"]
+CELL_LIMIT = 32767  # 엑셀 셀 하나의 글자 한도
+CELL_CUT = "(이하 생략)"
 WINDOWS_METRICS = [
     "cpu_percent", "mem_percent", "disk_read_bytes_per_sec", "disk_write_bytes_per_sec",
     "net_recv_bytes_per_sec", "net_sent_bytes_per_sec",
@@ -40,7 +55,8 @@ WINDOWS_METRICS = [
 LINUX_METRICS = ["cpu_percent", "mem_percent", "disk_read_bytes_per_sec", "disk_write_bytes_per_sec"]
 SELF_METRICS = ["cpu_percent", "mem_percent"]
 STATUS_LABELS = {"running": "측정 중", "completed": "완료", "failed": "실패"}
-KIND_LABELS = {"windows": "Windows", "linux": "Linux", "self": "perfmanager 자체 사용량"}
+ANSWER_STATUS_LABELS = {"completed": "완료", "failed": "실패", "cancelled": "중단"}
+KIND_LABELS = {"windows": "Windows", "linux": "Linux", "self": "perfmanager 자체 사용량", "llm": "LLM 모델"}
 STATS_KEYS = ("avg", "max", "p95", "count")
 
 _FORBIDDEN_FILE_CHARS = set('<>:"/\\|?*')
@@ -59,11 +75,21 @@ class ExportError(Exception):
 def metrics_for(kind: str) -> list[str]:
     if kind == "windows":
         return WINDOWS_METRICS
+    if kind == "llm":
+        return LLM_METRICS
     return LINUX_METRICS if kind == "linux" else SELF_METRICS
 
 
 def metric_unit(metric: str) -> str:
-    return "%" if metric.endswith("_percent") else "B/s"
+    if metric.endswith("_percent"):
+        return "%"
+    if metric == "llm_tokens_per_sec":
+        return "토큰/초"
+    if metric in ("llm_output_tokens", "llm_input_tokens"):
+        return "개"
+    if metric.startswith("llm_"):
+        return "초"
+    return "B/s"
 
 
 def metric_title(metric: str) -> str:
@@ -211,7 +237,15 @@ def _write_value_sheet(sheet, formats: dict, metrics: list[str], by_time: dict) 
 
 
 def metric_format(metric: str) -> str:
-    return "percent" if metric.endswith("_percent") else "bytes"
+    if metric.endswith("_percent"):
+        return "percent"
+    if metric == "llm_tokens_per_sec":
+        return "rate"
+    if metric in ("llm_output_tokens", "llm_input_tokens"):
+        return "count"
+    if metric.startswith("llm_"):
+        return "seconds"
+    return "bytes"
 
 
 def _release_workbook(workbook) -> None:
@@ -271,6 +305,8 @@ def _formats(workbook) -> dict:
         "bytes": workbook.add_format({"num_format": "#,##0"}),
         "count": workbook.add_format({"num_format": "#,##0"}),
         "number": workbook.add_format({"num_format": "#,##0"}),
+        "seconds": workbook.add_format({"num_format": "0.000"}),
+        "rate": workbook.add_format({"num_format": "0.0"}),
     }
 
 
@@ -279,6 +315,7 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     info = workbook.add_worksheet("측정 정보")
     stats_sheet = workbook.add_worksheet("통계")
     gaps_sheet = workbook.add_worksheet("측정 공백")
+    llm_sheet = workbook.add_worksheet("LLM 응답") if any(t["kind"] == "llm" for t in targets) else None
     value_sheets = {
         target["name"]: workbook.add_worksheet(sheet_names[target["name"]]) for target in targets
     }
@@ -304,7 +341,8 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     for target in targets:
         name, kind = target["name"], target["kind"]
         rows = _read_samples(run_id, name)  # 읽기 끝, 연결 닫힘
-        result = build_stats(run_id, interval, started, ended, False, [name], rows)["targets"][0]
+        no_gap = frozenset([name]) if kind == "llm" else frozenset()  # LLM 대상은 측정 공백을 계산하지 않는다
+        result = build_stats(run_id, interval, started, ended, False, [name], rows, no_gap_targets=no_gap)["targets"][0]
         if kind in memory_by_kind and "mem_percent" in result["metrics"]:
             memory_by_kind[kind] = True
 
@@ -341,8 +379,53 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
 
     if gap_count == 0:
         gaps_sheet.write_string(gaps_row, 0, "없음")
+    if llm_sheet is not None:
+        _write_llm_answers(llm_sheet, formats, run_id, run)
 
     _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind)
+
+
+def _cell(text) -> str:
+    """셀 글자: 금지 글자를 바꾸고 엑셀 한도를 넘으면 자른 뒤 안내를 붙인다.
+    엑셀의 한도는 UTF-16 단위로 센다. 이모지는 두 칸이고, 글자 하나를 반으로 자르지 않는다."""
+    text = xml_safe("" if text is None else str(text))
+    if _utf16_length(text) > CELL_LIMIT:
+        text = _cut_utf16(text, CELL_LIMIT - _utf16_length(CELL_CUT)) + CELL_CUT
+    return text
+
+
+def _write_llm_answers(sheet, formats, run_id: int, run) -> None:
+    """LLM 응답 시트. 답변을 모두 한 번에 읽은 뒤 쓴다(읽는 연결은 쓰기 전에 닫힌다).
+    질문 번호, 반복, 모델 순서로 정렬한다. 질문 글은 측정을 시작할 때 저장한 질문이다."""
+    job = json.loads(run["job"]) if run["job"] else {}
+    prompts = job.get("prompts", [])
+    with closing(connect()) as conn:
+        rows = [dict(row) for row in conn.execute(
+            "SELECT a.target, a.prompt_index, a.repeat_index, a.status, a.error, a.text, a.metrics"
+            " FROM llm_answers a LEFT JOIN run_targets t ON t.run_id = a.run_id AND t.name = a.target"
+            " WHERE a.run_id = ? ORDER BY a.prompt_index, a.repeat_index, t.rowid, a.target", (run_id,))]
+    for column, title in enumerate(LLM_ANSWER_HEADERS):
+        sheet.write_string(0, column, title, formats["header"])
+    sheet.set_column(0, 3, 12)
+    sheet.set_column(4, 9, 16)
+    sheet.set_column(10, 10, 40)
+    sheet.set_column(11, 11, 60)
+    sheet.set_column(12, 12, 40)
+    sheet.freeze_panes(1, 0)
+    for index, row in enumerate(rows, start=1):
+        metrics = json.loads(row["metrics"]) if row["metrics"] else {}
+        prompt = prompts[row["prompt_index"] - 1] if 0 < row["prompt_index"] <= len(prompts) else ""
+        sheet.write_number(index, 0, row["prompt_index"], formats["number"])
+        sheet.write_number(index, 1, row["repeat_index"], formats["number"])
+        sheet.write_string(index, 2, _cell(row["target"]))
+        sheet.write_string(index, 3, ANSWER_STATUS_LABELS.get(row["status"], row["status"]))
+        for column, metric in enumerate(["llm_first_token_sec", "llm_total_sec", "llm_output_tokens",
+                                         "llm_input_tokens", "llm_tokens_per_sec", "llm_load_sec"], start=4):
+            if metric in metrics:
+                sheet.write_number(index, column, metrics[metric], formats[metric_format(metric)])
+        sheet.write_string(index, 10, _cell(prompt))
+        sheet.write_string(index, 11, _cell(row["text"]))
+        sheet.write_string(index, 12, _cell(row["error"]))
 
 
 def _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind) -> None:

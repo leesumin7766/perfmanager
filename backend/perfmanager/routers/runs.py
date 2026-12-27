@@ -1,3 +1,4 @@
+import json
 import re
 from contextlib import closing
 
@@ -30,8 +31,8 @@ def list_runs(project_id: Id, conn: Conn):
     if conn.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
         raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
     rows = conn.execute(
-        "SELECT id, name, status, interval_sec, duration_sec, started_at, ended_at FROM runs"
-        " WHERE project_id = ? ORDER BY id DESC", (project_id,))
+        "SELECT id, name, status, interval_sec, duration_sec, started_at, ended_at,"
+        " json_extract(job, '$.type') AS job_type FROM runs WHERE project_id = ? ORDER BY id DESC", (project_id,))
     return [dict(row) for row in rows]
 
 
@@ -78,6 +79,17 @@ def _run_or_404(conn, run_id: int):
     return row
 
 
+@router.get("/runs/{run_id}/answers")
+def list_answers(run_id: Id, conn: Conn):
+    """LLM 답변 목록. 질문 번호, 반복, 모델 순서(측정을 시작할 때의 순서)로 정렬한다. LLM이 아니면 빈 목록이다."""
+    _run_or_404(conn, run_id)
+    rows = conn.execute(
+        "SELECT a.target, a.prompt_index, a.repeat_index, a.status, a.error, a.text, a.started_at, a.metrics"
+        " FROM llm_answers a LEFT JOIN run_targets t ON t.run_id = a.run_id AND t.name = a.target"
+        " WHERE a.run_id = ? ORDER BY a.prompt_index, a.repeat_index, t.rowid, a.target", (run_id,))
+    return [{**dict(row), "metrics": json.loads(row["metrics"]) if row["metrics"] else None} for row in rows]
+
+
 @router.get("/runs/{run_id}/samples")
 def get_samples(run_id: Id, conn: Conn, target: str = Query(...), metric: str = Query(...),
                 after: str | None = None):
@@ -107,11 +119,14 @@ def get_stats(run_id: Id, conn: Conn, runs: RunManager = Depends(get_manager)):
     run = _run_or_404(conn, run_id)
     names = [row["name"] for row in conn.execute(
         "SELECT name FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
+    no_gap = frozenset(row["name"] for row in conn.execute(
+        "SELECT name FROM run_targets WHERE run_id = ? AND kind = 'llm'", (run_id,)))
     samples = [(row["target"], row["metric"], row["time"], row["value"]) for row in conn.execute(
         "SELECT target, metric, time, value FROM samples WHERE run_id = ?", (run_id,))]
     active = runs.get(run_id)
     running = run["status"] == "running"  # 진행 중이면 아직 없는 값을 공백으로 세지 않는다
-    return build_stats(run_id, run["interval_sec"], run["started_at"], run["ended_at"], running, names, samples)
+    return build_stats(run_id, run["interval_sec"], run["started_at"], run["ended_at"], running, names, samples,
+                       no_gap_targets=no_gap)
 
 
 @router.get("/runs/{run_id}/export")

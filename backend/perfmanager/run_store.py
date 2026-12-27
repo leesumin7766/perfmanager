@@ -44,13 +44,15 @@ def remove_run_folders(run_ids: list[int], runs_dir: Path) -> None:
 
 
 def insert_run(name: str, project_id: int, interval_sec: int, duration_sec: int | None,
-               started_at: str, targets: list[tuple], run_id: int | None = None) -> int:
-    """측정과 장비 기록을 한 트랜잭션으로 남긴다. targets: (device_id, name, kind)."""
+               started_at: str, targets: list[tuple], run_id: int | None = None,
+               job_json: str | None = None) -> int:
+    """측정과 장비 기록을 한 트랜잭션으로 남긴다. targets: (device_id, name, kind).
+    job_json은 작업 설정이다. API 키는 들어오지 않는다."""
     with closing(connect()) as conn, conn:
         cursor = conn.execute(
-            "INSERT INTO runs (id, project_id, name, interval_sec, duration_sec, status, started_at)"
-            " VALUES (?, ?, ?, ?, ?, 'running', ?)",
-            (run_id, project_id, name, interval_sec, duration_sec, started_at),
+            "INSERT INTO runs (id, project_id, name, interval_sec, duration_sec, status, started_at, job)"
+            " VALUES (?, ?, ?, ?, ?, 'running', ?, ?)",
+            (run_id, project_id, name, interval_sec, duration_sec, started_at, job_json),
         )
         run_id = cursor.lastrowid
         for device_id, target_name, kind in targets:
@@ -101,6 +103,23 @@ def save_samples(run_id: int, pairs: list[tuple[str, Sample]]) -> None:
     with closing(connect()) as conn, conn:
         conn.executemany(
             "INSERT INTO samples (run_id, time, target, metric, value) VALUES (?, ?, ?, ?, ?)", rows)
+
+
+def save_answer_with_samples(run_id: int, row: dict, samples: list[tuple[str, Sample]]) -> None:
+    """LLM 답변 한 개와 그 수치를 한 트랜잭션으로 남긴다. 하나라도 실패하면 아무것도 남지 않는다.
+    metrics는 JSON 문자열이다."""
+    metrics = json.dumps(row["metrics"], ensure_ascii=False) if row.get("metrics") is not None else None
+    values = [(run_id, sample.time, name, sample.metric, sample.value) for name, sample in samples]
+    with closing(connect()) as conn, conn:  # 블록이 끝나면 commit, 예외가 나면 rollback
+        conn.execute(
+            "INSERT INTO llm_answers (run_id, target, prompt_index, repeat_index, status, error, text, started_at, metrics)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, row["target"], row["prompt_index"], row["repeat_index"], row["status"], row["error"],
+             row["text"], row["started_at"], metrics),
+        )
+        if values:
+            conn.executemany(
+                "INSERT INTO samples (run_id, time, target, metric, value) VALUES (?, ?, ?, ?, ?)", values)
 
 
 class ValueWriter:

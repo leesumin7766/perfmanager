@@ -14,8 +14,8 @@ def test_tables_and_data_survive_restart(client, project_id, temp_data_dir):
     assert (temp_data_dir / "perfmanager.db").is_file()
     with closing(connect()) as conn:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    # 4단계가 run_targets 테이블을 추가했다(지시서 4단계 DB 절).
-    assert tables == {"projects", "devices", "runs", "samples", "run_targets"}
+    # 4단계가 run_targets 테이블을 추가했다(지시서 4단계 DB 절). 9단계가 llm_models와 llm_answers를 더했다.
+    assert tables == {"projects", "devices", "runs", "samples", "run_targets", "llm_models", "llm_answers"}
 
     restarted = TestClient(main.create_app(), base_url="http://localhost")
     assert [p["id"] for p in restarted.get("/api/projects").json()] == [project_id]

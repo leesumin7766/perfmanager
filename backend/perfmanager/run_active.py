@@ -9,11 +9,13 @@ from .collectors.base import CollectError  # noqa: F401  (수집기 오류는 Ex
 from .collectors.linux import LinuxCollector
 from .collectors.windows import WindowsCollector
 from .db import now_text
+from .jobs.llm import LlmJob
 from .selfusage import SELF_NAME, SelfSampler
 from .ssh import HostKeyError, SshTarget
 
 LINUX_EXTRA_SEC = 30  # 서버의 vmstat이 측정 종료보다 먼저 끝나지 않게 더하는 시간
 DEFAULT_DURATION_SEC = 86400
+JOB_STOP_WAIT_SEC = 15  # 작업을 멈추는 데 기다리는 최대 시간(종료 요청을 받은 뒤)
 
 
 class RunError(Exception):
@@ -42,6 +44,9 @@ class Factories:
 
     def self_usage(self, on_sample, interval_sec):
         return SelfSampler(on_sample, interval_sec)
+
+    def llm(self, **kwargs):
+        return LlmJob(**kwargs)
 
 
 @dataclass
@@ -82,6 +87,8 @@ class ActiveRun:
         self._on_done = on_done
         self._sampler = None
         self._self_stopped = False
+        self._job = None  # 작업(지금은 LLM 비교). 측정에 최대 하나다
+        self._job_stopped = False
         self._state = threading.RLock()  # 장비 상태(메모리)를 지킨다. 조회는 이 락만 잠깐 쓴다.
         self._finish_lock = threading.Lock()  # 종료는 한 번에 한 번만
         self._unsaved: dict[str, dict] = {}  # DB에 쓰지 못한 장비 상태(나중에 다시 쓴다)
@@ -153,13 +160,56 @@ class ActiveRun:
 
     # ---- 시작 ----
 
-    def start(self, devices: list[dict], passwords: dict[int, str], duration_sec: int | None) -> None:
+    def start(self, devices: list[dict], passwords: dict[int, str], duration_sec: int | None,
+              job: dict | None = None) -> None:
         self.writer.start()
         for device in (d for d in devices if d["kind"] == "linux"):
             self._start_linux(device, passwords.get(device["id"]), duration_sec)
         for device in (d for d in devices if d["kind"] == "windows"):
             self._start_windows(device)
         self._start_self()
+        if job is not None:
+            self._start_job(job)  # 장비와 자체 사용량이 모두 시작된 뒤에 작업을 시작한다
+
+    def _start_job(self, job: dict) -> None:
+        """작업을 시작한다. 대상은 모델 이름이고 측정 대상 기록의 kind는 llm이다."""
+        models = job["models"]
+        for config in models:
+            self._add_target(Target(name=config.spec.name, device_id=None, kind="llm"))
+        try:
+            self._job = self._factories.llm(
+                models=models, prompts=job["prompts"], repeat=job["repeat"],
+                max_tokens=job["max_tokens"], temperature=job["temperature"], timeout_sec=job["timeout_sec"],
+                on_record=self._job_record)
+            self._job.start()
+        except Exception as error:
+            raise RunError(502, f"작업을 시작하지 못했습니다: {error}") from None
+
+    def _job_record(self, row: dict, samples: list) -> None:
+        """답변과 측정값을 한 트랜잭션으로 남긴다. 성공했을 때만 장비별 저장 수를 올린다."""
+        run_store.save_answer_with_samples(self.run_id, row, samples)
+        with self._state:
+            for name, _sample in samples:
+                target = self.targets.get(name)
+                if target is not None:
+                    target.stored += 1
+
+    def _sync_job(self, final: bool) -> None:
+        """작업의 대상 상태를 측정 기록에 옮긴다. 실패는 한 번 정해지면 바뀌지 않는다.
+        final이면 작업이 끝난 뒤의 결과이므로 완료도 옮긴다."""
+        job = self._job
+        if job is None:
+            return
+        for name, (status, error) in job.target_states().items():
+            with self._state:
+                target = self.targets.get(name)
+                if target is None or target.status != "running":
+                    continue
+                if status == "failed":
+                    self._fail(target, error or "작업이 실패했습니다.")
+                elif status == "completed" and final:
+                    target.status = "completed"
+                    self._persist(name, status="completed")
 
     def _start_linux(self, device: dict, password: str | None, duration_sec: int | None) -> None:
         name = device["name"]
@@ -241,8 +291,10 @@ class ActiveRun:
                         to_stop.append(target)
                 if target.kind == "self" and self._sampler is not None and self._sampler.status == "failed":
                     self._fail(target, self._sampler.error or "자체 사용량 기록이 실패했습니다.")
-            devices = [t for t in self.targets.values() if t.kind != "self"]
-            all_failed = bool(devices) and all(t.status == "failed" for t in devices)
+            devices = [t for t in self.targets.values() if t.kind in ("windows", "linux")]
+            job_done = self._job is None or self._job.finished
+            # 장비가 모두 실패해도 작업이 진행 중이면 측정을 계속한다
+            all_failed = bool(devices) and all(t.status == "failed" for t in devices) and job_done
             now = self._clock()
             end_due = self.end_epoch is not None and now >= self.end_epoch
             retry_due = self._retry_at is not None and now >= self._retry_at
@@ -252,7 +304,10 @@ class ActiveRun:
             except Exception:
                 pass
             target.stopped = True
-        if not self.finished and (all_failed or end_due or retry_due):
+        self._sync_job(final=False)
+        # 작업이 끝나면 측정도 자동으로 끝낸다
+        job_end = self._job is not None and self._job.finished
+        if not self.finished and (all_failed or end_due or retry_due or job_end):
             self._auto_finish()
 
     def _auto_finish(self) -> None:
@@ -296,6 +351,7 @@ class ActiveRun:
                 self.last_error = None  # 다시 처리하는 동안에는 이전 실패 문구를 보이지 않는다
                 if self.ended_at is None:
                     self.ended_at = now_text()
+            self._stop_job()  # 작업을 먼저 멈춘다
             self._stop_windows()
             self._stop_self()
             if not self._writer_closed:
@@ -313,6 +369,17 @@ class ActiveRun:
                 raise FinishPending(self.last_error)
             self._finalize()
             return "done"
+
+    def _stop_job(self) -> None:
+        if self._job is None or self._job_stopped:
+            return
+        stopped = self._job.stop(JOB_STOP_WAIT_SEC)
+        self._job_stopped = True
+        if not stopped:
+            for name, (status, _) in self._job.target_states().items():
+                target = self.targets.get(name)
+                if status == "running" and target is not None:
+                    self._fail(target, "작업을 제때 멈추지 못했습니다.")
 
     def _stop_windows(self) -> None:
         for target in [t for t in self.targets.values() if t.kind == "windows"]:
@@ -373,6 +440,7 @@ class ActiveRun:
         target.done = True
 
     def _finalize(self) -> None:
+        self._sync_job(final=True)
         with self._state:
             device_failed = False
             for target in self.targets.values():
@@ -398,6 +466,7 @@ class ActiveRun:
             self.finished = True
             self.stopping = False
             self.last_error = None
+            self._job = None
             for target in self.targets.values():
                 target.collector = None  # 비밀번호를 가진 객체의 참조를 없앤다
                 target.pending = []
@@ -411,6 +480,13 @@ class ActiveRun:
         """시작한 것을 모두 멈춘다. 각 단계가 실패해도 나머지를 계속하고, 못 한 것을 돌려준다."""
         leftovers: list[str] = []
         self._closed.set()
+        if self._job is not None and not self._job_stopped:
+            try:
+                if not self._job.stop(JOB_STOP_WAIT_SEC):
+                    leftovers.append("LLM 작업을 제때 멈추지 못했습니다")
+            except Exception as error:
+                leftovers.append(f"LLM 작업: {error}")
+            self._job_stopped = True
         if self._sampler is not None and not self._self_stopped:
             try:
                 self._sampler.stop()

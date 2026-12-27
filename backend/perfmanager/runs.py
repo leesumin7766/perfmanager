@@ -11,6 +11,8 @@ from pathlib import Path
 from . import run_store
 from .config import data_dir
 from .db import connect, now_text
+from .jobs.llm import ModelConfig
+from .llm_client import ModelSpec, is_external
 from .run_active import (DEFAULT_DURATION_SEC, ActiveRun, Factories, FinishPending, RunError,
                          RunStarting)
 from .run_store import SELF_TARGET
@@ -64,15 +66,18 @@ class RunManager:
 
     def _start(self, project_id: int, body) -> dict:
         devices, passwords = self._check_request(project_id, body)
+        models, job_json = self._check_job(project_id, body.job) if body.job is not None else ([], None)
         with self._lock:
             if self._active or self._db_has_running_run():
                 raise RunError(409, "이미 진행 중인 측정이 있습니다.")
-            targets = [(d["id"], d["name"], d["kind"]) for d in devices] + [(None, SELF_TARGET, "self")]
+            targets = ([(d["id"], d["name"], d["kind"]) for d in devices]
+                       + [(None, config.spec.name, "llm") for config in models]
+                       + [(None, SELF_TARGET, "self")])
             run_id, run_dir = self._reserve_run_folder()
             try:
                 run_store.insert_run(
                     body.name, project_id, body.interval_sec, body.duration_sec, now_text(), targets,
-                    run_id=run_id)
+                    run_id=run_id, job_json=job_json)
             except Exception as error:
                 shutil.rmtree(run_dir, ignore_errors=True)  # 방금 만든 폴더만 지운다
                 raise RunError(502, f"측정 기록을 만들지 못했습니다: {error}") from None
@@ -82,7 +87,12 @@ class RunManager:
         try:
             try:
                 ordered = sorted(devices, key=lambda d: d["kind"] != "linux")  # Linux를 먼저 시작한다
-                run.start(ordered, passwords, body.duration_sec)
+                job = None
+                if body.job is not None:
+                    job = {"models": models, "prompts": body.job.prompts, "repeat": body.job.repeat,
+                           "max_tokens": body.job.max_tokens, "temperature": body.job.temperature,
+                           "timeout_sec": body.job.timeout_sec}
+                run.start(ordered, passwords, body.duration_sec, job=job)
                 started_at = now_text()
                 run_store.update_run_started(run_id, started_at)
             except RunError:
@@ -155,6 +165,41 @@ class RunManager:
         with closing(connect()) as conn:
             return conn.execute("SELECT 1 FROM runs WHERE status = 'running' LIMIT 1").fetchone() is not None
 
+    def _check_job(self, project_id: int, job) -> tuple[list[ModelConfig], str]:
+        """LLM 작업을 검사하고 실행할 모델 설정과 DB에 남길 설정(JSON, API 키 없음)을 돌려준다.
+        외부 서버는 allow_external이 없으면 질문을 하나도 보내기 전에 422로 거른다."""
+        with closing(connect()) as conn:
+            rows = {row["id"]: dict(row) for row in conn.execute(
+                "SELECT * FROM llm_models WHERE project_id = ?", (project_id,))}
+        for model_id in job.model_ids:
+            if model_id not in rows:
+                raise RunError(422, f"LLM 모델 {model_id}은(는) 이 프로젝트에 없습니다.")
+        for key in job.api_keys:
+            if int(key) not in job.model_ids:
+                raise RunError(422, "선택하지 않은 모델의 API 키는 보낼 수 없습니다.")
+        configs = []
+        for model_id in job.model_ids:
+            row = rows[model_id]
+            key = job.api_keys.get(str(model_id))
+            if row["needs_key"] and not key:
+                raise RunError(422, f"모델 '{row['name']}'에는 API 키가 필요합니다.")
+            if not row["needs_key"] and key:
+                raise RunError(422, f"모델 '{row['name']}'에는 API 키를 보낼 수 없습니다.")
+            spec = ModelSpec(row["name"], row["api"], row["base_url"], row["model"], is_external(row["base_url"]))
+            configs.append(ModelConfig(spec=spec, api_key=key, model_id=model_id))
+        if any(c.spec.external for c in configs) and not job.allow_external:
+            raise RunError(422, "외부 서버로 질문을 보냅니다. 보내도 되는 내용인지 확인하세요.")
+        job_json = json.dumps({
+            "type": "llm",
+            "model_ids": list(job.model_ids),
+            "models": [{"id": c.model_id, "name": c.spec.name, "api": c.spec.api, "base_url": c.spec.base_url,
+                        "model": c.spec.model, "external": c.spec.external} for c in configs],
+            "prompts": job.prompts, "repeat": job.repeat, "max_tokens": job.max_tokens,
+            "temperature": job.temperature, "timeout_sec": job.timeout_sec,
+            "allow_external": job.allow_external,
+        }, ensure_ascii=False)
+        return configs, job_json
+
     def _check_request(self, project_id: int, body) -> tuple[list[dict], dict[int, str]]:
         with closing(connect()) as conn:
             if conn.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
@@ -192,6 +237,7 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
             "SELECT name, device_id, kind, status, error, log_file, missing_metrics, clock_offset_sec"
             " FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
     info = dict(row)
+    info["job"] = json.loads(info["job"]) if info.get("job") else None  # 작업 설정(객체). API 키는 없다
     info["stopping"] = False
     info["last_error"] = None
     active = manager.get(run_id) if manager else None

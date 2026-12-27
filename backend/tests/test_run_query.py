@@ -88,6 +88,7 @@ def test_stats_endpoint_matches_stored_values_by_hand(env):
     with closing(connect()) as conn, conn:  # 커밋까지 해야 반영된다
         conn.execute("UPDATE runs SET started_at = ?, ended_at = ? WHERE id = ?",
                      ("2026-12-26 10:00:00", "2026-12-26 10:00:06", run_id))
+        conn.execute("DELETE FROM samples WHERE run_id = ?", (run_id,))  # 가짜 수집기가 종료 전에 만든 값을 지운다
     run_store.save_samples(run_id, [
         ("내 PC", _sample(f"2026-12-26 10:00:0{s}", "cpu_percent", float(v)))
         for s, v in [(1, 10), (2, 20), (3, 30), (4, 40), (6, 60)]])  # 5초에 값이 없다
