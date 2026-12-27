@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api, type Device, type Project } from '../api'
+import { api, type Device, type LlmModel, type Project } from '../api'
 import { DeviceSection } from '../components/DeviceSection'
+import { LlmModelSection } from '../components/LlmModelSection'
 import { RunList } from '../components/RunList'
 import { RunStartForm } from '../components/RunStartForm'
 import { ErrorText, HomeLink, Section } from '../components/common'
@@ -19,6 +20,7 @@ function periodText(project: Project): string | null {
 export function ProjectPage({ id }: { id: number }) {
   const [project, setProject] = useState<Project | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
+  const [models, setModels] = useState<LlmModel[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState(0)
@@ -27,11 +29,12 @@ export function ProjectPage({ id }: { id: number }) {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.getProject(id), api.listDevices(id)]).then(
-      ([nextProject, nextDevices]) => {
+    Promise.all([api.getProject(id), api.listDevices(id), api.listLlmModels(id)]).then(
+      ([nextProject, nextDevices, nextModels]) => {
         if (!cancelled) {
           setProject(nextProject)
           setDevices(nextDevices)
+          setModels(nextModels)
           setError(null)
           setLoaded(true)
         }
@@ -73,8 +76,9 @@ export function ProjectPage({ id }: { id: number }) {
       {period && <p>기간: {period}</p>}
       <ErrorText message={error} />
       <DeviceSection projectId={id} devices={devices} onChanged={reload} />
+      <LlmModelSection projectId={id} models={models} onChanged={reload} />
       <Section title="측정 시작">
-        <RunStartForm projectId={id} devices={devices} />
+        <RunStartForm projectId={id} devices={devices} models={models} />
       </Section>
       <Section title="측정 목록">
         <RunList projectId={id} />

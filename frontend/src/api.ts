@@ -73,6 +73,18 @@ const FIELD_LABELS: Record<string, string> = {
   password: '비밀번호',
   accept_host_key: '서버 지문',
   force: '강제 종료',
+  base_url: '주소',
+  api: '종류',
+  model: '모델 이름',
+  needs_key: 'API 키 필요 여부',
+  model_ids: '모델',
+  prompts: '질문',
+  repeat: '반복 횟수',
+  max_tokens: '최대 출력 토큰',
+  temperature: 'temperature',
+  timeout_sec: '답변 제한 시간',
+  allow_external: '외부 서버 확인',
+  api_keys: 'API 키',
 }
 
 export function detailMessage(detail: unknown): string {
@@ -205,12 +217,14 @@ export type RunSummary = {
   ended_at: string | null
   interval_sec: number
   duration_sec: number | null
+  job_type?: string | null // 목록에서만 온다. 작업이 없으면 null
+  has_devices: boolean // 장비 지표(windows나 linux 대상)가 있으면 true. 목록에서만 온다
 }
 
 export type RunTarget = {
   name: string
   device_id: number | null
-  kind: 'windows' | 'linux' | 'self'
+  kind: 'windows' | 'linux' | 'self' | 'llm'
   status: 'running' | 'completed' | 'failed'
   error: string | null
   log_file: string | null
@@ -218,10 +232,37 @@ export type RunTarget = {
   clock_offset_sec: number | null
 }
 
+// 측정 조회 응답의 작업 설정. API 키는 들어 있지 않다.
+export type JobInfo = {
+  type: string
+  model_ids?: number[]
+  models?: { id: number; name: string; api: string; base_url: string; model: string; external: boolean }[]
+  prompts?: string[]
+  repeat?: number
+  max_tokens?: number | null
+  temperature?: number | null
+  timeout_sec?: number
+  allow_external?: boolean
+}
+
 export type RunInfo = RunSummary & {
   stopping: boolean
   last_error: string | null
   targets: RunTarget[]
+  job: JobInfo | null
+}
+
+// 작업 본문. 빈 선택 항목은 보내지 않는다(max_tokens, temperature, api_keys가 비었으면 빠진다).
+export type LlmJobBody = {
+  type: 'llm'
+  model_ids: number[]
+  prompts: string[]
+  repeat: number
+  timeout_sec: number
+  allow_external: boolean
+  max_tokens?: number
+  temperature?: number
+  api_keys?: Record<string, string>
 }
 
 export type RunCreate = {
@@ -230,6 +271,42 @@ export type RunCreate = {
   interval_sec: number
   duration_sec?: number
   passwords?: Record<string, string>
+  job?: LlmJobBody
+}
+
+export type LlmApi = 'ollama' | 'openai'
+
+export type LlmModel = {
+  id: number
+  project_id: number
+  name: string
+  api: LlmApi
+  base_url: string
+  model: string
+  needs_key: boolean
+  external: boolean
+  created_at: string
+}
+
+export type LlmModelCreate = {
+  name: string
+  api: LlmApi
+  base_url: string
+  model: string
+  needs_key: boolean
+}
+
+export type LlmCheckResult = { ok: boolean; model_found: boolean | null }
+
+export type LlmAnswer = {
+  target: string
+  prompt_index: number
+  repeat_index: number
+  status: 'completed' | 'failed' | 'cancelled'
+  error: string | null
+  text: string | null
+  started_at: string
+  metrics: Record<string, number> | null
 }
 
 export type SamplePoint = { time: string; value: number }
@@ -286,4 +363,14 @@ export const api = {
     request<Device>('POST', `/api/projects/${projectId}/devices`, body),
   deleteDevice: (id: number) => request<null>('DELETE', `/api/devices/${id}`),
   checkDevice: (id: number, body: CheckBody) => request<CheckResult>('POST', `/api/devices/${id}/check`, body),
+  listLlmModels: (projectId: number, signal?: AbortSignal) =>
+    request<LlmModel[]>('GET', `/api/projects/${projectId}/llm-models`, undefined, signal),
+  createLlmModel: (projectId: number, body: LlmModelCreate) =>
+    request<LlmModel>('POST', `/api/projects/${projectId}/llm-models`, body),
+  deleteLlmModel: (id: number) => request<null>('DELETE', `/api/llm-models/${id}`),
+  // 연결 확인. 키는 이 요청의 본문에만 들어간다. 키가 없으면 빈 본문을 보낸다.
+  checkLlmModel: (id: number, apiKey?: string) =>
+    request<LlmCheckResult>('POST', `/api/llm-models/${id}/check`, apiKey ? { api_key: apiKey } : {}),
+  listAnswers: (runId: number, signal?: AbortSignal) =>
+    request<LlmAnswer[]>('GET', `/api/runs/${runId}/answers`, undefined, signal),
 }

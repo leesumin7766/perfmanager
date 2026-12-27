@@ -131,7 +131,8 @@ export function orderTargets<T extends { name: string }>(targets: T[], deviceNam
 }
 
 export type Gap = { start: string; end: string; seconds: number }
-export type Band = { start: number; end: number }
+// 그래프 배경의 구간. 색과 이름은 LLM 요청 구간에만 붙는다(측정 공백은 기본 색).
+export type Band = { start: number; end: number; color?: string; label?: string }
 
 // 측정 공백을 그래프 배경으로 칠할 구간(초 단위 시각)
 export function gapBands(gaps: Gap[]): Band[] {

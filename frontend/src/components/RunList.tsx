@@ -28,6 +28,18 @@ export function RunList({ projectId }: { projectId: number }) {
   const now = useNow()
   useOnReconnect(() => setVersion((value) => value + 1))
 
+  // 비교는 끝난 측정 가운데 장비 지표(has_devices)가 있는 것만. 작업 종류와 관계없이 이것으로만 판단한다.
+  function comparable(run: RunSummary): boolean {
+    return run.status !== 'running' && run.has_devices
+  }
+
+  function reasonFor(run: RunSummary): string | undefined {
+    if (run.status === 'running') {
+      return '진행 중인 측정은 고를 수 없습니다.'
+    }
+    return run.has_devices ? undefined : '장비 지표가 없어 비교할 수 없습니다.'
+  }
+
   useEffect(() => {
     let cancelled = false
     api.listRuns(projectId).then(
@@ -77,7 +89,7 @@ export function RunList({ projectId }: { projectId: number }) {
   }
 
   // 목록을 다시 읽어 사라졌거나 진행 중이 된 측정은 고른 것에서 뺀다.
-  const chosen = runs.filter((run) => selected.includes(run.id) && run.status !== 'running')
+  const chosen = runs.filter((run) => selected.includes(run.id) && comparable(run))
   let compareHref: string | null = null
   if (chosen.length === 2) {
     const [base, other] = pickBase(chosen[0], chosen[1])
@@ -119,14 +131,16 @@ export function RunList({ projectId }: { projectId: number }) {
                   <input
                     type="checkbox"
                     aria-label={`${run.name} 비교에 고르기`}
-                    title={run.status === 'running' ? '진행 중인 측정은 고를 수 없습니다.' : undefined}
-                    disabled={run.status === 'running'}
+                    title={reasonFor(run)}
+                    disabled={!comparable(run)}
                     checked={selected.includes(run.id)}
                     onChange={() => toggle(run.id)}
                   />
+                  {reasonFor(run) !== undefined && <span className="note"> {reasonFor(run)}</span>}
                 </td>
                 <td>
                   <a href={routeHref({ name: 'run', id: run.id })}>{run.name}</a>
+                  {run.job_type === 'llm' && <span className="badge"> LLM</span>}
                 </td>
                 <td>{statusLabel(run.status)}</td>
                 <td>{run.started_at ?? '-'}</td>

@@ -12,6 +12,8 @@ export type ChartLine = {
   dash?: number[]
 }
 
+export type BandLegendItem = { label: string; color: string }
+
 const HEIGHT = 220
 const AXIS_WIDTH = 90 // "100.0%"와 "999.9 MB/s"가 잘리지 않을 너비
 // 가로축 눈금 간격은 최소 1초부터, 긴 측정(24시간)까지
@@ -27,6 +29,7 @@ export function LineChart({
   percent,
   range,
   bands = [],
+  bandLegend = [],
   xMode = 'clock',
 }: {
   data: uPlot.AlignedData
@@ -34,6 +37,7 @@ export function LineChart({
   percent: boolean
   range?: [number, number]
   bands?: Band[]
+  bandLegend?: BandLegendItem[]
   xMode?: 'clock' | 'elapsed'
 }) {
   const holder = useRef<HTMLDivElement>(null)
@@ -103,8 +107,8 @@ export function LineChart({
           (u: uPlot) => {
             const { left, top, width, height } = u.bbox
             u.ctx.save()
-            u.ctx.fillStyle = BAND_COLOR
             for (const band of bandsRef.current) {
+              u.ctx.fillStyle = band.color ?? BAND_COLOR
               const from = Math.max(left, u.valToPos(band.start, 'x', true))
               const to = Math.min(left + width, u.valToPos(band.end, 'x', true))
               if (to > from) {
@@ -143,5 +147,18 @@ export function LineChart({
     return () => observer.disconnect()
   }, [])
 
-  return <div ref={holder} className="chart" />
+  return (
+    <>
+      <div ref={holder} className="chart" />
+      {bandLegend.length > 0 && (
+        <ul className="band-legend">
+          {bandLegend.map((item) => (
+            <li key={item.label}>
+              <span className="swatch" style={{ background: item.color }} aria-hidden="true" /> {item.label}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
 }

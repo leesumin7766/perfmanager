@@ -1,9 +1,11 @@
 import { api, type RunInfo, type RunStats, type RunTarget } from '../api'
-import { LineChart } from './Chart'
+import { LineChart, type BandLegendItem } from './Chart'
 import { ErrorText } from './common'
 import { metricLabel, parseLocalTime } from '../format'
 import { useFetch, type FetchState } from '../hooks'
-import { buildGraphData, hasMixedMemory, WINDOWS_METRICS, type Gap, type GraphData, type GraphInput } from '../series'
+import { buildGraphData, hasMixedMemory, lineStyle, WINDOWS_METRICS, type Band, type Gap, type GraphData, type GraphInput } from '../series'
+import { requestSpans, withAlpha } from '../llm'
+import type { LlmAnswer } from '../api'
 
 function seconds(text: string | null): number | null {
   const moment = text ? parseLocalTime(text) : null
@@ -19,12 +21,16 @@ function MetricGraph({
   intervalSec,
   range,
   lines,
+  llmBands,
+  legend,
 }: {
   runId: number
   metric: string
   intervalSec: number
   range: [number, number] | undefined
   lines: MetricLine[]
+  llmBands: Band[]
+  legend: BandLegendItem[]
 }) {
   const graph: FetchState<GraphData> = useFetch(`graph:${runId}:${metric}`, async (signal) => {
     const inputs: GraphInput[] = []
@@ -51,7 +57,8 @@ function MetricGraph({
     <LineChart
       data={graph.data.data}
       lines={graph.data.lines}
-      bands={graph.data.bands}
+      bands={[...graph.data.bands, ...llmBands]}
+      bandLegend={legend}
       percent={metric.endsWith('_percent')}
       range={range}
     />
@@ -59,14 +66,19 @@ function MetricGraph({
 }
 
 // 결과 그래프. 지표마다 하나씩, 값이 있는 장비만 선으로 그린다. perfmanager 자체 사용량은 그래프에 넣지 않는다.
+// answers가 있으면(LLM 측정) 완료한 요청 구간을 옅은 배경으로 겹친다. 모델마다 색 하나이고 범례가 있다.
 export function ResultGraphs({
   info,
   targets,
   stats,
+  answers = null,
+  models = [],
 }: {
   info: RunInfo
   targets: RunTarget[]
   stats: FetchState<RunStats>
+  answers?: LlmAnswer[] | null
+  models?: string[]
 }) {
   if (stats.loading) {
     return <p>그래프를 준비하는 중입니다.</p>
@@ -79,6 +91,16 @@ export function ResultGraphs({
   const ended = seconds(info.ended_at)
   const range: [number, number] | undefined =
     started !== null && ended !== null && ended > started ? [started, ended] : undefined
+  // 장비 선이 먼저 쓰는 색 다음부터 LLM 모델 색을 쓴다. 같은 색이 겹쳐 보이지 않게 장비 수만큼 건너뛴다.
+  const deviceCount = targets.filter((target) => target.kind === 'windows' || target.kind === 'linux').length
+  const colorOf = (name: string) => lineStyle(deviceCount + Math.max(0, models.indexOf(name))).stroke
+  const llmBands: Band[] = requestSpans(answers ?? []).map((span) => ({
+    start: span.start,
+    end: span.end,
+    color: withAlpha(colorOf(span.target), 0.18),
+    label: span.target,
+  }))
+  const legend: BandLegendItem[] = models.map((name) => ({ label: name, color: withAlpha(colorOf(name), 0.4) }))
   const mixedMemory = hasMixedMemory(
     targets.map((target) => ({ kind: target.kind, hasMemory: byName.get(target.name)?.metrics['mem_percent'] !== undefined })),
   )
@@ -87,7 +109,8 @@ export function ResultGraphs({
     <>
       {WINDOWS_METRICS.map((metric) => {
         const graphTargets = targets.filter(
-          (target) => target.kind !== 'self' && byName.get(target.name)?.metrics[metric] !== undefined,
+          (target) =>
+            target.kind !== 'self' && target.kind !== 'llm' && byName.get(target.name)?.metrics[metric] !== undefined,
         )
         if (graphTargets.length === 0) {
           return null
@@ -102,6 +125,8 @@ export function ResultGraphs({
               metric={metric}
               intervalSec={info.interval_sec}
               range={range}
+              llmBands={llmBands}
+              legend={legend}
               lines={graphTargets.map((target) => ({
                 name: target.name,
                 index: targets.indexOf(target),

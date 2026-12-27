@@ -1,16 +1,20 @@
 import { useState } from 'react'
-import { api, type RunInfo, type RunTarget } from '../api'
+import { api, type LlmAnswer, type RunInfo, type RunTarget } from '../api'
 import { LineChart, type ChartLine } from '../components/Chart'
 import { HomeLink, ErrorText } from '../components/common'
 import { ResultGraphs } from '../components/ResultGraphs'
 import { ExportButton } from '../components/ExportButton'
 import { ResultStats } from '../components/ResultStats'
+import { LlmProgress } from '../components/LlmProgress'
+import { LlmResult } from '../components/LlmResult'
+import { useAnswers } from '../components/useAnswers'
 import { useNow } from '../components/useNow'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
 import { dashIfEmpty, formatDuration, metricLabel, parseLocalTime, statusLabel, targetLabel } from '../format'
 import { useFetch } from '../hooks'
 import { joinLines, orderTargets, toLine, WINDOWS_METRICS } from '../series'
 import { stopView } from '../stopState'
+import type { TargetState } from '../llm'
 
 function seconds(text: string | null): number | null {
   const moment = text ? parseLocalTime(text) : null
@@ -125,10 +129,33 @@ function LiveView({
 
       <TargetTable targets={info.targets} />
 
+      {info.job?.type === 'llm' && <LiveLlm info={info} />}
+
       {windows.length > 0 && (
         <Charts series={series} targets={windows.map((target) => target.name)} intervalSec={info.interval_sec} />
       )}
-      <p className="note">Linux 값은 측정이 끝나면 표시됩니다.</p>
+      {info.targets.some((target) => target.kind === 'linux') && (
+        <p className="note">Linux 값은 측정이 끝나면 표시됩니다.</p>
+      )}
+    </>
+  )
+}
+
+// 대상 이름으로 상태를 찾는다. LLM 대상의 이름은 모델 이름이다.
+function targetStates(targets: RunTarget[]): Record<string, TargetState> {
+  return Object.fromEntries(targets.map((target) => [target.name, { status: target.status, error: target.error }]))
+}
+
+// 진행 중인 LLM 작업: 답변을 3초마다 읽는다.
+function LiveLlm({ info }: { info: RunInfo }) {
+  const { answers, error } = useAnswers(info.id, true)
+  const models = (info.job?.models ?? []).map((model) => model.name)
+  const prompts = info.job?.prompts ?? []
+  const repeat = info.job?.repeat ?? 1
+  return (
+    <>
+      <ErrorText message={error} />
+      <LlmProgress answers={answers} models={models} prompts={prompts} repeat={repeat} total={models.length * prompts.length * repeat} targets={targetStates(info.targets)} />
     </>
   )
 }
@@ -169,7 +196,14 @@ function ResultView({ info }: { info: RunInfo }) {
   const now = useNow()
   const devices = useFetch(`devices:${info.project_id}`, (signal) => api.listDevices(info.project_id, signal))
   const stats = useFetch(`stats:${info.id}`, (signal) => api.getStats(info.id, signal))
+  // 작업이 없는 측정은 답변을 읽지 않는다.
+  const llm = info.job?.type === 'llm' ? info.job : null
+  const answers = useFetch(`answers:${info.id}`, (signal) =>
+    llm ? api.listAnswers(info.id, signal) : Promise.resolve([] as LlmAnswer[]),
+  )
   const targets = orderTargets(info.targets, (devices.data ?? []).map((device) => device.name))
+  const deviceTargets = targets.filter((target) => target.kind !== 'llm')
+  const modelNames = (llm?.models ?? []).map((model) => model.name)
   return (
     <>
       <h1>{info.name}</h1>
@@ -179,8 +213,31 @@ function ResultView({ info }: { info: RunInfo }) {
       </p>
       <ExportButton key={info.id} runId={info.id} />
       <TargetTable targets={targets} />
-      <ResultStats targets={targets} stats={stats} />
-      <ResultGraphs info={info} targets={targets} stats={stats} />
+      {llm && (
+        <LlmResult
+          answers={answers}
+          stats={stats}
+          models={modelNames}
+          prompts={llm.prompts ?? []}
+          repeat={llm.repeat ?? 1}
+          ollama={(llm.models ?? []).some((model) => model.api === 'ollama')}
+          targets={targetStates(info.targets)}
+        />
+      )}
+      {deviceTargets.length === 0 ? (
+        llm && <p className="note">이 측정에는 장비가 없어 장비 통계와 그래프가 없습니다.</p>
+      ) : (
+        <>
+          <ResultStats targets={deviceTargets} stats={stats} />
+          <ResultGraphs
+            info={info}
+            targets={deviceTargets}
+            stats={stats}
+            answers={llm ? answers.data : null}
+            models={modelNames}
+          />
+        </>
+      )}
     </>
   )
 }

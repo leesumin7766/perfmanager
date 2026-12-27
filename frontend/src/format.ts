@@ -90,16 +90,33 @@ const METRIC_LABELS: Record<string, string> = {
   disk_write_bytes_per_sec: '디스크 쓰기',
   net_recv_bytes_per_sec: '네트워크 수신',
   net_sent_bytes_per_sec: '네트워크 송신',
+  llm_first_token_sec: '첫 글자까지',
+  llm_total_sec: '전체 응답 시간',
+  llm_output_tokens: '출력 토큰',
+  llm_input_tokens: '입력 토큰',
+  llm_tokens_per_sec: '생성 속도',
+  llm_load_sec: '모델 불러오기',
 }
 
 export function metricLabel(metric: string): string {
   return METRIC_LABELS[metric] ?? metric
 }
 
+// 초 단위 값: 10초 미만은 소수점 둘째 자리, 그 밖은 첫째 자리. 없으면 -
+export function formatSeconds(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return '-'
+  }
+  return `${value < 10 ? value.toFixed(2) : value.toFixed(1)}초`
+}
+
 // 장비 이름 옆에 붙이는 종류. perfmanager 자체 사용량은 따로 적는다.
 export function targetLabel(target: { name: string; kind: string }): string {
   if (target.kind === 'self') {
     return 'perfmanager 자체 사용량'
+  }
+  if (target.kind === 'llm') {
+    return `${target.name} (LLM)`
   }
   return target.kind === 'windows' ? `${target.name} (Windows)` : `${target.name} (Linux)`
 }
@@ -114,6 +131,15 @@ export function formatMetricValue(metric: string, value: number | null | undefin
   }
   if (metric.endsWith('_bytes_per_sec')) {
     return formatRate(value)
+  }
+  if (metric === 'llm_tokens_per_sec') {
+    return `${value.toFixed(1)} 토큰/초`
+  }
+  if (metric === 'llm_output_tokens' || metric === 'llm_input_tokens') {
+    return `${Math.round(value)}개`
+  }
+  if (metric.startsWith('llm_')) {
+    return formatSeconds(value)
   }
   return String(value)
 }

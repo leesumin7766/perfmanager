@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dashIfEmpty, formatBytes, formatDiff, formatDuration, formatElapsedTick, formatMetricValue, formatPercent, formatPercentChange, formatRate, metricLabel, parseLocalTime, statusLabel, targetLabel } from './format'
+import { dashIfEmpty, formatBytes, formatDiff, formatDuration, formatElapsedTick, formatMetricValue, formatPercent, formatPercentChange, formatRate, formatSeconds, metricLabel, parseLocalTime, statusLabel, targetLabel } from './format'
 
 describe('사용률', () => {
   it('소수점 한 자리와 %를 붙인다', () => {
@@ -133,5 +133,23 @@ describe('가로축 경과 시간 눈금', () => {
   })
   it('마우스 값은 기존의 자세한 형식을 그대로 쓴다', () => {
     expect(formatDuration(7200)).toBe('2시간 0분 0초')
+  })
+})
+
+
+describe('LLM 표시 형식', () => {
+  it('초 단위는 10초 미만이면 소수 둘째 자리', () => {
+    expect(formatSeconds(0.0185)).toBe('0.02초')
+    expect(formatSeconds(12.345)).toBe('12.3초')
+    expect(formatSeconds(null)).toBe('-')
+  })
+  it('LLM 지표의 값 표시와 이름', () => {
+    expect(formatMetricValue('llm_tokens_per_sec', 6.2)).toBe('6.2 토큰/초')
+    expect(formatMetricValue('llm_output_tokens', 9)).toBe('9개')
+    expect(formatMetricValue('llm_total_sec', 1.02)).toBe('1.02초')
+    expect(metricLabel('llm_first_token_sec')).toBe('첫 글자까지')
+  })
+  it('LLM 대상은 kind를 LLM으로 적는다', () => {
+    expect(targetLabel({ name: '모델A', kind: 'llm' })).toBe('모델A (LLM)')
   })
 })

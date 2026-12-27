@@ -223,3 +223,94 @@ code {
 .compare-bar .note {
   margin: 0;
 }
+
+/* LLM 화면 */
+.badge {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+.llm-job .prompts,
+.llm-job .prompt-row {
+  display: grid;
+  gap: 6px;
+}
+.llm-job textarea {
+  width: 100%;
+  min-height: 3.5em;
+  font: inherit;
+}
+.llm-table td.num {
+  white-space: nowrap; /* 숫자 칸은 줄바꿈하지 않는다. 좁은 화면에서는 표가 가로로 스크롤된다 */
+}
+
+.llm-table td.best {
+  font-weight: 700;
+}
+.answer-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.prompt-text,
+.answer-text {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: inherit;
+}
+.prompt-text {
+  max-height: 8em;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+}
+.answer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.answer-card {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+}
+.answer-card h3 {
+  margin: 0 0 4px;
+  font-size: 1em;
+}
+.answer-metrics {
+  margin: 4px 0;
+  padding-left: 1.2em;
+}
+.answer-scroll {
+  max-height: 16em;
+  overflow: auto;
+  padding-right: 4px;
+}
+.answer-scroll:focus,
+.prompt-text:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.band-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.band-legend .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  border: 1px solid #888;
+  vertical-align: middle;
+}

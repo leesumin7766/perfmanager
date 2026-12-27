@@ -1,9 +1,22 @@
 import { useId, useState, type FormEvent } from 'react'
-import { api, ApiError, type Device, type RunCreate } from '../api'
+import { api, ApiError, type Device, type LlmJobBody, type LlmModel, type RunCreate } from '../api'
 import { ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
+import { buildJobBody, pruneForm, validateJobForm, type JobForm } from '../llm'
 import { routeHref } from '../route'
 import { needsPassword } from './useDeviceCheck'
+import { LlmJobPart } from './LlmJobPart'
+
+const EMPTY_JOB: JobForm = {
+  modelIds: [],
+  prompts: [''],
+  repeat: '1',
+  maxTokens: '',
+  temperature: '',
+  timeoutSec: '300',
+  allowExternal: false,
+  apiKeys: {},
+}
 
 type HostKeyNoticeState = { deviceName: string; code: string; fingerprint?: string }
 
@@ -94,8 +107,12 @@ function HostKeyNotice({ notice, devices }: { notice: HostKeyNoticeState; device
   )
 }
 
-export function RunStartForm({ projectId, devices }: { projectId: number; devices: Device[] }) {
+export function RunStartForm({ projectId, devices, models }: { projectId: number; devices: Device[]; models: LlmModel[] }) {
   const [name, setName] = useState('')
+  const [jobKind, setJobKind] = useState<'none' | 'llm'>('none')
+  const [job, setJob] = useState<JobForm>(EMPTY_JOB)
+  // 목록에서 사라진 모델은 고른 것에서 뺀다. 화면, 검사, 요청이 모두 이 값을 쓴다.
+  const view = pruneForm(job, models)
   const [unchecked, setUnchecked] = useState<number[]>([])
   const [timed, setTimed] = useState(false)
   const [minutes, setMinutes] = useState('10')
@@ -122,7 +139,8 @@ export function RunStartForm({ projectId, devices }: { projectId: number; device
       setError('측정 이름을 입력하세요.')
       return
     }
-    if (selected.length === 0) {
+    const useLlm = jobKind === 'llm'
+    if (!useLlm && selected.length === 0) {
       setError('장비를 하나 이상 고르세요.')
       return
     }
@@ -151,12 +169,24 @@ export function RunStartForm({ projectId, devices }: { projectId: number; device
       }
       passwordsToSend[String(device.id)] = value
     }
+    let jobBody: LlmJobBody | undefined
+    if (useLlm) {
+      const jobError = validateJobForm(view, models)
+      if (jobError !== null) {
+        setError(jobError)
+        return
+      }
+      jobBody = buildJobBody(view, models)
+    }
     const body: RunCreate = { name: name.trim(), device_ids: selected.map((device) => device.id), interval_sec: intervalSec }
     if (durationSec !== undefined) {
       body.duration_sec = durationSec
     }
     if (Object.keys(passwordsToSend).length > 0) {
       body.passwords = passwordsToSend
+    }
+    if (jobBody !== undefined) {
+      body.job = jobBody
     }
     setBusy(true)
     setBusyNotice(true)
@@ -180,6 +210,7 @@ export function RunStartForm({ projectId, devices }: { projectId: number; device
       }
     } finally {
       setPasswords({})
+      setJob((current) => ({ ...current, apiKeys: {} })) // 키는 비운다. 질문은 남는다.
       setBusy(false)
       setBusyNotice(false)
     }
@@ -200,6 +231,17 @@ export function RunStartForm({ projectId, devices }: { projectId: number; device
         <label htmlFor={ids.name}>측정 이름</label>
         <input id={ids.name} value={name} onChange={(event) => setName(event.target.value)} required />
 
+        <span>함께 할 작업</span>
+        <fieldset className="duration">
+          <legend className="sr-only">함께 할 작업</legend>
+          <label className="check">
+            <input type="radio" name={`${ids.name}-job`} checked={jobKind === 'none'} onChange={() => setJobKind('none')} /> 없음
+          </label>
+          <label className="check">
+            <input type="radio" name={`${ids.name}-job`} checked={jobKind === 'llm'} onChange={() => setJobKind('llm')} /> LLM 응답 비교
+          </label>
+        </fieldset>
+
         <span>장비</span>
         <fieldset className="device-picks">
           <legend className="sr-only">측정할 장비</legend>
@@ -218,6 +260,10 @@ export function RunStartForm({ projectId, devices }: { projectId: number; device
             </label>
           ))}
         </fieldset>
+
+        {jobKind === 'llm' && (
+          <p className="note">장비를 함께 고르면 모델이 도는 동안의 CPU와 메모리를 함께 볼 수 있습니다.</p>
+        )}
 
         <span>측정 시간</span>
         <fieldset className="duration">
@@ -241,6 +287,9 @@ export function RunStartForm({ projectId, devices }: { projectId: number; device
         <label htmlFor={ids.interval}>측정 간격(초)</label>
         <input id={ids.interval} type="number" min={1} max={60} value={intervalText} onChange={(event) => setIntervalText(event.target.value)} />
       </div>
+
+      {jobKind === 'llm' && <LlmJobPart models={models} value={view} onChange={setJob} />}
+      {jobKind === 'llm' && <p className="note">작업이 끝나면 자동으로 끝납니다. 시간을 지정하면 그때 중단합니다.</p>}
 
       {askPasswords.map((device) => (
         <PasswordField

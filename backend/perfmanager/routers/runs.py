@@ -30,10 +30,13 @@ def create_run(project_id: Id, body: RunCreate, runs: RunManager = Depends(get_m
 def list_runs(project_id: Id, conn: Conn):
     if conn.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
         raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
+    # has_devices: 장비 지표(windows, linux)가 있는 측정인지. 비교 가능 여부는 이 값으로만 정한다.
     rows = conn.execute(
         "SELECT id, name, status, interval_sec, duration_sec, started_at, ended_at,"
-        " json_extract(job, '$.type') AS job_type FROM runs WHERE project_id = ? ORDER BY id DESC", (project_id,))
-    return [dict(row) for row in rows]
+        " json_extract(job, '$.type') AS job_type,"
+        " EXISTS (SELECT 1 FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ('windows', 'linux'))"
+        " AS has_devices FROM runs WHERE project_id = ? ORDER BY id DESC", (project_id,))
+    return [{**dict(row), "has_devices": bool(row["has_devices"])} for row in rows]
 
 
 @router.get("/runs/active")
