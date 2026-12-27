@@ -1,10 +1,28 @@
 # perfmanager
 
-PC와 서버의 성능을 측정하고 비교하는 웹 프로그램입니다. 개발 중이며, 현재는 프로젝트와 장비를 등록하는 API까지 있습니다.
+PC와 서버의 성능을 측정하고 비교하는 개인용 프로그램입니다. 설계는 [docs/design.md](docs/design.md)에 있습니다.
 
-설계: [docs/design.md](docs/design.md)
+## 할 수 있는 일
 
-## 설치
+- 프로젝트별로 장비를 등록합니다. Windows 장비는 1대, Linux 장비는 여러 대까지 등록할 수 있습니다.
+- 장비의 연결을 확인하고 측정을 시작합니다. 측정 중에는 Windows 장비의 값을 실시간 그래프로 봅니다.
+- 측정을 끝냅니다. Linux 장비의 값은 측정이 끝난 뒤 가져옵니다.
+- 끝난 측정의 통계(평균, 최대, 95백분위), 측정 공백, 그래프를 봅니다.
+- 끝난 측정 두 개를 골라 비교합니다.
+- 측정 결과를 엑셀 파일(`.xlsx`)로 저장합니다.
+- 측정 대상은 Windows(typeperf), Linux(SSH로 vmstat), perfmanager 자체 사용량입니다.
+
+## 실행 파일로 쓰기
+
+Python이나 Node.js를 설치하지 않아도 됩니다.
+
+1. `perfmanager-windows-x64.zip`을 풉니다.
+2. 풀린 `perfmanager` 폴더의 `perfmanager.exe`를 실행합니다.
+3. 브라우저에서 `http://localhost:8000`으로 접속합니다.
+
+자세한 사용법은 압축 안의 `사용 방법.txt`를 보세요.
+
+## 소스로 실행하기
 
 Python 3.13과 Node.js 22가 필요합니다. 프로젝트 루트의 PowerShell에서 실행합니다.
 
@@ -14,18 +32,13 @@ python -m venv .venv
 cd frontend
 npm ci
 npm run build
-```
-
-## 실행
-
-```powershell
-cd backend
+cd ..\backend
 ..\.venv\Scripts\python -m perfmanager
 ```
 
 브라우저에서 `http://localhost:8000`으로 접속합니다. 실행한 PC에서만 접속할 수 있습니다.
 
-데이터는 `data/perfmanager.db`에 저장됩니다. 환경 변수 `PERFMANAGER_DATA_DIR`로 폴더를 바꿀 수 있습니다.
+데이터는 `data\perfmanager.db`에 저장됩니다. 환경 변수 `PERFMANAGER_DATA_DIR`로 폴더를 바꿀 수 있습니다. 상대 경로는 프로젝트 루트 기준입니다.
 
 화면을 개발할 때는 서버를 켠 상태에서 `frontend` 폴더의 `npm run dev`를 실행합니다.
 
@@ -35,3 +48,29 @@ cd backend
 cd backend
 ..\.venv\Scripts\python -m pytest
 ```
+
+화면 테스트와 검사는 `frontend` 폴더에서 실행합니다.
+
+```powershell
+npm test
+npm run lint
+npm run build
+```
+
+Linux 측정 테스트는 `tools\test-linux`의 시험용 컨테이너와 `data\test-linux`의 키 파일이 있을 때만 돌아갑니다. 없으면 그 테스트는 건너뜁니다.
+
+## 실행 파일 만들기
+
+빌드 도구를 한 번 설치합니다.
+
+```powershell
+.venv\Scripts\python -m pip install -r backend\requirements-build.txt
+```
+
+프로젝트 루트에서 빌드합니다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File build\build.ps1
+```
+
+결과는 `dist\perfmanager\`(실행 폴더)와 `dist\perfmanager-windows-x64.zip`(압축 파일)입니다. `dist\perfmanager\data` 폴더가 있으면 사용자의 측정 결과일 수 있으므로 지우지 않고 멈춥니다. 다른 곳으로 옮긴 뒤 다시 빌드하세요.
