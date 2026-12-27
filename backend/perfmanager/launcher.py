@@ -20,6 +20,10 @@ from .main import create_app
 PORT = 8000
 HOST = "127.0.0.1"
 ENTER_PROMPT = "Enter를 누르면 닫힙니다."
+# Ctrl+C 뒤 접속 정리를 기다리는 최대 시간(초). 접속 하나의 정리가 소켓 오류로 끝나지 않아도 이 시간이 지나면
+# 접속을 강제로 닫고 측정 마무리(RunManager.shutdown)까지 진행한다. 24시간 자료의 엑셀 저장은 약 18초 걸리므로
+# 그보다 길게 둔다. 정상 종료는 접속이 바로 끝나므로 이 시간을 기다리지 않는다.
+GRACEFUL_SHUTDOWN_SEC = 30
 
 
 class StartError(Exception):
@@ -95,7 +99,8 @@ def run(port: int = PORT, *, interactive: bool | None = None) -> int:
     except Exception as error:  # noqa: BLE001 - 어떤 오류든 이유를 한국어로 보인다
         traceback.print_exc()
         return _fail(_cannot_start(error), interactive)
-    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port))
+    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port,
+                                           timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SEC))
     print(f"브라우저에서 http://localhost:{port} 으로 접속하세요.")
     print("끝내려면 Ctrl+C를 누르세요.")
     try:

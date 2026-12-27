@@ -27,5 +27,6 @@ PC와 서버의 성능을 측정하고 비교하는 개인용 웹 프로그램�
 | 작업 | 폴더 | 명령 |
 |---|---|---|
 | 테스트 | `backend` | `..\.venv\Scripts\python -m pytest` |
+| 테스트(소켓 오류가 나는 PC) | `backend` | `..\.venv\Scripts\python ..\tools\run_tests.py` |
 | 서버 실행 | `backend` | `..\.venv\Scripts\python -m perfmanager` |
 | 화면 빌드 | `frontend` | `npm run build` |

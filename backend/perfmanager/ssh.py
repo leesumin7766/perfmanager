@@ -67,8 +67,19 @@ class ConnectionLost(CollectError):
 _NET_ERRORS = (paramiko.SSHException, OSError, EOFError)
 
 
-def _lost() -> ConnectionLost:
+def _lost(deadline: float | None = None) -> ConnectionLost:
+    """연결이 끊겼다는 오류. 제한 시간이 이미 지났으면 서버가 제한 시간 안에 답하지 않은 것이므로 그렇게 알린다.
+    예외 종류는 언제나 ConnectionLost다(측정 시작과 종료의 재시도와 정리가 이 종류로 갈린다)."""
+    if deadline is not None and time.monotonic() >= deadline:
+        return ConnectionLost("서버 응답이 제한 시간을 넘었습니다.")
     return ConnectionLost("서버와의 연결이 끊겼습니다.")
+
+
+def _auth_lost(deadline: float) -> CollectError:
+    """인증 중 연결 오류. 제한 시간이 지났으면 그 사실을 알린다. 예외 종류는 CollectError 그대로다."""
+    if time.monotonic() >= deadline:
+        return CollectError("서버 응답이 제한 시간을 넘었습니다.")
+    return CollectError("인증 과정에서 연결이 끊겼습니다.")
 
 
 def _pump(channel) -> tuple[bytes, bool]:
@@ -104,7 +115,7 @@ class Session:
         try:
             channel = self._transport.open_session(timeout=remaining(deadline))
         except _NET_ERRORS:
-            raise _lost() from None
+            raise _lost(deadline) from None
         try:
             return self._read(channel, command, deadline, write)
         finally:
@@ -117,14 +128,14 @@ class Session:
         try:
             channel.exec_command("sh -c " + shlex.quote(command))
         except _NET_ERRORS:
-            raise _lost() from None
+            raise _lost(deadline) from None
         while True:
             remaining(deadline)
             try:
                 data, moved = _pump(channel)
                 finished = not moved and channel.exit_status_ready() and (channel.eof_received or channel.closed)
             except _NET_ERRORS:
-                raise _lost() from None
+                raise _lost(deadline) from None
             if data:
                 write(data)
             if finished:
@@ -137,7 +148,7 @@ class Session:
             try:
                 data, moved = _pump(channel)
             except _NET_ERRORS:
-                raise _lost() from None
+                raise _lost(deadline) from None
             if not moved:
                 break
             if data:
@@ -145,7 +156,7 @@ class Session:
         try:
             return channel.recv_exit_status()
         except _NET_ERRORS:
-            raise _lost() from None
+            raise _lost(deadline) from None
 
     def close(self) -> None:
         self._transport.close()
@@ -211,7 +222,7 @@ def _authenticate(transport: paramiko.Transport, target: SshTarget, deadline: fl
     except paramiko.AuthenticationException:
         raise CollectError("인증에 실패했습니다. 사용자 이름, 비밀번호 또는 키를 확인하세요.") from None
     except (paramiko.SSHException, OSError):
-        raise CollectError("인증 과정에서 연결이 끊겼습니다.") from None
+        raise _auth_lost(deadline) from None
     if not transport.is_authenticated():
         raise CollectError("인증에 실패했습니다. 사용자 이름, 비밀번호 또는 키를 확인하세요.")
 
