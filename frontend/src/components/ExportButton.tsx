@@ -53,7 +53,7 @@ export function ExportButton({ runId }: { runId: number }) {
 
   return (
     <div className="export">
-      <button type="button" onClick={() => void save()} disabled={busy}>
+      <button type="button" className="primary" onClick={() => void save()} disabled={busy}>
         엑셀 저장
       </button>
       {busy && <p role="status">엑셀 파일을 만드는 중입니다. 긴 측정은 1분 넘게 걸릴 수 있습니다.</p>}

@@ -53,18 +53,18 @@ export function Shell({ children }: { children: ReactNode }) {
         <a href="#/" className="brand">
           perfmanager
         </a>
-        {!online && (
-          <p role="alert" className="notice warn">
-            서버에 연결할 수 없습니다. perfmanager가 켜져 있는지 확인하세요.
-          </p>
-        )}
         {active && (
-          <p className="notice">
+          <p className="active-run">
             진행 중인 측정: <a href={routeHref({ name: 'run', id: active.id })}>{active.name}</a> ·{' '}
             {active.stopping ? '종료 중' : <>경과 <Elapsed since={active.started_at} /></>}
           </p>
         )}
       </header>
+      {!online && (
+        <p role="alert" className="banner">
+          서버에 연결할 수 없습니다. perfmanager가 켜져 있는지 확인하세요.
+        </p>
+      )}
       <main className="page">{children}</main>
     </>
   )

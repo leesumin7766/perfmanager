@@ -2,7 +2,7 @@ import { api, type Device, type RunInfo, type RunStats, type RunTarget } from '.
 import { CompareGraphs, type CompareSideData, type GraphKey } from '../components/CompareGraphs'
 import { CompareTable } from '../components/CompareTable'
 import { LoadCompareSection } from '../components/LoadCompareTable'
-import { ErrorText, HomeLink } from '../components/common'
+import { Crumbs, ErrorText } from '../components/common'
 import { dashIfEmpty, formatDuration, parseLocalTime, statusLabel } from '../format'
 import { useFetch } from '../hooks'
 import { routeHref } from '../route'
@@ -37,6 +37,20 @@ function sidesOf(run: RunInfo, stats: RunStats, deviceNames: string[]): CompareS
   }))
 }
 
+// 위치 표시: 프로젝트 목록 / 프로젝트 이름 / 측정 비교
+function CompareCrumbs({ id }: { id: number }) {
+  const project = useFetch(`compare-project:${id}`, (_signal) => api.getProject(id))
+  return (
+    <Crumbs
+      items={[
+        { label: '프로젝트 목록', href: routeHref({ name: 'home' }) },
+        { label: project.data?.name ?? '프로젝트', href: routeHref({ name: 'project', id }) },
+        { label: '측정 비교' },
+      ]}
+    />
+  )
+}
+
 export function ComparePage({ id, base, other }: { id: number; base: number | null; other: number | null }) {
   const loaded = useFetch<Loaded>(`compare:${id}:${base}:${other}`, async (signal) => {
     if (base === null || other === null) {
@@ -58,30 +72,23 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
     return { base: first, other: second, baseStats, otherStats, devices }
   })
 
-  const projectLink = (
-    <p>
-      <a href={routeHref({ name: 'project', id })}>프로젝트로 가기</a>
-    </p>
-  )
 
   if (loaded.loading) {
     return (
       <>
+        <CompareCrumbs id={id} />
         <h1>측정 비교</h1>
         <p>불러오는 중입니다.</p>
-        {projectLink}
-        <HomeLink />
       </>
     )
   }
   if (loaded.data === null) {
     return (
       <>
+        <CompareCrumbs id={id} />
         <h1>측정 비교</h1>
         <ErrorText message={loaded.error} />
         {!loaded.error && <p>아직 내용을 불러오지 못했습니다. 연결되면 자동으로 다시 읽습니다.</p>}
-        {projectLink}
-        <HomeLink />
       </>
     )
   }
@@ -89,12 +96,11 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
   if ('problem' in data) {
     return (
       <>
+        <CompareCrumbs id={id} />
         <h1>측정 비교</h1>
         <div className="warning">
           <p>{data.problem}</p>
         </div>
-        {projectLink}
-        <HomeLink />
       </>
     )
   }
@@ -173,6 +179,7 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
 
   return (
     <>
+      <CompareCrumbs id={id} />
       <h1>측정 비교</h1>
       <section className="section">
         <p>
@@ -215,10 +222,10 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
       )}
       <section className="section">
         <h2>그래프</h2>
-        <CompareGraphs base={baseSide} other={otherSide} keys={keys} range={range} />
+        <div className="graph-grid">
+          <CompareGraphs base={baseSide} other={otherSide} keys={keys} range={range} />
+        </div>
       </section>
-      {projectLink}
-      <HomeLink />
     </>
   )
 }

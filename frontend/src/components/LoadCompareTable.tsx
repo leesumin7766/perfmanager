@@ -29,7 +29,7 @@ export function LoadCompareTable({ rows }: { rows: LoadCompareRow[] }) {
         <thead>
           <tr>
             <th scope="col">요청 이름</th>
-            <th scope="col">항목</th>
+            <th scope="col" className="nowrap">항목</th>
             <th scope="col" className="num">기준</th>
             <th scope="col" className="num">비교</th>
             <th scope="col" className="num">차이 (비교 − 기준)</th>
@@ -40,7 +40,7 @@ export function LoadCompareTable({ rows }: { rows: LoadCompareRow[] }) {
           {rows.map((row) => (
             <tr key={`${row.group}:${row.name}:${row.field}`}>
               <td>{row.name}</td>
-              <td>{row.metric}</td>
+              <td className="nowrap">{row.metric}</td>
               <td className="num">{formatLoadField(row.field, row.base)}</td>
               <td className="num">{formatLoadField(row.field, row.other)}</td>
               <td className="num">{formatLoadDiff(row.field, row.diff)}</td>

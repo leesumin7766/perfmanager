@@ -12,14 +12,24 @@ export function DeviceSection({
   projectId,
   devices,
   onChanged,
+  active = true,
 }: {
   projectId: number
   devices: Device[]
   onChanged: () => void
+  active?: boolean // 이 탭이 보이는 중인지. 숨기면 비밀번호를 지운다.
 }) {
+  // 등록 양식: 등록한 장비가 없으면 처음부터 열려 있다. 버튼으로 열고 닫는다.
+  const [formOpen, setFormOpen] = useState<boolean | null>(null)
+  const open = formOpen ?? devices.length === 0
   return (
     <Section title="장비">
-      <DeviceForm projectId={projectId} devices={devices} onCreated={onChanged} />
+      <div className="form-row">
+        <button type="button" aria-expanded={open} onClick={() => setFormOpen(!open)}>
+          {open ? '등록 닫기' : '장비 등록'}
+        </button>
+      </div>
+      <DeviceForm projectId={projectId} devices={devices} onCreated={onChanged} hidden={!open} />
       {devices.length === 0 && <p>등록된 장비가 없습니다.</p>}
       {devices.length > 0 && (
         <div className="table-wrap section-gap">
@@ -35,7 +45,7 @@ export function DeviceSection({
             </thead>
             <tbody>
               {devices.map((device) => (
-                <DeviceRow key={device.id} device={device} onChanged={onChanged} />
+                <DeviceRow key={device.id} device={device} onChanged={onChanged} active={active} />
               ))}
             </tbody>
           </table>
@@ -49,10 +59,12 @@ function DeviceForm({
   projectId,
   devices,
   onCreated,
+  hidden,
 }: {
   projectId: number
   devices: Device[]
   onCreated: () => void
+  hidden: boolean
 }) {
   const [name, setName] = useState('')
   const [kind, setKind] = useState<Device['kind']>('windows')
@@ -103,7 +115,7 @@ function DeviceForm({
   }
 
   return (
-    <form onSubmit={submit} className="form-grid">
+    <form onSubmit={submit} className="form-grid section-gap" hidden={hidden}>
       <h3>장비 등록</h3>
       <ErrorText message={error} />
       <label htmlFor={ids.name}>이름</label>
@@ -135,7 +147,7 @@ function DeviceForm({
         </>
       )}
       <div>
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           등록
         </button>
       </div>
@@ -143,12 +155,21 @@ function DeviceForm({
   )
 }
 
-function DeviceRow({ device, onChanged }: { device: Device; onChanged: () => void }) {
+function DeviceRow({ device, onChanged, active }: { device: Device; onChanged: () => void; active: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const check = useDeviceCheck(device, onChanged)
+  // 탭을 옮기면 입력한 비밀번호를 지운다. 값은 화면 메모리에만 있다.
+  // 보이는 상태가 바뀔 때 화면을 그리면서 맞춘다(효과로 상태를 바꾸지 않는다).
+  const [wasActive, setWasActive] = useState(active)
+  if (active !== wasActive) {
+    setWasActive(active)
+    if (!active) {
+      check.setPassword('')
+    }
+  }
 
   async function remove() {
     setBusy(true)
@@ -181,9 +202,9 @@ function DeviceRow({ device, onChanged }: { device: Device; onChanged: () => voi
 
   return (
     <tr>
-      <td>{device.name}</td>
+      <td className="long">{device.name}</td>
       <td>{KIND_LABEL[device.kind]}</td>
-      <td>{access}</td>
+      <td className="long">{access}</td>
       <td>{formatBytes(device.mem_total_bytes)}</td>
       <td>
         <button type="button" onClick={startCheck} aria-expanded={open} disabled={check.busy}>
@@ -192,7 +213,7 @@ function DeviceRow({ device, onChanged }: { device: Device; onChanged: () => voi
         {confirming ? (
           <span className="confirm">
             <span>장비를 삭제할까요?</span>{' '}
-            <button type="button" onClick={remove} disabled={busy}>
+            <button type="button" className="danger" onClick={remove} disabled={busy}>
               삭제 확인
             </button>{' '}
             <button type="button" onClick={() => setConfirming(false)} disabled={busy}>
@@ -200,7 +221,7 @@ function DeviceRow({ device, onChanged }: { device: Device; onChanged: () => voi
             </button>
           </span>
         ) : (
-          <button type="button" onClick={() => setConfirming(true)} disabled={busy}>
+          <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy}>
             삭제
           </button>
         )}

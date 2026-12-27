@@ -75,34 +75,32 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
 
       <section className="section">
         <h2>측정 공백</h2>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">장비</th>
-                <th scope="col">시작</th>
-                <th scope="col">끝</th>
-                <th scope="col">길이</th>
-              </tr>
-            </thead>
-            <tbody>
-              {gapRows.length === 0 ? (
+        {gapRows.length === 0 ? (
+          <p>측정 공백 없음</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={4}>없음</td>
+                  <th scope="col">장비</th>
+                  <th scope="col">시작</th>
+                  <th scope="col">끝</th>
+                  <th scope="col">길이</th>
                 </tr>
-              ) : (
-                gapRows.map((row, index) => (
+              </thead>
+              <tbody>
+                {gapRows.map((row, index) => (
                   <tr key={`${row.target.name}:${index}`}>
-                    <td>{targetLabel(row.target)}</td>
+                    <td className="long">{targetLabel(row.target)}</td>
                     <td>{row.gap.start}</td>
                     <td>{row.gap.end}</td>
                     <td>{formatDuration(row.gap.seconds)}</td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </>
   )

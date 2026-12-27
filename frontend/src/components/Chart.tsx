@@ -185,7 +185,11 @@ export function LineChart({
       return
     }
     const observer = new ResizeObserver(() => {
-      plot.current?.setSize({ width: element.clientWidth || 600, height: HEIGHT })
+      // 숨긴 그래프는 폭이 0이다. 0일 때는 그리지 않고, 다시 보이면 폭을 맞춘다.
+      const width = element.clientWidth
+      if (width > 0) {
+        plot.current?.setSize({ width, height: HEIGHT })
+      }
     })
     observer.observe(element)
     return () => observer.disconnect()

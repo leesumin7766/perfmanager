@@ -10,15 +10,25 @@ export function LlmModelSection({
   projectId,
   models,
   onChanged,
+  active = true,
 }: {
   projectId: number
   models: LlmModel[]
   onChanged: () => void
+  active?: boolean // 이 탭이 보이는 중인지. 숨기면 입력한 키를 지운다.
 }) {
+  // 등록 양식: 등록한 모델이 없으면 처음부터 열려 있다. 버튼으로 열고 닫는다.
+  const [formOpen, setFormOpen] = useState<boolean | null>(null)
+  const open = formOpen ?? models.length === 0
   return (
     <Section title="LLM 모델">
       <p className="note">키는 저장하지 않습니다. 연결 확인과 측정 시작 때마다 입력하세요.</p>
-      <LlmModelForm projectId={projectId} onCreated={onChanged} />
+      <div className="form-row">
+        <button type="button" aria-expanded={open} onClick={() => setFormOpen(!open)}>
+          {open ? '등록 닫기' : 'LLM 모델 등록'}
+        </button>
+      </div>
+      <LlmModelForm projectId={projectId} onCreated={onChanged} hidden={!open} />
       {models.length === 0 && <p>등록된 LLM 모델이 없습니다.</p>}
       {models.length > 0 && (
         <div className="table-wrap section-gap">
@@ -34,7 +44,7 @@ export function LlmModelSection({
             </thead>
             <tbody>
               {models.map((model) => (
-                <LlmModelRow key={model.id} model={model} onChanged={onChanged} />
+                <LlmModelRow key={model.id} model={model} onChanged={onChanged} active={active} />
               ))}
             </tbody>
           </table>
@@ -44,7 +54,7 @@ export function LlmModelSection({
   )
 }
 
-function LlmModelForm({ projectId, onCreated }: { projectId: number; onCreated: () => void }) {
+function LlmModelForm({ projectId, onCreated, hidden }: { projectId: number; onCreated: () => void; hidden: boolean }) {
   const [name, setName] = useState('')
   const [apiKind, setApiKind] = useState<LlmApi>('ollama')
   const [baseUrl, setBaseUrl] = useState('')
@@ -79,7 +89,7 @@ function LlmModelForm({ projectId, onCreated }: { projectId: number; onCreated: 
   }
 
   return (
-    <form onSubmit={submit} className="form-grid section-gap">
+    <form onSubmit={submit} className="form-grid section-gap" hidden={hidden}>
       <ErrorText message={error} />
       <label htmlFor={ids.name}>이름</label>
       <input id={ids.name} value={name} onChange={(event) => setName(event.target.value)} required />
@@ -112,7 +122,7 @@ function LlmModelForm({ projectId, onCreated }: { projectId: number; onCreated: 
       </label>
 
       <div>
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           모델 등록
         </button>
       </div>
@@ -120,8 +130,16 @@ function LlmModelForm({ projectId, onCreated }: { projectId: number; onCreated: 
   )
 }
 
-function LlmModelRow({ model, onChanged }: { model: LlmModel; onChanged: () => void }) {
+function LlmModelRow({ model, onChanged, active }: { model: LlmModel; onChanged: () => void; active: boolean }) {
   const [key, setKey] = useState('')
+  // 탭을 옮기면 입력한 키를 지운다. 키는 저장하지 않는다. 보이는 상태가 바뀔 때 그리면서 맞춘다.
+  const [wasActive, setWasActive] = useState(active)
+  if (active !== wasActive) {
+    setWasActive(active)
+    if (!active) {
+      setKey('')
+    }
+  }
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -191,7 +209,7 @@ function LlmModelRow({ model, onChanged }: { model: LlmModel; onChanged: () => v
         {confirmDelete ? (
           <span className="confirm">
             <span>삭제할까요?</span>{' '}
-            <button type="button" onClick={() => void remove()} disabled={busy}>
+            <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
               삭제 확인
             </button>{' '}
             <button type="button" onClick={() => setConfirmDelete(false)}>
@@ -199,7 +217,7 @@ function LlmModelRow({ model, onChanged }: { model: LlmModel; onChanged: () => v
             </button>
           </span>
         ) : (
-          <button type="button" onClick={() => setConfirmDelete(true)} disabled={busy}>
+          <button type="button" className="danger" onClick={() => setConfirmDelete(true)} disabled={busy}>
             삭제
           </button>
         )}

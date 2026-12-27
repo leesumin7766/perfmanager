@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type RunSummary } from '../api'
-import { ErrorText } from './common'
+import { ErrorRetry, ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
 import { formatDuration, parseLocalTime, statusLabel } from '../format'
 import { useOnReconnect } from '../hooks'
@@ -68,8 +68,8 @@ export function RunList({ projectId }: { projectId: number }) {
     }
     return (
       <>
-        <ErrorText message={error} />
-        <p>아직 불러오지 못했습니다. 연결되면 자동으로 다시 읽습니다.</p>
+        <ErrorRetry message={error} onRetry={() => setVersion((value) => value + 1)} />
+        {error === null && <p>아직 불러오지 못했습니다. 연결되면 자동으로 다시 읽습니다.</p>}
       </>
     )
   }
@@ -136,12 +136,14 @@ export function RunList({ projectId }: { projectId: number }) {
                   />
                   {reasonFor(run) !== undefined && <span className="note"> {reasonFor(run)}</span>}
                 </td>
-                <td>
+                <td className="long">
                   <a href={routeHref({ name: 'run', id: run.id })}>{run.name}</a>
                   {run.job_type === 'llm' && <span className="badge"> LLM</span>}
                   {run.job_type === 'load' && <span className="badge"> 부하</span>}
                 </td>
-                <td>{statusLabel(run.status)}</td>
+                <td>
+                  <span className={`status status-${run.status}`}>{statusLabel(run.status)}</span>
+                </td>
                 <td>{run.started_at ?? '-'}</td>
                 <td>{elapsed(run, now)}</td>
               </tr>

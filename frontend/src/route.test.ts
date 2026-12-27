@@ -37,3 +37,18 @@ describe('주소 만들기', () => {
     expect(parseRoute(href)).toEqual({ name: 'project', id: 7 })
   })
 })
+
+describe('프로젝트 탭: 주소에 남고, 없거나 잘못되면 측정 탭', () => {
+  it('탭이 있으면 그 탭을 읽는다', () => {
+    expect(parseRoute('#/projects/1?tab=devices')).toEqual({ name: 'project', id: 1, tab: 'devices' })
+    expect(parseRoute('#/projects/1?tab=llm')).toEqual({ name: 'project', id: 1, tab: 'llm' })
+  })
+  it('잘못된 탭 값은 무시한다(측정 탭과 같다)', () => {
+    expect(parseRoute('#/projects/1?tab=nope')).toEqual({ name: 'project', id: 1 })
+  })
+  it('측정 탭은 주소에 쓰지 않고, 장비와 LLM 탭은 쓴다', () => {
+    expect(routeHref({ name: 'project', id: 1, tab: 'runs' })).toBe('#/projects/1')
+    expect(routeHref({ name: 'project', id: 1, tab: 'devices' })).toBe('#/projects/1?tab=devices')
+    expect(parseRoute(routeHref({ name: 'project', id: 4, tab: 'llm' }))).toEqual({ name: 'project', id: 4, tab: 'llm' })
+  })
+})

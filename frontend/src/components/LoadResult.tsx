@@ -63,6 +63,7 @@ export function LoadResult({
   const { shown: orderedNames, hidden } = limitNames(sortedNames, showAllNames)
 
   return (
+    <>
     <section className="section">
       <h2>부하 결과</h2>
       {tool === 'jmeter' && <p className="note">Transaction Controller를 쓰면 묶음도 요청으로 셉니다.</p>}
@@ -82,7 +83,7 @@ export function LoadResult({
       ) : (
         <>
           <div className="table-wrap section-gap">
-            <table>
+            <table className="narrow">
               <caption className="sr-only">전체 결과</caption>
               <thead>
                 <tr>
@@ -108,9 +109,13 @@ export function LoadResult({
                 <tr>
                   {NAME_COLUMNS.map(({ key, label }) => (
                     <th key={key} scope="col" aria-sort={ariaSort(sort, key)} className={key === 'name' ? undefined : 'num'}>
-                      <button type="button" onClick={() => setSort(nextSort(sort, key))}>
+                      <button type="button" className="sort-button" onClick={() => setSort(nextSort(sort, key))}>
                         {label}
-                        {sort?.key === key && <span aria-hidden="true"> {sort.dir === 'asc' ? '▲' : '▼'}</span>}
+                        {sort?.key === key ? (
+                          <span aria-hidden="true"> {sort.dir === 'asc' ? '▲' : '▼'}</span>
+                        ) : (
+                          <span className="sort-hint" aria-hidden="true"> ↕</span>
+                        )}
                       </button>
                     </th>
                   ))}
@@ -136,8 +141,10 @@ export function LoadResult({
           )}
         </>
       )}
-      <LoadOverlay info={info} loadTarget={loadTarget} loadGaps={loadGaps} deviceTargets={deviceTargets} stats={stats} />
       <ErrorText message={stats.error} />
     </section>
+    {/* 겹쳐 보기는 결과 구역과 나란한 별개의 구역이다 */}
+    <LoadOverlay info={info} loadTarget={loadTarget} loadGaps={loadGaps} deviceTargets={deviceTargets} stats={stats} />
+    </>
   )
 }

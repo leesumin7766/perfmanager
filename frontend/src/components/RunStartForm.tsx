@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type RunCreate } from '../api'
 import { ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
@@ -118,7 +118,27 @@ function HostKeyNotice({ notice, devices }: { notice: HostKeyNoticeState; device
   )
 }
 
-export function RunStartForm({ projectId, devices, models }: { projectId: number; devices: Device[]; models: LlmModel[] }) {
+// 작업 선택지와 한 줄 설명. 없음, LLM 응답 비교, k6, JMeter 네 개다.
+const JOB_CHOICES: { kind: 'none' | 'llm' | 'k6' | 'jmeter'; label: string; note: string }[] = [
+  { kind: 'none', label: '없음', note: '장비만 측정합니다.' },
+  { kind: 'llm', label: 'LLM 응답 비교', note: '여러 모델에 같은 질문을 보내 답변과 응답 시간을 비교합니다.' },
+  { kind: 'k6', label: '부하 테스트(k6)', note: '준비된 k6 시나리오를 실행하고 요청 수와 응답 시간을 봅니다.' },
+  { kind: 'jmeter', label: '부하 테스트(JMeter)', note: '준비된 JMeter 시나리오를 실행하고 요청 수와 응답 시간을 봅니다.' },
+]
+
+export function RunStartForm({
+  projectId,
+  devices,
+  models,
+  open = true,
+  active = true,
+}: {
+  projectId: number
+  devices: Device[]
+  models: LlmModel[]
+  open?: boolean // 양식이 열려 있는지. 닫으면 비밀번호와 키를 지운다. 값은 남는다.
+  active?: boolean // 이 탭이 보이는 중인지. 숨기면 비밀번호와 키를 지운다.
+}) {
   const [name, setName] = useState('')
   const [jobKind, setJobKind] = useState<'none' | 'llm' | 'load'>('none')
   const [job, setJob] = useState<JobForm>(EMPTY_JOB)
@@ -142,6 +162,25 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
   const [activeId, setActiveId] = useState<number | null>(null)
   const [busyNotice, setBusyNotice] = useState(false)
   const ids = { name: useId(), interval: useId(), minutes: useId(), seconds: useId() }
+  const nameRef = useRef<HTMLInputElement>(null)
+  // 양식이 열리면 측정 이름 칸에 초점을 둔다
+  useEffect(() => {
+    if (open) {
+      nameRef.current?.focus()
+    }
+  }, [open])
+
+  // 양식을 접거나 탭을 옮기면 비밀번호와 API 키를 지운다. 질문과 입력한 값은 남는다.
+  // 보이는 상태가 바뀔 때 화면을 그리면서 맞춘다(효과로 상태를 바꾸지 않는다).
+  const hiddenNow = !open || !active
+  const [wasHidden, setWasHidden] = useState(hiddenNow)
+  if (hiddenNow !== wasHidden) {
+    setWasHidden(hiddenNow)
+    if (hiddenNow) {
+      setPasswords({})
+      setJob((current) => (Object.keys(current.apiKeys).length === 0 ? current : { ...current, apiKeys: {} }))
+    }
+  }
 
   const selected = devices.filter((device) => !unchecked.includes(device.id))
   const askPasswords = selected.filter((device) => needsPassword(device))
@@ -245,135 +284,145 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
   }
 
   return (
-    <>
+    <div hidden={!open}>
       {hostKey && <HostKeyNotice notice={hostKey} devices={devices} />}
-    <form onSubmit={submit} className="start-form">
-      <ErrorText message={error} />
-      {activeId !== null && (
-        <p>
-          진행 중인 측정으로 가기: <a href={routeHref({ name: 'run', id: activeId })}>측정 보기</a>
-        </p>
-      )}
+      <form onSubmit={submit} className="start-form">
+        <ErrorText message={error} />
+        {activeId !== null && (
+          <p>
+            진행 중인 측정으로 가기: <a href={routeHref({ name: 'run', id: activeId })}>측정 보기</a>
+          </p>
+        )}
 
-      <div className="form-grid">
-        <label htmlFor={ids.name}>측정 이름</label>
-        <input id={ids.name} value={name} onChange={(event) => setName(event.target.value)} required />
+        <fieldset className="group">
+          <legend>기본</legend>
+          <div className="form-grid">
+            <label htmlFor={ids.name}>측정 이름</label>
+            <input
+              id={ids.name}
+              ref={nameRef}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+            />
 
-        <span>함께 할 작업</span>
-        <fieldset className="duration">
-          <legend className="sr-only">함께 할 작업</legend>
-          <label className="check">
-            <input type="radio" name={`${ids.name}-job`} checked={jobKind === 'none'} onChange={() => setJobKind('none')} /> 없음
-          </label>
-          <label className="check">
-            <input type="radio" name={`${ids.name}-job`} checked={jobKind === 'llm'} onChange={() => setJobKind('llm')} /> LLM 응답 비교
-          </label>
-          <label className="check">
-            <input
-              type="radio"
-              name={`${ids.name}-job`}
-              checked={jobKind === 'load' && load.tool === 'k6'}
-              onChange={() => {
-                setJobKind('load')
-                setLoad((current) => changeTool(current, 'k6'))
-              }}
-            />{' '}
-            부하 테스트(k6)
-          </label>
-          <label className="check">
-            <input
-              type="radio"
-              name={`${ids.name}-job`}
-              checked={jobKind === 'load' && load.tool === 'jmeter'}
-              onChange={() => {
-                setJobKind('load')
-                setLoad((current) => changeTool(current, 'jmeter'))
-              }}
-            />{' '}
-            부하 테스트(JMeter)
-          </label>
+            <span>측정 시간</span>
+            <fieldset className="duration">
+              <legend className="sr-only">측정 시간 방식</legend>
+              <label className="check">
+                <input type="radio" name={`${ids.name}-mode`} checked={!timed} onChange={() => setTimed(false)} /> 직접 종료
+              </label>
+              <label className="check">
+                <input type="radio" name={`${ids.name}-mode`} checked={timed} onChange={() => setTimed(true)} /> 시간 지정
+              </label>
+              {timed && (
+                <span className="inline-form">
+                  <label htmlFor={ids.minutes}>분</label>
+                  <input id={ids.minutes} type="number" min={0} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+                  <label htmlFor={ids.seconds}>초</label>
+                  <input id={ids.seconds} type="number" min={0} max={59} value={seconds} onChange={(event) => setSeconds(event.target.value)} />
+                </span>
+              )}
+            </fieldset>
+
+            <label htmlFor={ids.interval}>측정 간격(초)</label>
+            <input id={ids.interval} type="number" min={1} max={60} value={intervalText} onChange={(event) => setIntervalText(event.target.value)} />
+          </div>
         </fieldset>
 
-        <span>장비</span>
-        <fieldset className="device-picks">
-          <legend className="sr-only">측정할 장비</legend>
-          {devices.map((device) => (
-            <label key={device.id} className="check">
-              <input
-                type="checkbox"
-                checked={!unchecked.includes(device.id)}
-                onChange={(event) =>
-                  setUnchecked((list) =>
-                    event.target.checked ? list.filter((id) => id !== device.id) : [...list, device.id],
-                  )
-                }
-              />{' '}
-              {device.name} ({device.kind === 'windows' ? 'Windows' : 'Linux'})
-            </label>
-          ))}
-        </fieldset>
-
-        {jobKind === 'llm' && (
-          <p className="note">장비를 함께 고르면 모델이 도는 동안의 CPU와 메모리를 함께 볼 수 있습니다.</p>
-        )}
-        {jobKind === 'load' && selected.length === 0 && (
-          <p className="note">장비를 함께 고르면 부하와 CPU·메모리를 겹쳐 볼 수 있습니다.</p>
-        )}
-        {jobKind === 'load' && selected.some((device) => device.kind === 'windows') && (
-          <p className="note">이 PC에서 부하를 만들므로 내 PC의 값에는 부하 도구가 쓰는 자원이 들어갑니다.</p>
-        )}
-
-        <span>측정 시간</span>
-        <fieldset className="duration">
-          <legend className="sr-only">측정 시간 방식</legend>
-          <label className="check">
-            <input type="radio" name={`${ids.name}-mode`} checked={!timed} onChange={() => setTimed(false)} /> 직접 종료
-          </label>
-          <label className="check">
-            <input type="radio" name={`${ids.name}-mode`} checked={timed} onChange={() => setTimed(true)} /> 시간 지정
-          </label>
-          {timed && (
-            <span className="inline-form">
-              <label htmlFor={ids.minutes}>분</label>
-              <input id={ids.minutes} type="number" min={0} value={minutes} onChange={(event) => setMinutes(event.target.value)} />
-              <label htmlFor={ids.seconds}>초</label>
-              <input id={ids.seconds} type="number" min={0} max={59} value={seconds} onChange={(event) => setSeconds(event.target.value)} />
-            </span>
+        <fieldset className="group">
+          <legend>장비</legend>
+          <fieldset className="device-picks">
+            <legend className="sr-only">측정할 장비</legend>
+            {devices.map((device) => (
+              <label key={device.id} className="check">
+                <input
+                  type="checkbox"
+                  checked={!unchecked.includes(device.id)}
+                  onChange={(event) =>
+                    setUnchecked((list) =>
+                      event.target.checked ? list.filter((id) => id !== device.id) : [...list, device.id],
+                    )
+                  }
+                />{' '}
+                {device.name} ({device.kind === 'windows' ? 'Windows' : 'Linux'})
+              </label>
+            ))}
+          </fieldset>
+          {jobKind === 'llm' && (
+            <p className="note">장비를 함께 고르면 모델이 도는 동안의 CPU와 메모리를 함께 볼 수 있습니다.</p>
+          )}
+          {jobKind === 'load' && selected.length === 0 && (
+            <p className="note">장비를 함께 고르면 부하와 CPU·메모리를 겹쳐 볼 수 있습니다.</p>
+          )}
+          {jobKind === 'load' && selected.some((device) => device.kind === 'windows') && (
+            <p className="note">이 PC에서 부하를 만들므로 내 PC의 값에는 부하 도구가 쓰는 자원이 들어갑니다.</p>
           )}
         </fieldset>
 
-        <label htmlFor={ids.interval}>측정 간격(초)</label>
-        <input id={ids.interval} type="number" min={1} max={60} value={intervalText} onChange={(event) => setIntervalText(event.target.value)} />
-      </div>
+        <fieldset className="group">
+          <legend>함께 할 작업</legend>
+          <div className="choices">
+            {JOB_CHOICES.map((choice) => {
+              const checked =
+                choice.kind === 'none'
+                  ? jobKind === 'none'
+                  : choice.kind === 'llm'
+                    ? jobKind === 'llm'
+                    : jobKind === 'load' && load.tool === choice.kind
+              return (
+                <label key={choice.kind} className="choice">
+                  <input
+                    type="radio"
+                    name={`${ids.name}-job`}
+                    checked={checked}
+                    onChange={() => {
+                      if (choice.kind === 'none' || choice.kind === 'llm') {
+                        setJobKind(choice.kind)
+                        return
+                      }
+                      setJobKind('load')
+                      setLoad((current) => changeTool(current, choice.kind === 'jmeter' ? 'jmeter' : 'k6'))
+                    }}
+                  />
+                  <span>
+                    <span className="choice-label">{choice.label}</span>
+                    <span className="note">{choice.note}</span>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
 
-      {jobKind === 'llm' && <LlmJobPart models={models} value={view} onChange={setJob} />}
-      {jobKind === 'load' && <LoadJobPart value={load} onChange={setLoad} />}
-      {(jobKind === 'llm' || jobKind === 'load') && (
-        <p className="note">작업이 끝나면 자동으로 끝납니다. 시간을 지정하면 그때 중단합니다.</p>
-      )}
+          {jobKind === 'llm' && <LlmJobPart models={models} value={view} onChange={setJob} />}
+          {jobKind === 'load' && <LoadJobPart value={load} onChange={setLoad} />}
+          {(jobKind === 'llm' || jobKind === 'load') && (
+            <p className="note">작업이 끝나면 자동으로 끝납니다. 시간을 지정하면 그때 중단합니다.</p>
+          )}
+        </fieldset>
 
-      {askPasswords.map((device) => (
-        <PasswordField
-          key={device.id}
-          device={device}
-          value={passwords[device.id] ?? ''}
-          onChange={(value) => setPasswords((list) => ({ ...list, [device.id]: value }))}
-        />
-      ))}
+        {askPasswords.map((device) => (
+          <PasswordField
+            key={device.id}
+            device={device}
+            value={passwords[device.id] ?? ''}
+            onChange={(value) => setPasswords((list) => ({ ...list, [device.id]: value }))}
+          />
+        ))}
 
-      <div className="section-gap">
-        <button type="submit" disabled={busy}>
-          측정 시작
-        </button>
-        {jobKind === 'load' && emptyValueNote(load.variables) !== null && (
-          <p role="status" className="note">
-            {emptyValueNote(load.variables)}
-          </p>
-        )}
-        {busyNotice && <span role="status"> 장비에 연결하는 중입니다. 최대 1분쯤 걸릴 수 있습니다.</span>}
-      </div>
-    </form>
-    </>
+        <div className="section-gap form-row">
+          <button type="submit" className="primary" disabled={busy}>
+            측정 시작
+          </button>
+          {jobKind === 'load' && emptyValueNote(load.variables) !== null && (
+            <p role="status" className="note">
+              {emptyValueNote(load.variables)}
+            </p>
+          )}
+          {busyNotice && <span role="status"> 장비에 연결하는 중입니다. 최대 1분쯤 걸릴 수 있습니다.</span>}
+        </div>
+      </form>
+    </div>
   )
 }
 

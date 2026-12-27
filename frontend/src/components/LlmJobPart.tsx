@@ -32,7 +32,7 @@ export function LlmJobPart({
 
       <span>모델</span>
       {models.length === 0 ? (
-        <p>모델이 없습니다. 위의 "LLM 모델"에서 먼저 등록하세요.</p>
+        <p>모델이 없습니다. "LLM 모델" 탭에서 먼저 등록하세요.</p>
       ) : (
         <fieldset className="device-picks">
           <legend className="sr-only">비교할 모델</legend>

@@ -14,7 +14,7 @@ export default function App() {
       page = <ProjectsPage />
       break
     case 'project':
-      page = <ProjectPage key={route.id} id={route.id} />
+      page = <ProjectPage key={route.id} id={route.id} tab={route.tab} />
       break
     case 'run':
       page = <RunPage key={route.id} id={route.id} />

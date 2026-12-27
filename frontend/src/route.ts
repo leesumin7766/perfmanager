@@ -1,8 +1,12 @@
 // 주소는 #/... 형식이다. 새로 고침과 뒤로 가기가 되도록 상태를 주소에 둔다.
 
+// 프로젝트 화면의 탭. 주소의 ?tab= 값이다. 없으면 측정 탭이다.
+export type ProjectTab = 'runs' | 'devices' | 'llm'
+export const PROJECT_TABS: ProjectTab[] = ['runs', 'devices', 'llm']
+
 export type Route =
   | { name: 'home' }
-  | { name: 'project'; id: number }
+  | { name: 'project'; id: number; tab?: ProjectTab }
   | { name: 'run'; id: number }
   | { name: 'compare'; id: number; base: number | null; other: number | null }
   | { name: 'notFound' }
@@ -23,7 +27,11 @@ export function parseRoute(hash: string): Route {
   }
   if (segments[0] === 'projects' && segments.length === 2) {
     const id = positiveInt(segments[1])
-    return id === null ? { name: 'notFound' } : { name: 'project', id }
+    if (id === null) {
+      return { name: 'notFound' }
+    }
+    const tab = projectTabOf(new URLSearchParams(queryPart).get('tab'))
+    return tab === null ? { name: 'project', id } : { name: 'project', id, tab }
   }
   if (segments[0] === 'projects' && segments.length === 3 && segments[2] === 'compare') {
     const id = positiveInt(segments[1])
@@ -40,12 +48,16 @@ export function parseRoute(hash: string): Route {
   return { name: 'notFound' }
 }
 
+function projectTabOf(text: string | null): ProjectTab | null {
+  return PROJECT_TABS.find((tab) => tab === text) ?? null
+}
+
 export function routeHref(route: Route): string {
   switch (route.name) {
     case 'home':
       return '#/'
     case 'project':
-      return `#/projects/${route.id}`
+      return route.tab && route.tab !== 'runs' ? `#/projects/${route.id}?tab=${route.tab}` : `#/projects/${route.id}`
     case 'run':
       return `#/runs/${route.id}`
     case 'compare': {

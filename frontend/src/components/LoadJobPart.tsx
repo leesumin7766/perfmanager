@@ -44,7 +44,7 @@ export function LoadJobPart({ value, onChange }: { value: LoadForm; onChange: (n
   }
 
   return (
-    <fieldset className="llm-job load-job">
+    <fieldset className="llm-job load-job group">
       <legend>부하 도구 설정</legend>
 
       <p className="note">도구는 위의 "함께 할 작업"에서 고릅니다({isK6 ? 'k6' : 'JMeter'}). 도구마다 경로를 따로 기억합니다.</p>
@@ -83,7 +83,6 @@ export function LoadJobPart({ value, onChange }: { value: LoadForm; onChange: (n
           autoComplete="off"
           spellCheck={false}
         />
-        <span />
         <p className="note">
           {isK6 ? '.js, .ts, .mjs 파일입니다.' : '.jmx 파일입니다.'} 브라우저는 파일의 전체 경로를 알려 주지 않아 직접 입력합니다.
         </p>
@@ -97,7 +96,7 @@ export function LoadJobPart({ value, onChange }: { value: LoadForm; onChange: (n
         />
       </div>
 
-      <fieldset className="section-gap">
+      <fieldset className="section-gap group">
         <legend>변수</legend>
         <p className="note">
           값은 저장하지 않습니다. 변수 값 칸은 보이게 두었습니다. 비밀번호나 토큰은 "결과에서 가리기"를 두세요. 주소나 사용자 수처럼
@@ -108,7 +107,7 @@ export function LoadJobPart({ value, onChange }: { value: LoadForm; onChange: (n
         </p>
         {value.variables.length > 0 && (
           <div className="table-wrap">
-            <table>
+            <table className="load-vars">
               <thead>
                 <tr>
                   <th scope="col">이름</th>
