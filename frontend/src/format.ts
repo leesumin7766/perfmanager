@@ -25,6 +25,14 @@ export function formatBytes(value: number | null | undefined, suffix = ''): stri
   return `${scaled.toFixed(1)} ${UNITS[index]}${suffix}`
 }
 
+// 개수나 밀리초처럼 단위가 바이트가 아닌 값: 소수점 한 자리까지, 천 단위 쉼표. 없으면 -
+export function formatCount(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return '-'
+  }
+  return value.toLocaleString('ko-KR', { maximumFractionDigits: 1 })
+}
+
 export function formatRate(value: number | null | undefined): string {
   return formatBytes(value, '/s')
 }
@@ -96,6 +104,11 @@ const METRIC_LABELS: Record<string, string> = {
   llm_input_tokens: '입력 토큰',
   llm_tokens_per_sec: '생성 속도',
   llm_load_sec: '모델 불러오기',
+  load_requests_per_sec: '초당 요청 수',
+  load_response_avg_ms: '평균 응답 시간',
+  load_response_p95_ms: '95백분위 응답 시간',
+  load_error_percent: '실패율',
+  load_users: '동시 사용자 수',
 }
 
 export function metricLabel(metric: string): string {
@@ -111,14 +124,22 @@ export function formatSeconds(value: number | null | undefined): string {
 }
 
 // 장비 이름 옆에 붙이는 종류. perfmanager 자체 사용량은 따로 적는다.
+// 대상의 표시 이름. 종류마다 따로 정하고, 모르는 종류는 Linux로 보지 않고 종류 그대로 보인다.
 export function targetLabel(target: { name: string; kind: string }): string {
-  if (target.kind === 'self') {
-    return 'perfmanager 자체 사용량'
+  switch (target.kind) {
+    case 'self':
+      return 'perfmanager 자체 사용량'
+    case 'windows':
+      return `${target.name} (Windows)`
+    case 'linux':
+      return `${target.name} (Linux)`
+    case 'llm':
+      return `${target.name} (LLM)`
+    case 'load':
+      return `${target.name} (부하 도구)`
+    default:
+      return `${target.name} (${target.kind || '알 수 없는 종류'})`
   }
-  if (target.kind === 'llm') {
-    return `${target.name} (LLM)`
-  }
-  return target.kind === 'windows' ? `${target.name} (Windows)` : `${target.name} (Linux)`
 }
 
 // 통계 값의 표시 형식. 값이 없으면 -
@@ -142,6 +163,35 @@ export function formatMetricValue(metric: string, value: number | null | undefin
     return formatSeconds(value)
   }
   return String(value)
+}
+
+// 부하 결과 값. 요청 수와 실패 수는 정수, 실패율은 %, 밀리초는 소수점 둘째 자리까지.
+export function formatLoadField(field: string, value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return '-'
+  }
+  if (field === 'failure_percent') {
+    return formatPercent(value)
+  }
+  if (field === 'count' || field === 'failed') {
+    return Math.round(value).toLocaleString('ko-KR')
+  }
+  if (field === 'rps') {
+    return formatCount(value)
+  }
+  return value.toLocaleString('ko-KR', { maximumFractionDigits: 2 })
+}
+
+// 부하 결과 차이: 부호를 붙이고 반올림하면 0이 되는 값에는 부호를 붙이지 않는다.
+export function formatLoadDiff(field: string, diff: number | null | undefined): string {
+  if (diff === null || diff === undefined || Number.isNaN(diff)) {
+    return '-'
+  }
+  const digits = field === 'failure_percent' ? 1 : field === 'count' || field === 'failed' ? 0 : 2
+  const rounded = Number(diff.toFixed(digits))
+  const sign = rounded > 0 ? '+' : rounded < 0 ? '-' : ''
+  const body = Math.abs(rounded).toLocaleString('ko-KR', { maximumFractionDigits: digits })
+  return field === 'failure_percent' ? `${sign}${body}%p` : `${sign}${body}`
 }
 
 // 차이: 사용률은 %p, 바이트는 단위를 맞춘다. 반올림하면 0이 되는 값에는 부호를 붙이지 않는다.

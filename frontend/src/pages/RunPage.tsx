@@ -7,6 +7,9 @@ import { ExportButton } from '../components/ExportButton'
 import { ResultStats } from '../components/ResultStats'
 import { LlmProgress } from '../components/LlmProgress'
 import { LlmResult } from '../components/LlmResult'
+import { LoadLive } from '../components/LoadLive'
+import { LoadResult } from '../components/LoadResult'
+import { isLoadRun } from '../load'
 import { useAnswers } from '../components/useAnswers'
 import { useNow } from '../components/useNow'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
@@ -130,6 +133,7 @@ function LiveView({
       <TargetTable targets={info.targets} />
 
       {info.job?.type === 'llm' && <LiveLlm info={info} />}
+      {isLoadRun(info.job) && <LoadLive info={info} />}
 
       {windows.length > 0 && (
         <Charts series={series} targets={windows.map((target) => target.name)} intervalSec={info.interval_sec} />
@@ -201,8 +205,11 @@ function ResultView({ info }: { info: RunInfo }) {
   const answers = useFetch(`answers:${info.id}`, (signal) =>
     llm ? api.listAnswers(info.id, signal) : Promise.resolve([] as LlmAnswer[]),
   )
+  const load = isLoadRun(info.job)
   const targets = orderTargets(info.targets, (devices.data ?? []).map((device) => device.name))
-  const deviceTargets = targets.filter((target) => target.kind !== 'llm')
+  // 장비 통계와 그래프에는 장비만 넣는다. LLM 모델과 부하 대상은 따로 보인다.
+  const deviceTargets = targets.filter((target) => target.kind !== 'llm' && target.kind !== 'load')
+  const loadTarget = targets.find((target) => target.kind === 'load')
   const modelNames = (llm?.models ?? []).map((model) => model.name)
   return (
     <>
@@ -224,8 +231,9 @@ function ResultView({ info }: { info: RunInfo }) {
           targets={targetStates(info.targets)}
         />
       )}
+      {load && <LoadResult info={info} loadTarget={loadTarget} deviceTargets={deviceTargets} stats={stats} />}
       {deviceTargets.length === 0 ? (
-        llm && <p className="note">이 측정에는 장비가 없어 장비 통계와 그래프가 없습니다.</p>
+        (llm || load) && <p className="note">이 측정에는 장비가 없어 장비 통계와 그래프가 없습니다.</p>
       ) : (
         <>
           <ResultStats targets={deviceTargets} stats={stats} />

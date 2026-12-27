@@ -224,7 +224,7 @@ export type RunSummary = {
 export type RunTarget = {
   name: string
   device_id: number | null
-  kind: 'windows' | 'linux' | 'self' | 'llm'
+  kind: 'windows' | 'linux' | 'self' | 'llm' | 'load'
   status: 'running' | 'completed' | 'failed'
   error: string | null
   log_file: string | null
@@ -243,6 +243,37 @@ export type JobInfo = {
   temperature?: number | null
   timeout_sec?: number
   allow_external?: boolean
+  // 부하 측정(load). 변수 값은 없고 이름만 있다.
+  tool?: string
+  tool_path?: string
+  script_path?: string
+  target_name?: string
+  variables?: string[]
+  visible_variables?: string[]
+}
+
+// 부하 결과(job_result). 값은 서버가 계산한 것이고 화면은 고르기와 표시만 한다.
+export type LoadSummary = {
+  count: number
+  failed: number
+  failure_percent: number | null
+  avg: number | null
+  median: number | null
+  p95: number | null
+  p99: number | null
+  max: number | null
+  rps: number | null // 첫 요청이 끝난 때부터 마지막 요청이 끝난 때까지 1초 이상일 때만
+}
+
+export type LoadName = LoadSummary & { name: string }
+
+export type LoadResult = {
+  tool: string
+  overall: LoadSummary
+  names: LoadName[]
+  late_samples: number
+  unpaired_requests: number
+  threshold_failed: boolean
 }
 
 export type RunInfo = RunSummary & {
@@ -250,6 +281,7 @@ export type RunInfo = RunSummary & {
   last_error: string | null
   targets: RunTarget[]
   job: JobInfo | null
+  job_result?: LoadResult | null // 부하 측정이 끝나면 있다. 진행 중이거나 요청이 없으면 null
 }
 
 // 작업 본문. 빈 선택 항목은 보내지 않는다(max_tokens, temperature, api_keys가 비었으면 빠진다).
@@ -265,13 +297,24 @@ export type LlmJobBody = {
   api_keys?: Record<string, string>
 }
 
+// 부하 작업 본문. 변수 값은 보내지만 서버는 이름만 저장한다. visible_variables는 가리지 않을 이름이다.
+export type LoadJobBody = {
+  type: 'load'
+  tool: 'k6' | 'jmeter'
+  tool_path: string
+  script_path: string
+  target_name?: string
+  variables: Record<string, string>
+  visible_variables: string[]
+}
+
 export type RunCreate = {
   name: string
   device_ids: number[]
   interval_sec: number
   duration_sec?: number
   passwords?: Record<string, string>
-  job?: LlmJobBody
+  job?: LlmJobBody | LoadJobBody
 }
 
 export type LlmApi = 'ollama' | 'openai'
@@ -373,4 +416,7 @@ export const api = {
     request<LlmCheckResult>('POST', `/api/llm-models/${id}/check`, apiKey ? { api_key: apiKey } : {}),
   listAnswers: (runId: number, signal?: AbortSignal) =>
     request<LlmAnswer[]>('GET', `/api/runs/${runId}/answers`, undefined, signal),
+  // 도구 확인: k6는 버전, JMeter는 폴더 파일과 java 버전. 실패하면 서버의 한국어 이유로 ApiError가 된다.
+  checkLoadTool: (body: { tool: 'k6' | 'jmeter'; tool_path: string }, signal?: AbortSignal) =>
+    request<{ tool: string; version: string }>('POST', '/api/load/check', body, signal),
 }

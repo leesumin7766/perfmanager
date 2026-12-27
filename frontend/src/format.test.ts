@@ -153,3 +153,21 @@ describe('LLM 표시 형식', () => {
     expect(targetLabel({ name: '모델A', kind: 'llm' })).toBe('모델A (LLM)')
   })
 })
+
+describe('대상 이름 표시: 종류마다 따로, 모르는 종류는 Linux로 보지 않는다', () => {
+  it('부하 대상은 부하 도구, LLM 모델은 LLM으로 보인다', () => {
+    expect(targetLabel({ name: '로그인 시나리오', kind: 'load' })).toBe('로그인 시나리오 (부하 도구)')
+    expect(targetLabel({ name: '모델A', kind: 'llm' })).toBe('모델A (LLM)')
+  })
+
+  it('장비와 perfmanager는 그대로다', () => {
+    expect(targetLabel({ name: 'PC', kind: 'windows' })).toBe('PC (Windows)')
+    expect(targetLabel({ name: 'DB', kind: 'linux' })).toBe('DB (Linux)')
+    expect(targetLabel({ name: 'perfmanager', kind: 'self' })).toBe('perfmanager 자체 사용량')
+  })
+
+  it('모르는 종류는 Linux가 아니라 그 종류로 보인다', () => {
+    expect(targetLabel({ name: '이상한 것', kind: 'mystery' })).toBe('이상한 것 (mystery)')
+    expect(targetLabel({ name: '빈 종류', kind: '' })).toBe('빈 종류 (알 수 없는 종류)')
+  })
+})

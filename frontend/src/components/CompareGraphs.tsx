@@ -3,7 +3,8 @@ import { LineChart } from './Chart'
 import { ErrorText } from './common'
 import { metricLabel, parseLocalTime, targetLabel } from '../format'
 import { useFetch, type FetchState } from '../hooks'
-import { buildGraphData, metricsFor, WINDOWS_METRICS, type Gap, type GraphData, type GraphInput } from '../series'
+import { buildGraphData, LOAD_COMPARE_GRAPH_METRICS, metricsFor, WINDOWS_METRICS, type Gap, type GraphData, type GraphInput } from '../series'
+import { loadTargetName } from '../load'
 
 // 비교 그래프는 장비마다 따로 있으므로 색은 고정이다. 기준은 실선, 비교는 점선.
 export const BASE_STROKE = '#0072B2'
@@ -13,19 +14,26 @@ const OTHER_DASH = [6, 4]
 export type CompareSideData = { run: RunInfo; stats: RunStats }
 export type GraphKey = { kind: string; name: string; index: number }
 
-type SideSpec = { run: RunInfo; name: string; gaps: Gap[] }
+type SideSpec = { run: RunInfo; name: string; gaps: Gap[]; intervalSec: number } // 부하 대상은 1초 기준이다
 
 function startSeconds(run: RunInfo): number {
   return (parseLocalTime(run.started_at ?? '')?.getTime() ?? 0) / 1000
 }
 
-// 장비 이름과 종류가 같은 대상을 찾는다. 없으면 null
-function targetOf(side: CompareSideData, key: GraphKey): { metrics: RunStats['targets'][number]['metrics']; gaps: Gap[] } | null {
-  if (!side.run.targets.some((target) => target.name === key.name && target.kind === key.kind)) {
+// 대상을 찾는다. 장비는 이름과 종류가 같아야 한다. 부하 대상은 측정마다 하나이므로 이름과 관계없이 그 측정의 부하 대상을 쓴다.
+// 없으면 null. 찾은 대상의 이름도 함께 돌려준다(값을 가져올 때 쓴다).
+function targetOf(side: CompareSideData, key: GraphKey): { name: string; metrics: RunStats['targets'][number]['metrics']; gaps: Gap[] } | null {
+  const name = key.kind === 'load' ? loadTargetName(side.run) : key.name
+  if (name === null || !side.run.targets.some((target) => target.name === name && target.kind === key.kind)) {
     return null
   }
-  const stat = side.stats.targets.find((target) => target.name === key.name)
-  return { metrics: stat?.metrics ?? {}, gaps: stat?.gaps ?? [] }
+  const stat = side.stats.targets.find((target) => target.name === name)
+  return { name, metrics: stat?.metrics ?? {}, gaps: stat?.gaps ?? [] }
+}
+
+// 부하 대상은 측정 간격과 관계없이 1초 기준이다. 장비는 측정 간격이다.
+function intervalOf(run: RunInfo, key: GraphKey): number {
+  return key.kind === 'load' ? 1 : run.interval_sec
 }
 
 // 범례는 이름이 같든 다르든 항상 "기준 (이름)", "비교 (이름)"이다.
@@ -60,7 +68,7 @@ function CompareGraph({
         inputs.push({
           name: labels[0],
           index,
-          intervalSec: base.run.interval_sec,
+          intervalSec: base.intervalSec,
           gaps: base.gaps,
           rows: list.samples,
           origin: startSeconds(base.run),
@@ -73,7 +81,7 @@ function CompareGraph({
         inputs.push({
           name: labels[1],
           index,
-          intervalSec: other.run.interval_sec,
+          intervalSec: other.intervalSec,
           gaps: other.gaps,
           rows: list.samples,
           origin: startSeconds(other.run),
@@ -136,7 +144,7 @@ export function CompareGraphs({
   const labels = legendLabels(base.run, other.run)
   return (
     <>
-      {WINDOWS_METRICS.map((metric) =>
+      {[...WINDOWS_METRICS, ...LOAD_COMPARE_GRAPH_METRICS].map((metric) =>
         keys.map((key) => {
           if (!metricsFor(key.kind).includes(metric)) {
             return null
@@ -154,8 +162,8 @@ export function CompareGraphs({
               metric={metric}
               label={targetLabel(key)}
               index={key.index}
-              base={hasBase ? { run: base.run, name: key.name, gaps: inBase?.gaps ?? [] } : null}
-              other={hasOther ? { run: other.run, name: key.name, gaps: inOther?.gaps ?? [] } : null}
+              base={hasBase && inBase ? { run: base.run, name: inBase.name, gaps: inBase.gaps, intervalSec: intervalOf(base.run, key) } : null}
+              other={hasOther && inOther ? { run: other.run, name: inOther.name, gaps: inOther.gaps, intervalSec: intervalOf(other.run, key) } : null}
               range={range}
               labels={labels}
             />

@@ -1,0 +1,185 @@
+import { useId, useState } from 'react'
+import { api } from '../api'
+import { isConnectionError, messageOf } from '../errors'
+import { addVariable, changeScript, changeToolPath, checkFor, currentPaths, removeVariable, trimPath, updateVariable, type LoadCheck, type LoadForm } from '../load'
+import { ErrorText } from './common'
+
+// 부하 측정 입력: 도구, 도구 확인, 시나리오, 대상 이름, 변수, 확인란. 값은 화면 상태에만 있다(저장은 상위 화면이 한다).
+export function LoadJobPart({ value, onChange }: { value: LoadForm; onChange: (next: LoadForm) => void }) {
+  const ids = {
+    tool: useId(),
+    toolPath: useId(),
+    scriptPath: useId(),
+    target: useId(),
+    confirm: useId(),
+  }
+  const [check, setCheck] = useState<LoadCheck | null>(null)
+  const [checkError, setCheckError] = useState<string | null>(null)
+  const [checkKey, setCheckKey] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const paths = currentPaths(value)
+  const version = checkFor(value, check)
+  const currentKey = `${value.tool}|${trimPath(paths.toolPath)}`
+  const shownError = checkKey === currentKey ? checkError : null
+  const isK6 = value.tool === 'k6'
+
+  async function runCheck() {
+    const tool = value.tool
+    const toolPath = trimPath(paths.toolPath)
+    const key = `${tool}|${toolPath}`
+    setChecking(true)
+    setCheckError(null)
+    setCheckKey(key)
+    try {
+      const result = await api.checkLoadTool({ tool, tool_path: toolPath })
+      setCheck({ tool, toolPath, version: result.version })
+    } catch (caught) {
+      setCheck(null)
+      if (!isConnectionError(caught)) {
+        setCheckError(messageOf(caught))
+      }
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return (
+    <fieldset className="llm-job load-job">
+      <legend>부하 도구 설정</legend>
+
+      <p className="note">도구는 위의 "함께 할 작업"에서 고릅니다({isK6 ? 'k6' : 'JMeter'}). 도구마다 경로를 따로 기억합니다.</p>
+      <div className="form-grid">
+        <label htmlFor={ids.toolPath}>{isK6 ? 'k6.exe 파일 경로' : 'JMeter 폴더 경로'}</label>
+        <div className="inline-form">
+          <input
+            id={ids.toolPath}
+            value={paths.toolPath}
+            onChange={(event) => onChange(changeToolPath(value, event.target.value))}
+            placeholder={isK6 ? 'C:\\tools\\k6\\k6.exe' : 'C:\\tools\\apache-jmeter'}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="button" onClick={() => void runCheck()} disabled={checking || trimPath(paths.toolPath) === ''}>
+            {checking ? '확인하는 중' : '도구 확인'}
+          </button>
+        </div>
+      </div>
+      <p className="note">
+        {isK6
+          ? 'k6는 이 파일을 직접 실행합니다. 파일 이름은 k6.exe여야 합니다.'
+          : 'JMeter는 bin\\ApacheJMeter.jar가 있는 폴더를 씁니다. Java는 JAVA_HOME이나 PATH의 java를 씁니다.'}{' '}
+        탐색기에서 "경로로 복사"를 하면 앞뒤에 큰따옴표가 붙습니다. 앞뒤의 큰따옴표와 공백은 자동으로 뗍니다.
+      </p>
+      {version !== null && <p role="status">도구 확인: {version}</p>}
+      <ErrorText message={shownError} />
+
+      <div className="form-grid">
+        <label htmlFor={ids.scriptPath}>시나리오 파일 경로</label>
+        <input
+          id={ids.scriptPath}
+          value={paths.scriptPath}
+          onChange={(event) => onChange(changeScript(value, event.target.value))}
+          placeholder={isK6 ? 'D:\\scenario\\main.js' : 'D:\\scenario\\plan.jmx'}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <span />
+        <p className="note">
+          {isK6 ? '.js, .ts, .mjs 파일입니다.' : '.jmx 파일입니다.'} 브라우저는 파일의 전체 경로를 알려 주지 않아 직접 입력합니다.
+        </p>
+
+        <label htmlFor={ids.target}>대상 이름(선택)</label>
+        <input
+          id={ids.target}
+          value={value.targetName}
+          onChange={(event) => onChange({ ...value, targetName: event.target.value })}
+          placeholder="비우면 시나리오 파일 이름"
+        />
+      </div>
+
+      <fieldset className="section-gap">
+        <legend>변수</legend>
+        <p className="note">
+          값은 저장하지 않습니다. 변수 값 칸은 보이게 두었습니다. 비밀번호나 토큰은 "결과에서 가리기"를 두세요. 주소나 사용자 수처럼
+          비밀이 아닌 값은 풀어야 요청 이름이 그대로 보입니다.
+        </p>
+        <p className="note">
+          도구가 쓴 원본 결과 파일(result.csv)은 가리지 않으므로, 시나리오가 주소에 비밀 값을 넣으면 그 파일에 남습니다.
+        </p>
+        {value.variables.length > 0 && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">이름</th>
+                  <th scope="col">값</th>
+                  <th scope="col">결과에서 가리기</th>
+                  <th scope="col">
+                    <span className="sr-only">삭제</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {value.variables.map((variable, index) => (
+                  <tr key={variable.id}>
+                    <td>
+                      <input
+                        aria-label={`변수 ${index + 1} 이름`}
+                        value={variable.name}
+                        onChange={(event) => onChange(updateVariable(value, variable.id, { name: event.target.value }))}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        aria-label={`변수 ${index + 1} 값`}
+                        value={variable.value}
+                        onChange={(event) => onChange(updateVariable(value, variable.id, { value: event.target.value }))}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </td>
+                    <td>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={variable.hide}
+                          onChange={(event) => onChange(updateVariable(value, variable.id, { hide: event.target.checked }))}
+                        />{' '}
+                        가리기
+                      </label>
+                    </td>
+                    <td>
+                      <button type="button" onClick={() => onChange(removeVariable(value, variable.id))}>
+                        <span aria-hidden="true">삭제</span>
+                        <span className="sr-only">변수 {index + 1} 삭제</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <button type="button" className="section-gap" onClick={() => onChange(addVariable(value))}>
+          변수 추가
+        </button>
+      </fieldset>
+
+      <div className="warning section-gap">
+        <p>부하를 줘도 되는 대상인지 확인하세요. 서버가 아닌 곳에 과한 부하를 주면 문제가 될 수 있습니다.</p>
+        <label className="check" htmlFor={ids.confirm}>
+          <input
+            id={ids.confirm}
+            type="checkbox"
+            checked={value.confirmed}
+            onChange={(event) => onChange({ ...value, confirmed: event.target.checked })}
+          />{' '}
+          부하를 줘도 되는 대상입니다.
+        </label>
+      </div>
+    </fieldset>
+  )
+}
+

@@ -1,11 +1,22 @@
-import { useId, useState, type FormEvent } from 'react'
-import { api, ApiError, type Device, type LlmJobBody, type LlmModel, type RunCreate } from '../api'
+import { useEffect, useId, useState, type FormEvent } from 'react'
+import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type RunCreate } from '../api'
 import { ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
 import { buildJobBody, pruneForm, validateJobForm, type JobForm } from '../llm'
 import { routeHref } from '../route'
 import { needsPassword } from './useDeviceCheck'
 import { LlmJobPart } from './LlmJobPart'
+import { LoadJobPart } from './LoadJobPart'
+import { applyPrefs, buildLoadBody, changeTool, clearValues, EMPTY_LOAD_FORM, emptyValueNote, loadPrefs, savePrefs, validateLoadForm, type LoadForm } from '../load'
+
+// 저장소를 쓸 수 없으면(브라우저 설정 등) 저장하지 않는다.
+function browserStore() {
+  try {
+    return window.localStorage
+  } catch {
+    return undefined
+  }
+}
 
 const EMPTY_JOB: JobForm = {
   modelIds: [],
@@ -109,8 +120,14 @@ function HostKeyNotice({ notice, devices }: { notice: HostKeyNoticeState; device
 
 export function RunStartForm({ projectId, devices, models }: { projectId: number; devices: Device[]; models: LlmModel[] }) {
   const [name, setName] = useState('')
-  const [jobKind, setJobKind] = useState<'none' | 'llm'>('none')
+  const [jobKind, setJobKind] = useState<'none' | 'llm' | 'load'>('none')
   const [job, setJob] = useState<JobForm>(EMPTY_JOB)
+  const store = browserStore()
+  // 부하 입력은 저장된 경로와 변수 이름을 먼저 채운다. 변수 값은 저장하지 않으므로 비어 있다.
+  const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
+  useEffect(() => {
+    savePrefs(store, load)
+  }, [store, load])
   // 목록에서 사라진 모델은 고른 것에서 뺀다. 화면, 검사, 요청이 모두 이 값을 쓴다.
   const view = pruneForm(job, models)
   const [unchecked, setUnchecked] = useState<number[]>([])
@@ -140,7 +157,8 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
       return
     }
     const useLlm = jobKind === 'llm'
-    if (!useLlm && selected.length === 0) {
+    const useLoad = jobKind === 'load'
+    if (!useLlm && !useLoad && selected.length === 0) {
       setError('장비를 하나 이상 고르세요.')
       return
     }
@@ -169,7 +187,7 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
       }
       passwordsToSend[String(device.id)] = value
     }
-    let jobBody: LlmJobBody | undefined
+    let jobBody: LlmJobBody | LoadJobBody | undefined
     if (useLlm) {
       const jobError = validateJobForm(view, models)
       if (jobError !== null) {
@@ -177,6 +195,14 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
         return
       }
       jobBody = buildJobBody(view, models)
+    }
+    if (useLoad) {
+      const loadError = validateLoadForm(load)
+      if (loadError !== null) {
+        setError(loadError)
+        return
+      }
+      jobBody = buildLoadBody(load)
     }
     const body: RunCreate = { name: name.trim(), device_ids: selected.map((device) => device.id), interval_sec: intervalSec }
     if (durationSec !== undefined) {
@@ -192,6 +218,8 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
     setBusyNotice(true)
     try {
       const run = await api.createRun(projectId, body)
+      // 시작에 성공했을 때만 변수 값을 비운다. 실패하면 값은 그대로 남는다.
+      setLoad((current) => clearValues(current))
       window.location.hash = routeHref({ name: 'run', id: run.id })
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
@@ -240,6 +268,30 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
           <label className="check">
             <input type="radio" name={`${ids.name}-job`} checked={jobKind === 'llm'} onChange={() => setJobKind('llm')} /> LLM 응답 비교
           </label>
+          <label className="check">
+            <input
+              type="radio"
+              name={`${ids.name}-job`}
+              checked={jobKind === 'load' && load.tool === 'k6'}
+              onChange={() => {
+                setJobKind('load')
+                setLoad((current) => changeTool(current, 'k6'))
+              }}
+            />{' '}
+            부하 테스트(k6)
+          </label>
+          <label className="check">
+            <input
+              type="radio"
+              name={`${ids.name}-job`}
+              checked={jobKind === 'load' && load.tool === 'jmeter'}
+              onChange={() => {
+                setJobKind('load')
+                setLoad((current) => changeTool(current, 'jmeter'))
+              }}
+            />{' '}
+            부하 테스트(JMeter)
+          </label>
         </fieldset>
 
         <span>장비</span>
@@ -263,6 +315,12 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
 
         {jobKind === 'llm' && (
           <p className="note">장비를 함께 고르면 모델이 도는 동안의 CPU와 메모리를 함께 볼 수 있습니다.</p>
+        )}
+        {jobKind === 'load' && selected.length === 0 && (
+          <p className="note">장비를 함께 고르면 부하와 CPU·메모리를 겹쳐 볼 수 있습니다.</p>
+        )}
+        {jobKind === 'load' && selected.some((device) => device.kind === 'windows') && (
+          <p className="note">이 PC에서 부하를 만들므로 내 PC의 값에는 부하 도구가 쓰는 자원이 들어갑니다.</p>
         )}
 
         <span>측정 시간</span>
@@ -289,7 +347,10 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
       </div>
 
       {jobKind === 'llm' && <LlmJobPart models={models} value={view} onChange={setJob} />}
-      {jobKind === 'llm' && <p className="note">작업이 끝나면 자동으로 끝납니다. 시간을 지정하면 그때 중단합니다.</p>}
+      {jobKind === 'load' && <LoadJobPart value={load} onChange={setLoad} />}
+      {(jobKind === 'llm' || jobKind === 'load') && (
+        <p className="note">작업이 끝나면 자동으로 끝납니다. 시간을 지정하면 그때 중단합니다.</p>
+      )}
 
       {askPasswords.map((device) => (
         <PasswordField
@@ -304,6 +365,11 @@ export function RunStartForm({ projectId, devices, models }: { projectId: number
         <button type="submit" disabled={busy}>
           측정 시작
         </button>
+        {jobKind === 'load' && emptyValueNote(load.variables) !== null && (
+          <p role="status" className="note">
+            {emptyValueNote(load.variables)}
+          </p>
+        )}
         {busyNotice && <span role="status"> 장비에 연결하는 중입니다. 최대 1분쯤 걸릴 수 있습니다.</span>}
       </div>
     </form>

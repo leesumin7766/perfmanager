@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
-import { formatDuration, formatElapsedTick, formatPercent, formatRate } from '../format'
+import { formatCount, formatDuration, formatElapsedTick, formatPercent, formatRate } from '../format'
 import { byteTicks, formatClock, lineStyle, type Band } from '../series'
 
 export type ChartLine = {
@@ -23,6 +23,10 @@ const BAND_COLOR = 'rgba(120, 120, 120, 0.16)' // 측정 공백 배경
 // 그래프. 장비 목록이 바뀔 때만 다시 만들고, 값이 바뀌면 setData로 맞춘다. 화면을 떠나면 destroy한다.
 // range가 있으면 가로축을 그 구간으로 고정한다. xMode가 "elapsed"면 가로축은 지난 시간("1분 30초")이다.
 // bands는 측정 공백 배경으로 칠한다(결과 화면만).
+// syncKey가 있으면 같은 키의 그래프끼리 가로축(시간)을 맞추고 마우스 위치를 공유한다(세로축은 맞추지 않는다).
+// plain이면 바이트 단위 없이 그냥 숫자로 보인다(개수, 밀리초).
+// onZoomChange가 있으면 확대 모드다. 가로축을 고정 범위로 두지 않아 끌어서 확대하고 두 번 눌러 되돌릴 수 있다.
+// 확대 모드의 현재 확대 범위(zoom)는 그래프를 만들 때 적용하고, 확대가 바뀔 때마다 onZoomChange로 알린다.
 export function LineChart({
   data,
   lines,
@@ -31,6 +35,10 @@ export function LineChart({
   bands = [],
   bandLegend = [],
   xMode = 'clock',
+  syncKey,
+  plain = false,
+  zoom = null,
+  onZoomChange,
 }: {
   data: uPlot.AlignedData
   lines: ChartLine[]
@@ -39,7 +47,15 @@ export function LineChart({
   bands?: Band[]
   bandLegend?: BandLegendItem[]
   xMode?: 'clock' | 'elapsed'
+  syncKey?: string
+  plain?: boolean
+  zoom?: [number, number] | null
+  onZoomChange?: (min: number, max: number) => void
 }) {
+  const zoomMode = onZoomChange !== undefined
+  const zoomRef = useRef(zoom)
+  const zoomChangeRef = useRef(onZoomChange)
+  const formatValue = (value: number) => (percent ? formatPercent(value) : plain ? formatCount(value) : formatRate(value))
   const holder = useRef<HTMLDivElement>(null)
   const plot = useRef<uPlot | null>(null)
   const bandsRef = useRef(bands)
@@ -47,10 +63,14 @@ export function LineChart({
     lines.map((line) => `${line.label}:${line.index}:${line.points ? 'p' : 'l'}:${line.stroke ?? ''}`).join('|'),
     range ? range.join('~') : '',
     xMode,
+    syncKey ?? '',
+    plain ? 'plain' : '',
   ].join('#')
 
   useEffect(() => {
     bandsRef.current = bands
+    zoomRef.current = zoom
+    zoomChangeRef.current = onZoomChange
   })
 
   // 장비 목록이나 가로축 구간이 바뀔 때만 다시 만든다.
@@ -60,11 +80,34 @@ export function LineChart({
       return
     }
     const clock = xMode === 'clock'
+    // 확대 모드는 가로축을 고정하지 않는다. 처음 범위는 자료의 양 끝(측정 구간)에서 나온다.
+    let ready = false
+    const zoomHooks: Partial<uPlot.Hooks.Arrays> = zoomMode
+      ? {
+          ready: [
+            (u: uPlot) => {
+              const current = zoomRef.current
+              if (current) {
+                u.setScale('x', { min: current[0], max: current[1] })
+              }
+              ready = true
+            },
+          ],
+          setScale: [
+            (u: uPlot, key: string) => {
+              if (ready && key === 'x') {
+                zoomChangeRef.current?.(u.scales.x.min ?? NaN, u.scales.x.max ?? NaN)
+              }
+            },
+          ],
+        }
+      : {}
     const options: uPlot.Options = {
       width: element.clientWidth || 600,
       height: HEIGHT,
+      cursor: syncKey ? { sync: { key: syncKey, scales: ['x', null] } } : undefined,
       scales: {
-        x: range ? { time: clock, range: [range[0], range[1]] } : { time: clock },
+        x: range && !zoomMode ? { time: clock, range: [range[0], range[1]] } : { time: clock },
         y: percent ? { range: [0, 100] } : { range: (_u, _min, max) => [0, max > 0 ? max * 1.05 : 1] },
       },
       axes: [
@@ -76,11 +119,12 @@ export function LineChart({
         },
         {
           size: AXIS_WIDTH,
-          values: (_u, values) => values.map((value) => (percent ? formatPercent(value) : formatRate(value))),
-          // 바이트 축은 1024의 배수 눈금으로 나눈다
-          splits: percent
-            ? undefined
-            : (_u, _axis, scaleMin, scaleMax) => byteTicks(scaleMax).filter((tick) => tick >= scaleMin && tick <= scaleMax),
+          values: (_u, values) => values.map((value) => formatValue(value)),
+          // 바이트 축은 1024의 배수 눈금으로 나눈다. 백분율과 개수 축은 uPlot의 눈금을 쓴다
+          splits:
+            percent || plain
+              ? undefined
+              : (_u, _axis, scaleMin, scaleMax) => byteTicks(scaleMax).filter((tick) => tick >= scaleMin && tick <= scaleMax),
         },
       ],
       series: [
@@ -97,12 +141,12 @@ export function LineChart({
             dash: line.dash ?? style.dash,
             width: 1.5,
             points: { show: line.points ?? false, size: 6 },
-            value: (_u: uPlot, value: number | null) =>
-              value == null ? '-' : percent ? formatPercent(value) : formatRate(value),
+            value: (_u: uPlot, value: number | null) => (value == null ? '-' : formatValue(value)),
           }
         }),
       ],
       hooks: {
+        ...zoomHooks,
         drawClear: [
           (u: uPlot) => {
             const { left, top, width, height } = u.bbox
@@ -128,7 +172,7 @@ export function LineChart({
     }
     // data는 아래 효과가 setData로 맞춘다. 여기서는 구조가 바뀔 때만 다시 만든다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [structure, percent])
+  }, [structure, percent, plain, zoomMode])
 
   useEffect(() => {
     plot.current?.setData(data)

@@ -1,0 +1,579 @@
+// 부하 측정(k6·JMeter) 화면의 계산. 화면 코드는 여기 있는 함수를 부르고, 계산은 하지 않는다.
+// 서버의 검사와 같은 규칙을 먼저 보여 주되, 최종 판단은 서버가 한다.
+import type uPlot from 'uplot'
+import type { LoadJobBody, LoadName, LoadResult, LoadSummary, RunStats } from './api'
+
+export type LoadTool = 'k6' | 'jmeter'
+
+export type LoadVariable = { id: number; name: string; value: string; hide: boolean }
+
+// 도구마다 따로 기억하는 경로. k6.exe 파일과 JMeter 폴더는 다른 것이고, 시나리오도 도구마다 다르다.
+export type LoadPaths = { toolPath: string; scriptPath: string }
+
+// 도구 확인 결과. 도구나 경로가 바뀌면 이 결과는 더 이상 맞지 않는다.
+export type LoadCheck = { tool: LoadTool; toolPath: string; version: string }
+
+export type LoadForm = {
+  tool: LoadTool
+  paths: Record<LoadTool, LoadPaths>
+  targetName: string
+  variables: LoadVariable[]
+  confirmed: boolean // 부하를 줘도 되는 대상인지 확인했다. 도구나 시나리오가 바뀌면 풀린다.
+  nextId: number
+}
+
+export type Range = [number, number]
+
+export const LOAD_PREFS_KEY = 'perfmanager.load.prefs'
+export const MAX_LOAD_VARIABLES = 50
+export const MAX_LOAD_VALUE_CHARS = 1000
+export const NAME_PAGE = 50 // 요청 이름은 이만큼만 먼저 보이고, 나머지는 "모두 보기"로 연다
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/
+const NAME_MESSAGE = '변수 이름은 영문이나 밑줄로 시작하고 영문, 숫자, 밑줄, 점만 쓸 수 있습니다.'
+
+const EMPTY_PATHS: LoadPaths = { toolPath: '', scriptPath: '' }
+
+export const EMPTY_LOAD_FORM: LoadForm = {
+  tool: 'k6',
+  paths: { k6: EMPTY_PATHS, jmeter: EMPTY_PATHS },
+  targetName: '',
+  variables: [],
+  confirmed: false,
+  nextId: 1,
+}
+
+// 탐색기의 "경로로 복사"는 큰따옴표를 붙인다. 앞뒤의 공백과 큰따옴표를 뗀다.
+export function trimPath(text: string): string {
+  let value = text.trim()
+  for (let round = 0; round < 4 && value.length >= 2 && value.startsWith('"') && value.endsWith('"'); round += 1) {
+    value = value.slice(1, -1).trim()
+  }
+  return value
+}
+
+export function currentPaths(form: LoadForm): LoadPaths {
+  return form.paths[form.tool]
+}
+
+// 이름과 값이 모두 빈 행은 없는 것으로 본다.
+function isBlankRow(variable: LoadVariable): boolean {
+  return variable.name.trim() === '' && variable.value === ''
+}
+
+// 검사 문장. 없으면 null. 값은 문장에 넣지 않는다.
+export function variableProblem(variables: LoadVariable[]): string | null {
+  const rows = variables.filter((variable) => !isBlankRow(variable))
+  if (rows.length > MAX_LOAD_VARIABLES) {
+    return `변수는 ${MAX_LOAD_VARIABLES}개까지 넣을 수 있습니다.`
+  }
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const name = row.name.trim()
+    if (name === '') {
+      return '변수 이름을 입력하세요. 값만 있는 행은 이름이 있어야 보낼 수 있습니다.'
+    }
+    if (!VARIABLE_NAME.test(name)) {
+      return NAME_MESSAGE
+    }
+    if (seen.has(name)) {
+      return `같은 변수 이름이 두 번 있습니다: ${name}`
+    }
+    seen.add(name)
+    if (row.value.length > MAX_LOAD_VALUE_CHARS) {
+      return `변수 값은 ${MAX_LOAD_VALUE_CHARS}자까지 입력할 수 있습니다.`
+    }
+    if (/[\n\r\0]/.test(row.value)) {
+      return '변수 값에는 줄바꿈을 넣을 수 없습니다.'
+    }
+  }
+  return null
+}
+
+// 이름은 있는데 값이 빈 변수. 빈 값도 보낼 수 있으므로 막지는 않고 알리기만 한다.
+export function emptyValueNames(variables: LoadVariable[]): string[] {
+  return variables.filter((variable) => variable.name.trim() !== '' && variable.value === '').map((variable) => variable.name.trim())
+}
+
+// 시작 단추 가까이에 보일 문장. 없으면 null.
+export function emptyValueNote(variables: LoadVariable[]): string | null {
+  const names = emptyValueNames(variables)
+  return names.length === 0 ? null : `값이 빈 변수: ${names.join(', ')}. 빈 값도 보낼 수 있습니다.`
+}
+
+// 검사: 도구 경로, 시나리오 경로, 변수, 확인란 순서로 첫 문제를 돌려준다.
+export function validateLoadForm(form: LoadForm): string | null {
+  const paths = currentPaths(form)
+  if (trimPath(paths.toolPath) === '') {
+    return form.tool === 'k6' ? '도구 경로(k6.exe 파일)를 입력하세요.' : '도구 경로(JMeter 폴더)를 입력하세요.'
+  }
+  if (trimPath(paths.scriptPath) === '') {
+    return '시나리오 파일 경로를 입력하세요.'
+  }
+  const problem = variableProblem(form.variables)
+  if (problem !== null) {
+    return problem
+  }
+  if (!form.confirmed) {
+    return '부하를 줘도 되는 대상인지 확인하세요.'
+  }
+  return null
+}
+
+// 보낼 본문. 지금 화면에 있는 행만 보낸다. 가리지 않을 이름은 지금의 변수 가운데서만 고른다.
+export function buildLoadBody(form: LoadForm): LoadJobBody {
+  const paths = currentPaths(form)
+  const rows = form.variables.filter((variable) => !isBlankRow(variable))
+  const variables: Record<string, string> = {}
+  for (const row of rows) {
+    variables[row.name.trim()] = row.value
+  }
+  const visible = rows.filter((row) => !row.hide).map((row) => row.name.trim())
+  const body: LoadJobBody = {
+    type: 'load',
+    tool: form.tool,
+    tool_path: trimPath(paths.toolPath),
+    script_path: trimPath(paths.scriptPath),
+    variables,
+    visible_variables: visible,
+  }
+  const target = form.targetName.trim()
+  if (target !== '') {
+    body.target_name = target
+  }
+  return body
+}
+
+// 시작에 성공했을 때만 값을 비운다. 이름과 가리기 여부는 남는다.
+export function clearValues(form: LoadForm): LoadForm {
+  return { ...form, variables: form.variables.map((variable) => ({ ...variable, value: '' })) }
+}
+
+// ---- 화면 상태 바꾸기: 지워진 것이 남지 않게 한다 ----
+
+export function addVariable(form: LoadForm): LoadForm {
+  const variable: LoadVariable = { id: form.nextId, name: '', value: '', hide: true }
+  return { ...form, variables: [...form.variables, variable], nextId: form.nextId + 1 }
+}
+
+export function removeVariable(form: LoadForm, id: number): LoadForm {
+  return { ...form, variables: form.variables.filter((variable) => variable.id !== id) }
+}
+
+export function updateVariable(form: LoadForm, id: number, patch: Partial<Omit<LoadVariable, 'id'>>): LoadForm {
+  return { ...form, variables: form.variables.map((variable) => (variable.id === id ? { ...variable, ...patch } : variable)) }
+}
+
+// 도구 경로 입력. 확인란은 그대로 둔다(시나리오가 바뀌지 않았다).
+export function changeToolPath(form: LoadForm, text: string): LoadForm {
+  return { ...form, paths: { ...form.paths, [form.tool]: { ...currentPaths(form), toolPath: text } } }
+}
+
+// 시나리오 경로 입력. 따옴표와 공백만 다르면 같은 경로로 본다. 바뀌면 확인란을 푼다.
+export function changeScript(form: LoadForm, text: string): LoadForm {
+  const changed = trimPath(text) !== trimPath(currentPaths(form).scriptPath)
+  return {
+    ...form,
+    paths: { ...form.paths, [form.tool]: { ...currentPaths(form), scriptPath: text } },
+    confirmed: changed ? false : form.confirmed,
+  }
+}
+
+// 도구를 바꾸면 시나리오도 바뀌므로 확인란을 푼다. 각 도구의 경로는 그대로 기억한다.
+export function changeTool(form: LoadForm, tool: LoadTool): LoadForm {
+  if (tool === form.tool) {
+    return form
+  }
+  return { ...form, tool, confirmed: false }
+}
+
+// 도구 확인 결과를 지금의 도구와 경로에 맞을 때만 보인다. 맞지 않으면 null.
+export function checkFor(form: LoadForm, check: LoadCheck | null): string | null {
+  if (check === null || check.tool !== form.tool || check.toolPath !== trimPath(currentPaths(form).toolPath)) {
+    return null
+  }
+  return check.version
+}
+
+// ---- 저장과 불러오기: 값은 저장하지 않는다. 경로는 따옴표와 공백을 뗀 값을 도구별로 저장한다 ----
+
+export type LoadPrefs = {
+  v: 2
+  tool: LoadTool
+  paths: Record<LoadTool, LoadPaths>
+  variables: { name: string; hide: boolean }[]
+}
+
+export function prefsOf(form: LoadForm): LoadPrefs {
+  const paths = {
+    k6: { toolPath: trimPath(form.paths.k6.toolPath), scriptPath: trimPath(form.paths.k6.scriptPath) },
+    jmeter: { toolPath: trimPath(form.paths.jmeter.toolPath), scriptPath: trimPath(form.paths.jmeter.scriptPath) },
+  }
+  return {
+    v: 2,
+    tool: form.tool,
+    paths,
+    variables: form.variables
+      .filter((variable) => variable.name.trim() !== '')
+      .map((variable) => ({ name: variable.name.trim(), hide: variable.hide })),
+  }
+}
+
+// 읽은 값을 검사한다. 모르는 모양(예: 이전 형식)이면 null이다. 이전 형식은 버려도 된다.
+export function restorePrefs(raw: string | null): LoadPrefs | null {
+  if (raw === null) {
+    return null
+  }
+  try {
+    const data: unknown = JSON.parse(raw)
+    if (typeof data !== 'object' || data === null) {
+      return null
+    }
+    const record = data as Record<string, unknown>
+    if (record.v !== 2 || typeof record.paths !== 'object' || record.paths === null) {
+      return null
+    }
+    const stored = record.paths as Record<string, unknown>
+    const paths: Record<LoadTool, LoadPaths> = { k6: EMPTY_PATHS, jmeter: EMPTY_PATHS }
+    for (const tool of ['k6', 'jmeter'] as const) {
+      const entry = stored[tool]
+      if (typeof entry === 'object' && entry !== null) {
+        const item = entry as Record<string, unknown>
+        paths[tool] = {
+          toolPath: typeof item.toolPath === 'string' ? trimPath(item.toolPath) : '',
+          scriptPath: typeof item.scriptPath === 'string' ? trimPath(item.scriptPath) : '',
+        }
+      }
+    }
+    const variables: { name: string; hide: boolean }[] = []
+    if (Array.isArray(record.variables)) {
+      for (const item of record.variables) {
+        if (typeof item !== 'object' || item === null) {
+          continue
+        }
+        const entry = item as Record<string, unknown>
+        if (typeof entry.name === 'string' && VARIABLE_NAME.test(entry.name) && variables.length < MAX_LOAD_VARIABLES) {
+          variables.push({ name: entry.name, hide: entry.hide !== false })
+        }
+      }
+    }
+    return { v: 2, tool: record.tool === 'jmeter' ? 'jmeter' : 'k6', paths, variables }
+  } catch {
+    return null
+  }
+}
+
+type KeyStore = { getItem(key: string): string | null; setItem(key: string, value: string): void }
+
+// 저장소를 읽지 못하면(개인 정보 보호 설정 등) 조용히 null이다.
+export function loadPrefs(store: KeyStore | undefined): LoadPrefs | null {
+  try {
+    return restorePrefs(store ? store.getItem(LOAD_PREFS_KEY) : null)
+  } catch {
+    return null
+  }
+}
+
+export function savePrefs(store: KeyStore | undefined, form: LoadForm): void {
+  try {
+    store?.setItem(LOAD_PREFS_KEY, JSON.stringify(prefsOf(form)))
+  } catch {
+    // 저장하지 못해도 측정은 된다
+  }
+}
+
+// 저장된 값을 화면 상태로 바꾼다. 변수 값은 비어 있고, 확인란은 다시 체크해야 한다.
+export function applyPrefs(form: LoadForm, prefs: LoadPrefs | null): LoadForm {
+  if (prefs === null) {
+    return form
+  }
+  let next: LoadForm = { ...form, tool: prefs.tool, paths: prefs.paths, confirmed: false }
+  for (const entry of prefs.variables) {
+    next = addVariable(next)
+    next = updateVariable(next, next.nextId - 1, { name: entry.name, hide: entry.hide })
+  }
+  return next
+}
+
+// ---- 정렬: 같은 값의 순서는 그대로 두고, 빈 값은 방향과 관계없이 항상 뒤에 둔다 ----
+
+export type SortState = { key: string; dir: 'asc' | 'desc' } | null
+
+export function sortRows<T>(rows: T[], value: (row: T) => string | number | null | undefined, dir: 'asc' | 'desc'): T[] {
+  const present: { row: T; index: number; value: string | number }[] = []
+  const empty: T[] = []
+  rows.forEach((row, index) => {
+    const v = value(row)
+    if (v === null || v === undefined || v === '' || (typeof v === 'number' && Number.isNaN(v))) {
+      empty.push(row)
+    } else {
+      present.push({ row, index, value: v })
+    }
+  })
+  const sign = dir === 'asc' ? 1 : -1
+  present.sort((a, b) => {
+    let order: number
+    if (typeof a.value === 'number' && typeof b.value === 'number') {
+      order = a.value - b.value
+    } else {
+      order = String(a.value).localeCompare(String(b.value), 'ko', { numeric: true })
+    }
+    return order !== 0 ? order * sign : a.index - b.index
+  })
+  return [...present.map((item) => item.row), ...empty]
+}
+
+// 열 제목을 누른 결과: 다른 열이면 오름차순, 같은 열이면 방향을 바꾼다.
+export function nextSort(current: SortState, key: string): SortState {
+  if (current === null || current.key !== key) {
+    return { key, dir: 'asc' }
+  }
+  return { key, dir: current.dir === 'asc' ? 'desc' : 'asc' }
+}
+
+export function ariaSort(current: SortState, key: string): 'ascending' | 'descending' | 'none' {
+  if (current === null || current.key !== key) {
+    return 'none'
+  }
+  return current.dir === 'asc' ? 'ascending' : 'descending'
+}
+
+// 목록을 자른다. 정렬은 전체를 대상으로 한 뒤에 부른다.
+export function limitNames<T>(items: T[], showAll: boolean, limit: number = NAME_PAGE): { shown: T[]; hidden: number } {
+  if (showAll || items.length <= limit) {
+    return { shown: items, hidden: 0 }
+  }
+  return { shown: items.slice(0, limit), hidden: items.length - limit }
+}
+
+// ---- 비교 ----
+
+export type LoadCompareRow = {
+  group: 'overall' | 'name' // 전체 행과 요청 이름 행을 구별한다(이름이 "전체"여도 겹치지 않는다)
+  name: string
+  field: keyof LoadSummary // 값의 형식을 정한다
+  metric: string // 화면에 쓸 이름
+  base: number | null
+  other: number | null
+  diff: number | null // 비교 − 기준
+  percent: number | null // 기준이 0이거나 한쪽이 없으면 null
+}
+
+// 비교하는 지표. 전체와 요청 이름별 모두 이 순서다.
+export const LOAD_COMPARE_FIELDS: { key: keyof LoadSummary; label: string }[] = [
+  { key: 'count', label: '요청 수' },
+  { key: 'failed', label: '실패 수' },
+  { key: 'failure_percent', label: '실패율(%)' },
+  { key: 'rps', label: '초당 요청 수' },
+  { key: 'avg', label: '평균(ms)' },
+  { key: 'median', label: '중앙값(ms)' },
+  { key: 'p95', label: '95백분위(ms)' },
+  { key: 'p99', label: '99백분위(ms)' },
+  { key: 'max', label: '최대(ms)' },
+]
+
+function compareFields(group: 'overall' | 'name', name: string, base: LoadSummary | null, other: LoadSummary | null): LoadCompareRow[] {
+  return LOAD_COMPARE_FIELDS.map(({ key, label }) => {
+    const baseValue = base ? base[key] : null
+    const otherValue = other ? other[key] : null
+    const b = typeof baseValue === 'number' ? baseValue : null
+    const o = typeof otherValue === 'number' ? otherValue : null
+    const diff = b !== null && o !== null ? o - b : null
+    const percent = diff !== null && b !== null && b !== 0 ? (diff / b) * 100 : null
+    return { group, name, field: key, metric: label, base: b, other: o, diff, percent }
+  })
+}
+
+// 두 결과의 요청 이름을 순서대로 모은다. 기준의 순서가 먼저이고, 비교에만 있는 이름이 뒤에 온다.
+export function unionNames(base: LoadResult | null, other: LoadResult | null): string[] {
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const item of [...(base?.names ?? []), ...(other?.names ?? [])]) {
+    if (!seen.has(item.name)) {
+      seen.add(item.name)
+      names.push(item.name)
+    }
+  }
+  return names
+}
+
+// 전체 행 다음에 요청 이름별 행. 이름마다 찾기는 Map으로 한다(이름이 많아도 빠르다).
+// 한쪽에만 있는 이름은 그쪽 값이 null이다(화면에서 "-").
+export function loadCompareRows(base: LoadResult | null, other: LoadResult | null, names?: string[]): LoadCompareRow[] {
+  const rows = compareFields('overall', '전체', base?.overall ?? null, other?.overall ?? null)
+  const baseByName = new Map<string, LoadName>((base?.names ?? []).map((item) => [item.name, item]))
+  const otherByName = new Map<string, LoadName>((other?.names ?? []).map((item) => [item.name, item]))
+  for (const name of names ?? unionNames(base, other)) {
+    rows.push(...compareFields('name', name, baseByName.get(name) ?? null, otherByName.get(name) ?? null))
+  }
+  return rows
+}
+
+// 측정 하나를 비교 목록에 올릴 수 있는지. 진행 중이면 안 되고, 장비 지표가 있거나 부하 측정이어야 한다.
+export function comparableRun(run: { status: string; has_devices: boolean; job_type?: string | null }): boolean {
+  return run.status !== 'running' && (run.has_devices || run.job_type === 'load')
+}
+
+export function compareReason(run: { status: string; has_devices: boolean; job_type?: string | null }): string | undefined {
+  if (run.status === 'running') {
+    return '진행 중인 측정은 고를 수 없습니다.'
+  }
+  return comparableRun(run) ? undefined : '장비 지표가 없어 비교할 수 없습니다.'
+}
+
+// 두 측정을 비교할 때 무엇을 보여 줄지. 부하 결과 표와 부하 그래프는 둘 다 부하 측정일 때만,
+// 한쪽만 부하 측정이면 장비 비교만 하고 그 이유를 알린다.
+export function compareScope(
+  base: { has_devices: boolean; job_type?: string | null },
+  other: { has_devices: boolean; job_type?: string | null },
+): { loadTable: boolean; notice: string | null } {
+  const baseLoad = base.job_type === 'load'
+  const otherLoad = other.job_type === 'load'
+  if (baseLoad && otherLoad) {
+    return { loadTable: true, notice: null }
+  }
+  if (baseLoad !== otherLoad) {
+    return {
+      loadTable: false,
+      notice: '한쪽만 부하 측정이어서 부하 결과는 비교하지 않았습니다. 장비 비교만 보여 줍니다.',
+    }
+  }
+  return { loadTable: false, notice: null }
+}
+
+// 비교 그래프의 키. 부하 대상은 측정마다 하나이므로 이름과 관계없이 한 그래프에 겹친다.
+// 둘 다 부하 측정일 때만 부하 그래프를 그리고, 부하 키는 하나만 남긴다.
+export function compareGraphKeys<K extends { kind: string }>(keys: K[], bothLoad: boolean): K[] {
+  let seenLoad = false
+  return keys.filter((key) => {
+    if (key.kind !== 'load') {
+      return true
+    }
+    if (!bothLoad || seenLoad) {
+      return false
+    }
+    seenLoad = true
+    return true
+  })
+}
+
+// 측정의 부하 대상 이름. 부하 측정이 아니면 null이다.
+export function loadTargetName(run: { targets: { name: string; kind: string }[] }): string | null {
+  return run.targets.find((target) => target.kind === 'load')?.name ?? null
+}
+
+// ---- 부하 지표 ----
+
+// 진행 중 화면에 그리는 부하 지표. 지시서의 목록(초당 요청 수, 평균 응답 시간, 실패율, 동시 사용자 수)이다.
+export const LIVE_LOAD_METRICS = [
+  { metric: 'load_requests_per_sec', label: '초당 요청 수', percent: false },
+  { metric: 'load_response_avg_ms', label: '평균 응답 시간(ms)', percent: false },
+  { metric: 'load_error_percent', label: '실패율(%)', percent: true },
+  { metric: 'load_users', label: '동시 사용자 수', percent: false },
+]
+
+// 겹쳐 보기에서 고를 수 있는 부하 지표와 단위. 한 그래프는 한 단위만 가진다.
+export const LOAD_GRAPH_METRICS: { metric: string; label: string; percent: boolean }[] = [
+  ...LIVE_LOAD_METRICS.slice(0, 2),
+  { metric: 'load_response_p95_ms', label: '95백분위 응답 시간(ms)', percent: false },
+  ...LIVE_LOAD_METRICS.slice(2),
+]
+
+// 측정에서 실제로 값이 있는 부하 지표. 값이 없는 지표는 고르기에도 그래프에도 나오지 않는다.
+export function availableLoadMetrics(stats: RunStats | null, loadName: string | null): string[] {
+  if (stats === null || loadName === null) {
+    return []
+  }
+  const target = stats.targets.find((item) => item.name === loadName)
+  if (!target) {
+    return []
+  }
+  return LOAD_GRAPH_METRICS.map((item) => item.metric).filter((metric) => target.metrics[metric] !== undefined)
+}
+
+// 장비 지표의 순서. 고른 장비 가운데 어느 하나라도 잰 지표만 고르기에 나온다.
+export const DEVICE_METRIC_ORDER = [
+  'cpu_percent',
+  'mem_percent',
+  'disk_read_bytes_per_sec',
+  'disk_write_bytes_per_sec',
+  'net_recv_bytes_per_sec',
+  'net_sent_bytes_per_sec',
+]
+
+export function availableDeviceMetrics(stats: RunStats | null, deviceNames: string[]): string[] {
+  if (stats === null) {
+    return []
+  }
+  const measured = stats.targets.filter((item) => deviceNames.includes(item.name))
+  return DEVICE_METRIC_ORDER.filter((metric) => measured.some((item) => item.metrics[metric] !== undefined))
+}
+
+// 겹쳐 보기 구역을 어떻게 보일지. 값이 하나도 없는 구역은 숨기고, 장비가 없으면 장비 고르기도 숨긴다.
+export function overlayPlan(input: {
+  loadMetrics: string[]
+  deviceMetrics: string[]
+  hasDevices: boolean
+}): { showLoad: boolean; showDevices: boolean; title: string; loadPicks: string[]; devicePicks: string[] } {
+  const showLoad = input.loadMetrics.length > 0
+  const showDevices = input.hasDevices && input.deviceMetrics.length > 0
+  return {
+    showLoad,
+    showDevices,
+    title: showDevices ? '부하와 장비 그래프' : '부하 그래프',
+    loadPicks: input.loadMetrics,
+    devicePicks: showDevices ? input.deviceMetrics : [],
+  }
+}
+
+// ---- 겹쳐 보기의 확대 ----
+
+// 확대한 범위. 측정 전체 구간과 1초 안에서 같으면 확대가 아니다(null).
+// 끝이 시작보다 늦지 않거나 값이 없으면 확대가 아니다.
+export function zoomOf(min: number | null | undefined, max: number | null | undefined, measured: Range | undefined): Range | null {
+  if (min === null || min === undefined || max === null || max === undefined || Number.isNaN(min) || Number.isNaN(max) || max <= min) {
+    return null
+  }
+  if (measured === undefined) {
+    return [min, max]
+  }
+  if (Math.abs(min - measured[0]) < 1 && Math.abs(max - measured[1]) < 1) {
+    return null
+  }
+  return [min, max]
+}
+
+export function sameRange(a: Range | null, b: Range | null): boolean {
+  if (a === null || b === null) {
+    return a === b
+  }
+  return a[0] === b[0] && a[1] === b[1]
+}
+
+// 자료의 가로축 양 끝에 측정 시작과 끝을 값 없이 덧붙인다. 두 번 눌러 되돌릴 때 uPlot이 쓰는 범위가 측정 전체 구간이 된다.
+// 세로 값은 null이라 선을 그리지 않는다. 자료가 구간 밖에 있으면 그대로 둔다.
+export function padToRange(data: uPlot.AlignedData, range: Range | undefined): uPlot.AlignedData {
+  const xs = data[0] as number[]
+  if (range === undefined || xs.length === 0 || range[0] > xs[0] || range[1] < xs[xs.length - 1]) {
+    return data
+  }
+  const padded: unknown[] = [
+    [range[0], ...xs, range[1]],
+    ...data.slice(1).map((series) => [null, ...(series as (number | null)[]), null]),
+  ]
+  return padded as uPlot.AlignedData
+}
+
+// 가로축 범위: 측정 구간. 끝이 시작보다 늦어야 범위가 있다.
+export function sharedRange(startSec: number | null, endSec: number | null): Range | undefined {
+  if (startSec === null || endSec === null || endSec <= startSec) {
+    return undefined
+  }
+  return [startSec, endSec]
+}
+
+// 겹쳐 보기의 동기화 키. uPlot은 같은 키의 그래프끼리 가로축을 맞추고 마우스 위치를 공유한다. 세로축은 맞추지 않는다.
+export const OVERLAY_SYNC_KEY = 'perfmanager-load-overlay'
+
+export function isLoadRun(job: { type?: string } | null | undefined): boolean {
+  return job?.type === 'load'
+}

@@ -6,6 +6,7 @@ import { formatDuration, parseLocalTime, statusLabel } from '../format'
 import { useOnReconnect } from '../hooks'
 import { routeHref } from '../route'
 import { pickBase } from '../series'
+import { comparableRun, compareReason } from '../load'
 import { useNow } from './useNow'
 
 function elapsed(run: RunSummary, now: number): string {
@@ -28,16 +29,13 @@ export function RunList({ projectId }: { projectId: number }) {
   const now = useNow()
   useOnReconnect(() => setVersion((value) => value + 1))
 
-  // 비교는 끝난 측정 가운데 장비 지표(has_devices)가 있는 것만. 작업 종류와 관계없이 이것으로만 판단한다.
+  // 비교 가능 여부와 이유는 load.ts 한 곳에서 정한다. 장비 지표가 있거나 부하 측정이어야 한다.
   function comparable(run: RunSummary): boolean {
-    return run.status !== 'running' && run.has_devices
+    return comparableRun(run)
   }
 
   function reasonFor(run: RunSummary): string | undefined {
-    if (run.status === 'running') {
-      return '진행 중인 측정은 고를 수 없습니다.'
-    }
-    return run.has_devices ? undefined : '장비 지표가 없어 비교할 수 없습니다.'
+    return compareReason(run)
   }
 
   useEffect(() => {
@@ -141,6 +139,7 @@ export function RunList({ projectId }: { projectId: number }) {
                 <td>
                   <a href={routeHref({ name: 'run', id: run.id })}>{run.name}</a>
                   {run.job_type === 'llm' && <span className="badge"> LLM</span>}
+                  {run.job_type === 'load' && <span className="badge"> 부하</span>}
                 </td>
                 <td>{statusLabel(run.status)}</td>
                 <td>{run.started_at ?? '-'}</td>

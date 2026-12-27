@@ -1,10 +1,12 @@
 import { api, type Device, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { CompareGraphs, type CompareSideData, type GraphKey } from '../components/CompareGraphs'
 import { CompareTable } from '../components/CompareTable'
+import { LoadCompareSection } from '../components/LoadCompareTable'
 import { ErrorText, HomeLink } from '../components/common'
 import { dashIfEmpty, formatDuration, parseLocalTime, statusLabel } from '../format'
 import { useFetch } from '../hooks'
 import { routeHref } from '../route'
+import { compareGraphKeys, compareScope } from '../load'
 import { compareProblem, compareRows, hasMixedMemory, orderTargets, type CompareSide } from '../series'
 
 type Loaded =
@@ -26,8 +28,9 @@ function durationSeconds(run: RunInfo): number {
 }
 
 // 측정의 대상을 장비 순서대로 계산용 형식으로 바꾼다. 값은 서버 통계 그대로다.
+// 부하 대상은 장비 비교 표에 넣지 않는다(부하 결과 표에서 따로 비교한다).
 function sidesOf(run: RunInfo, stats: RunStats, deviceNames: string[]): CompareSide[] {
-  return orderTargets(run.targets, deviceNames).map((target: RunTarget) => ({
+  return orderTargets(run.targets, deviceNames).filter((target) => target.kind !== 'load').map((target: RunTarget) => ({
     name: target.name,
     kind: target.kind,
     metrics: stats.targets.find((stat) => stat.name === target.name)?.metrics ?? {},
@@ -102,6 +105,15 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
   const baseSides = sidesOf(data.base, data.baseStats, deviceNames)
   const otherSides = sidesOf(data.other, data.otherStats, deviceNames)
   const rows = compareRows(baseSides, otherSides)
+  // 장비 지표가 있는지는 Windows나 Linux 장비가 있는지로 본다(perfmanager 자체 사용량은 모든 측정에 있다).
+  const hasDevices = (run: RunInfo) => run.targets.some((target) => target.kind === 'windows' || target.kind === 'linux')
+  const scope = compareScope(
+    { has_devices: hasDevices(data.base), job_type: data.base.job?.type },
+    { has_devices: hasDevices(data.other), job_type: data.other.job?.type },
+  )
+  // 부하 측정이 끼었는데 두 쪽 모두 장비가 없으면 장비 비교는 없다고 알린다. 그 밖의 측정은 지금과 같다.
+  const anyLoad = data.base.job?.type === 'load' || data.other.job?.type === 'load'
+  const hasDeviceTargets = hasDevices(data.base) || hasDevices(data.other) || !anyLoad
 
   // 같은 이름인데 종류가 다른 장비
   const conflicts: string[] = []
@@ -122,9 +134,13 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
       combined.push(target)
     }
   }
-  const keys: GraphKey[] = orderTargets(combined, deviceNames)
-    .filter((target) => target.kind !== 'self')
-    .map((target, index) => ({ kind: target.kind, name: target.name, index }))
+  // 부하 그래프는 둘 다 부하 측정일 때만 그리고, 부하 대상은 한 그래프에 겹친다.
+  const keys: GraphKey[] = compareGraphKeys(
+    orderTargets(combined, deviceNames)
+      .filter((target) => target.kind !== 'self')
+      .map((target, index) => ({ kind: target.kind, name: target.name, index })),
+    scope.loadTable,
+  )
 
   const mixedMemory = hasMixedMemory([
     ...baseSides.map((side) => ({ kind: side.kind, hasMemory: side.metrics['mem_percent'] !== undefined })),
@@ -148,6 +164,9 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
     )
   }
   notices.push(...conflicts)
+  if (scope.notice !== null) {
+    notices.push(scope.notice)
+  }
   if (mixedMemory) {
     notices.push('메모리는 Windows와 Linux의 계산 기준이 달라 직접 비교할 때 주의하세요.')
   }
@@ -173,11 +192,27 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
           </div>
         ))}
       </section>
-      <section className="section">
-        <h2>통계 비교</h2>
-        <CompareTable rows={rows} />
-        <p className="note">차이는 비교 − 기준입니다. 증감률은 기준에 대한 비율이며, 기준이 0이면 -입니다.</p>
-      </section>
+      {scope.loadTable && (
+        <section className="section">
+          <h2>부하 결과 비교</h2>
+          <LoadCompareSection base={data.base.job_result ?? null} other={data.other.job_result ?? null} />
+          <p className="note">
+            차이는 비교 − 기준입니다. 증감률은 기준에 대한 비율이며, 기준이 0이면 -입니다. 같은 이름의 요청끼리 비교하고, 한쪽에만 있는
+            요청은 그쪽을 -로 둡니다.
+          </p>
+        </section>
+      )}
+      {hasDeviceTargets ? (
+        <section className="section">
+          <h2>통계 비교</h2>
+          <CompareTable rows={rows} />
+          <p className="note">차이는 비교 − 기준입니다. 증감률은 기준에 대한 비율이며, 기준이 0이면 -입니다.</p>
+        </section>
+      ) : (
+        <section className="section">
+          <p className="note">두 측정 모두 장비가 없어 장비 통계 비교는 없습니다.</p>
+        </section>
+      )}
       <section className="section">
         <h2>그래프</h2>
         <CompareGraphs base={baseSide} other={otherSide} keys={keys} range={range} />

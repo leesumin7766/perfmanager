@@ -111,9 +111,15 @@ export const WINDOWS_METRICS = [
 export const LINUX_METRICS = ['cpu_percent', 'mem_percent', 'disk_read_bytes_per_sec', 'disk_write_bytes_per_sec'] as const
 export const SELF_METRICS = ['cpu_percent', 'mem_percent'] as const
 
+// 부하 대상의 경과 시간 비교 그래프에 쓰는 지표. 부하 결과 표와는 별개다.
+export const LOAD_COMPARE_GRAPH_METRICS = ['load_requests_per_sec', 'load_response_avg_ms'] as const
+
 export function metricsFor(kind: string): readonly string[] {
   if (kind === 'windows') {
     return WINDOWS_METRICS
+  }
+  if (kind === 'load') {
+    return LOAD_COMPARE_GRAPH_METRICS
   }
   return kind === 'linux' ? LINUX_METRICS : SELF_METRICS
 }
