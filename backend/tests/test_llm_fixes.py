@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from fake_llm import FakeLlm, ollama_done, ollama_piece, send, sse, sse_done
 from perfmanager import db, export, llm_client, run_store
 from perfmanager.collectors.base import Sample
-from perfmanager.db import connect, db_path, init_db
+from perfmanager.db import SCHEMA_VERSION, connect, db_path, init_db
 from perfmanager.jobs import llm as llm_jobs
 from perfmanager.jobs.llm import LlmJob, ModelConfig
 from perfmanager.llm_client import ChatRequest, ModelSpec, _Http
@@ -173,7 +173,7 @@ def test_new_database_creation_is_all_or_nothing(temp_data_dir, monkeypatch):
     monkeypatch.undo()
     init_db()
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_half_migrated_database_with_job_column_is_repaired(temp_data_dir):
@@ -187,7 +187,7 @@ def test_half_migrated_database_with_job_column_is_repaired(temp_data_dir):
         conn.commit()
     init_db()
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert conn.execute("SELECT name FROM projects").fetchone()[0] == "남은 프로젝트"
 
 

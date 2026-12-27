@@ -26,3 +26,7 @@ class Job(ABC):
     @abstractmethod
     def target_states(self) -> dict[str, tuple[str, str | None]]:
         """대상별 (상태, 오류). 상태는 running, completed, failed다."""
+
+    def result_json(self) -> str | None:
+        """측정 기록의 job_result 열에 넣을 전체 결과(JSON). 결과가 없는 작업은 None이다."""
+        return None

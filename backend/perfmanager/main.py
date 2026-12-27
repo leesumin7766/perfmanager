@@ -9,7 +9,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import FRONTEND_DIST
 from .db import init_db
-from .routers import devices, llm, projects, runs
+from .guard import OriginGuard
+from .routers import devices, llm, load, projects, runs
 from .runs import RunManager, recover_interrupted
 
 ERROR_MESSAGES = {
@@ -42,6 +43,7 @@ def create_app(factories=None, run_options=None) -> FastAPI:
     # 기본 API 문서 화면은 외부 CDN을 쓰므로 끈다.
     app = FastAPI(title="perfmanager", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app.add_middleware(OriginGuard)
     app.add_exception_handler(RequestValidationError, validation_error)
     app.state.runs = RunManager(factories, **(run_options or {}))
 
@@ -53,6 +55,7 @@ def create_app(factories=None, run_options=None) -> FastAPI:
     app.include_router(devices.router)
     app.include_router(runs.router)
     app.include_router(llm.router)
+    app.include_router(load.router)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(path: str):

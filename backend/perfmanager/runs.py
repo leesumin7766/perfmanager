@@ -11,8 +11,10 @@ from pathlib import Path
 from . import run_store
 from .config import data_dir
 from .db import connect, now_text
+from .jobs import load as load_job
 from .jobs.llm import ModelConfig
 from .llm_client import ModelSpec, is_external
+from .schemas import LoadJobIn
 from .run_active import (DEFAULT_DURATION_SEC, ActiveRun, Factories, FinishPending, RunError,
                          RunStarting)
 from .run_store import SELF_TARGET
@@ -66,14 +68,22 @@ class RunManager:
 
     def _start(self, project_id: int, body) -> dict:
         devices, passwords = self._check_request(project_id, body)
-        models, job_json = self._check_job(project_id, body.job) if body.job is not None else ([], None)
+        device_names = [device["name"] for device in devices]
+        models, llm_json = [], None
+        if body.job is not None and body.job.type == "llm":
+            models, llm_json = self._check_job(project_id, body.job)
         with self._lock:
             if self._active or self._db_has_running_run():
                 raise RunError(409, "이미 진행 중인 측정이 있습니다.")
-            targets = ([(d["id"], d["name"], d["kind"]) for d in devices]
-                       + [(None, config.spec.name, "llm") for config in models]
-                       + [(None, SELF_TARGET, "self")])
             run_id, run_dir = self._reserve_run_folder()
+            try:
+                job, job_json, job_targets = self._prepare_job(body.job, models, llm_json, run_dir, device_names)
+            except RunError:
+                shutil.rmtree(run_dir, ignore_errors=True)
+                raise
+            targets = ([(d["id"], d["name"], d["kind"]) for d in devices]
+                       + [(None, name, kind) for name, kind in job_targets]
+                       + [(None, SELF_TARGET, "self")])
             try:
                 run_store.insert_run(
                     body.name, project_id, body.interval_sec, body.duration_sec, now_text(), targets,
@@ -87,11 +97,6 @@ class RunManager:
         try:
             try:
                 ordered = sorted(devices, key=lambda d: d["kind"] != "linux")  # Linux를 먼저 시작한다
-                job = None
-                if body.job is not None:
-                    job = {"models": models, "prompts": body.job.prompts, "repeat": body.job.repeat,
-                           "max_tokens": body.job.max_tokens, "temperature": body.job.temperature,
-                           "timeout_sec": body.job.timeout_sec}
                 run.start(ordered, passwords, body.duration_sec, job=job)
                 started_at = now_text()
                 run_store.update_run_started(run_id, started_at)
@@ -103,6 +108,23 @@ class RunManager:
             raise _with_leftovers(error, self._cleanup(run, run_id, run_dir)) from None
         run.begin(started_at, self.clock() + (body.duration_sec or DEFAULT_DURATION_SEC))
         return get_run_info(run_id, self)
+
+    def _prepare_job(self, job_in, models, llm_json, run_dir: Path, device_names: list[str]):
+        """작업을 준비한다. 돌려주는 값: (작업 시작 설정, DB에 남길 설정, [(대상 이름, 대상 종류)])."""
+        if job_in is None:
+            return None, None, []
+        if isinstance(job_in, LoadJobIn):
+            try:
+                spec, job_json = load_job.prepare(job_in.tool, job_in.tool_path, job_in.script_path,
+                                                  job_in.variables, job_in.target_name, run_dir, device_names,
+                                                  visible=job_in.visible_variables)
+            except load_job.LoadError as error:
+                raise RunError(error.status, error.detail) from None
+            return {"type": "load", "spec": spec}, job_json, [(spec.target, "load")]
+        job = {"type": "llm", "models": models, "prompts": job_in.prompts, "repeat": job_in.repeat,
+               "max_tokens": job_in.max_tokens, "temperature": job_in.temperature,
+               "timeout_sec": job_in.timeout_sec}
+        return job, llm_json, [(config.spec.name, "llm") for config in models]
 
     def _reserve_run_folder(self) -> tuple[int, Path]:
         """새 측정 번호를 정하고 그 폴더를 새로 만든다. 이미 있으면 다음 번호를 쓴다."""
@@ -238,6 +260,7 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
             " FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
     info = dict(row)
     info["job"] = json.loads(info["job"]) if info.get("job") else None  # 작업 설정(객체). API 키는 없다
+    info["job_result"] = json.loads(info["job_result"]) if info.get("job_result") else None  # 부하 전체 결과
     info["stopping"] = False
     info["last_error"] = None
     active = manager.get(run_id) if manager else None

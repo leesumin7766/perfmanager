@@ -120,16 +120,17 @@ def get_samples(run_id: Id, conn: Conn, target: str = Query(...), metric: str = 
 @router.get("/runs/{run_id}/stats")
 def get_stats(run_id: Id, conn: Conn, runs: RunManager = Depends(get_manager)):
     run = _run_or_404(conn, run_id)
-    names = [row["name"] for row in conn.execute(
-        "SELECT name FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
-    no_gap = frozenset(row["name"] for row in conn.execute(
-        "SELECT name FROM run_targets WHERE run_id = ? AND kind = 'llm'", (run_id,)))
+    rows = conn.execute("SELECT name, kind FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,)).fetchall()
+    names = [row["name"] for row in rows]
+    no_gap = frozenset(row["name"] for row in rows if row["kind"] == "llm")
+    # 부하 대상은 측정 간격과 관계없이 1초 기준으로 공백을 본다
+    intervals = {row["name"]: 1 for row in rows if row["kind"] == "load"}
     samples = [(row["target"], row["metric"], row["time"], row["value"]) for row in conn.execute(
         "SELECT target, metric, time, value FROM samples WHERE run_id = ?", (run_id,))]
     active = runs.get(run_id)
     running = run["status"] == "running"  # 진행 중이면 아직 없는 값을 공백으로 세지 않는다
     return build_stats(run_id, run["interval_sec"], run["started_at"], run["ended_at"], running, names, samples,
-                       no_gap_targets=no_gap)
+                       no_gap_targets=no_gap, interval_overrides=intervals)
 
 
 @router.get("/runs/{run_id}/export")

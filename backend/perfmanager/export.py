@@ -38,7 +38,18 @@ METRIC_LABELS = {
     "llm_input_tokens": "입력 토큰",
     "llm_tokens_per_sec": "생성 속도",
     "llm_load_sec": "모델 불러오기",
+    "load_requests_per_sec": "초당 요청 수",
+    "load_response_avg_ms": "평균 응답 시간",
+    "load_response_p95_ms": "95백분위 응답 시간",
+    "load_error_percent": "실패율",
+    "load_users": "동시 사용자 수",
 }
+LOAD_METRICS = [
+    "load_requests_per_sec", "load_response_avg_ms", "load_response_p95_ms", "load_error_percent", "load_users",
+]
+LOAD_P95_NOTE = "초마다 구한 값의 통계이며 전체 요청의 95백분위는 '부하 결과' 시트를 보세요."
+LOAD_RESULT_HEADERS = ["구분", "요청 이름", "요청 수", "실패 수", "실패율 (%)", "평균 (ms)", "중앙값 (ms)",
+                       "95백분위 (ms)", "99백분위 (ms)", "최대 (ms)", "초당 요청 수 (건/초)"]
 LLM_METRICS = [
     "llm_first_token_sec", "llm_total_sec", "llm_output_tokens", "llm_input_tokens",
     "llm_tokens_per_sec", "llm_load_sec",
@@ -56,7 +67,8 @@ LINUX_METRICS = ["cpu_percent", "mem_percent", "disk_read_bytes_per_sec", "disk_
 SELF_METRICS = ["cpu_percent", "mem_percent"]
 STATUS_LABELS = {"running": "측정 중", "completed": "완료", "failed": "실패"}
 ANSWER_STATUS_LABELS = {"completed": "완료", "failed": "실패", "cancelled": "중단"}
-KIND_LABELS = {"windows": "Windows", "linux": "Linux", "self": "perfmanager 자체 사용량", "llm": "LLM 모델"}
+KIND_LABELS = {"windows": "Windows", "linux": "Linux", "self": "perfmanager 자체 사용량", "llm": "LLM 모델",
+               "load": "부하 도구"}
 STATS_KEYS = ("avg", "max", "p95", "count")
 
 _FORBIDDEN_FILE_CHARS = set('<>:"/\\|?*')
@@ -77,12 +89,20 @@ def metrics_for(kind: str) -> list[str]:
         return WINDOWS_METRICS
     if kind == "llm":
         return LLM_METRICS
+    if kind == "load":
+        return LOAD_METRICS
     return LINUX_METRICS if kind == "linux" else SELF_METRICS
 
 
 def metric_unit(metric: str) -> str:
     if metric.endswith("_percent"):
         return "%"
+    if metric == "load_requests_per_sec":
+        return "건/초"
+    if metric in ("load_response_avg_ms", "load_response_p95_ms"):
+        return "ms"
+    if metric == "load_users":
+        return "명"
     if metric == "llm_tokens_per_sec":
         return "토큰/초"
     if metric in ("llm_output_tokens", "llm_input_tokens"):
@@ -239,6 +259,10 @@ def _write_value_sheet(sheet, formats: dict, metrics: list[str], by_time: dict) 
 def metric_format(metric: str) -> str:
     if metric.endswith("_percent"):
         return "percent"
+    if metric in ("load_requests_per_sec", "load_response_avg_ms", "load_response_p95_ms"):
+        return "rate"
+    if metric == "load_users":
+        return "count"
     if metric == "llm_tokens_per_sec":
         return "rate"
     if metric in ("llm_output_tokens", "llm_input_tokens"):
@@ -315,6 +339,7 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     info = workbook.add_worksheet("측정 정보")
     stats_sheet = workbook.add_worksheet("통계")
     gaps_sheet = workbook.add_worksheet("측정 공백")
+    load_sheet = workbook.add_worksheet("부하 결과") if any(t["kind"] == "load" for t in targets) else None
     llm_sheet = workbook.add_worksheet("LLM 응답") if any(t["kind"] == "llm" for t in targets) else None
     value_sheets = {
         target["name"]: workbook.add_worksheet(sheet_names[target["name"]]) for target in targets
@@ -342,7 +367,10 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
         name, kind = target["name"], target["kind"]
         rows = _read_samples(run_id, name)  # 읽기 끝, 연결 닫힘
         no_gap = frozenset([name]) if kind == "llm" else frozenset()  # LLM 대상은 측정 공백을 계산하지 않는다
-        result = build_stats(run_id, interval, started, ended, False, [name], rows, no_gap_targets=no_gap)["targets"][0]
+        # 부하 대상은 측정 간격과 관계없이 1초 기준으로 공백을 본다
+        interval_for = 1 if kind == "load" else interval
+        result = build_stats(run_id, interval_for, started, ended, False, [name], rows,
+                             no_gap_targets=no_gap)["targets"][0]
         if kind in memory_by_kind and "mem_percent" in result["metrics"]:
             memory_by_kind[kind] = True
 
@@ -358,6 +386,8 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
                 stats_sheet.write_number(stats_row, 4, summary["max"], formats[metric_format(metric)])
                 stats_sheet.write_number(stats_row, 5, summary["p95"], formats[metric_format(metric)])
                 stats_sheet.write_number(stats_row, 6, summary["count"], formats["count"])
+            if kind == "load" and metric == "load_response_p95_ms":
+                stats_sheet.write_string(stats_row, 7, LOAD_P95_NOTE)
             stats_row += 1
 
         for gap in result["gaps"]:
@@ -379,6 +409,8 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
 
     if gap_count == 0:
         gaps_sheet.write_string(gaps_row, 0, "없음")
+    if load_sheet is not None:
+        _write_load_results(load_sheet, formats, run)
     if llm_sheet is not None:
         _write_llm_answers(llm_sheet, formats, run_id, run)
 
@@ -392,6 +424,40 @@ def _cell(text) -> str:
     if _utf16_length(text) > CELL_LIMIT:
         text = _cut_utf16(text, CELL_LIMIT - _utf16_length(CELL_CUT)) + CELL_CUT
     return text
+
+
+def _write_load_results(sheet, formats, run) -> None:
+    """부하 결과 시트: 전체와 요청 이름별 결과. 값이 없는 칸은 비운다(0으로 채우지 않는다)."""
+    result = json.loads(run["job_result"]) if run["job_result"] else None
+    for column, title in enumerate(LOAD_RESULT_HEADERS):
+        sheet.write_string(0, column, title, formats["header"])
+    sheet.set_column(0, 0, 10)
+    sheet.set_column(1, 1, 40)
+    sheet.set_column(2, 10, 16)
+    sheet.freeze_panes(1, 0)
+    if result is None:
+        sheet.write_string(1, 0, "결과가 없습니다.")
+        return
+    rows = [("전체", "전체", result["overall"])] + [("요청 이름", item["name"], item) for item in result["names"]]
+    for index, (group, name, summary) in enumerate(rows, start=1):
+        sheet.write_string(index, 0, group)
+        sheet.write_string(index, 1, _cell(name))
+        sheet.write_number(index, 2, summary["count"], formats["count"])
+        sheet.write_number(index, 3, summary["failed"], formats["count"])
+        for column, key in enumerate(["failure_percent", "avg", "median", "p95", "p99", "max", "rps"], start=4):
+            if summary[key] is not None:
+                sheet.write_number(index, column, summary[key], formats["rate"])
+    note_row = len(rows) + 2
+    notes = []
+    if result.get("late_samples"):
+        notes.append(f"저장한 뒤에 늦게 온 결과 {result['late_samples']}개는 초별 값에는 들어가지 않았고, 이 표에는 포함했습니다.")
+    if result.get("unpaired_requests"):
+        notes.append(f"짝이 맞지 않아 세지 못한 요청 {result['unpaired_requests']}개가 있습니다.")
+    if result.get("threshold_failed"):
+        notes.append("k6의 설정한 기준(thresholds)을 만족하지 못했습니다. 측정은 실패가 아닙니다.")
+    for note in notes:
+        sheet.write_string(note_row, 0, note)
+        note_row += 1
 
 
 def _write_llm_answers(sheet, formats, run_id: int, run) -> None:

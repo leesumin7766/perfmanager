@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS runs (
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     started_at TEXT NOT NULL,
     ended_at TEXT,
-    job TEXT
+    job TEXT,
+    job_result TEXT
 );
 
 CREATE TABLE IF NOT EXISTS samples (
@@ -101,8 +102,8 @@ LLM_TABLES = [
 )""",
 ]
 
-# 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB다.
-SCHEMA_VERSION = 1
+# 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB, 2는 11단계 이후 DB다.
+SCHEMA_VERSION = 2
 
 
 def connect() -> sqlite3.Connection:
@@ -132,10 +133,13 @@ def init_db() -> None:
             f"데이터 파일이 더 새 버전의 perfmanager에서 만들어졌습니다(판 {version}). "
             f"이 버전(판 {SCHEMA_VERSION})으로는 열 수 없습니다. 아무것도 바꾸지 않았습니다.")
     if version == 0 and has_projects:
-        migrate_v0_to_v1(db_path())
+        migrate_v0_to_latest(db_path())
         return
     if version == 0:
-        create_new_database(db_path())  # 판이 1인 DB는 아무것도 쓰지 않는다
+        create_new_database(db_path())
+        return
+    if version == 1:
+        migrate_v1_to_v2(db_path())
 
 
 
@@ -163,11 +167,11 @@ def create_new_database(path: Path) -> None:
         conn.close()
 
 
-def _backup_path(path: Path) -> Path:
-    candidate = path.with_name("perfmanager.v0.bak")
+def _backup_path(path: Path, label: str = "v0") -> Path:
+    candidate = path.with_name(f"perfmanager.{label}.bak")
     number = 1
     while candidate.exists():  # 이미 있으면 덮어쓰지 않고 번호를 붙인다
-        candidate = path.with_name(f"perfmanager.v0.bak.{number}")
+        candidate = path.with_name(f"perfmanager.{label}.bak.{number}")
         number += 1
     return candidate
 
@@ -177,9 +181,9 @@ def _count_rows(conn: sqlite3.Connection) -> tuple[int, int, int, int]:
                  for table in ("projects", "devices", "runs", "samples", "run_targets"))
 
 
-def backup_database(path: Path) -> Path:
+def backup_database(path: Path, label: str = "v0") -> Path:
     """DB를 sqlite3 백업 기능으로 복사하고, 행 수가 같은지 확인한다. 실패하면 복사본을 지우고 예외를 올린다."""
-    target = _backup_path(path)
+    target = _backup_path(path, label)
     try:
         source = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
         try:
@@ -224,11 +228,12 @@ def _rebuild_run_targets(conn) -> None:
     conn.execute("ALTER TABLE run_targets_v1 RENAME TO run_targets")
 
 
-def migrate_v0_to_v1(path: Path) -> None:
-    """0판 → 1판. SQLite 문서의 절차를 따른다: 외래 키 검사를 끄고, 새 표를 만들어 옮기고, 바꾸고, 다시 검사한다.
+def migrate_v0_to_latest(path: Path) -> None:
+    """0판 → 최신 판. SQLite 문서의 절차를 따른다: 외래 키 검사를 끄고, 새 표를 만들어 옮기고, 바꾸고, 다시 검사한다.
     전부 한 트랜잭션이다. 중간에 실패하면 원래 상태로 남고 다음 실행 때 다시 시도한다.
-    이전에 중간에 멈춘 시도가 남긴 변경은 건너뛴다(예: 이미 있는 job 열)."""
-    backup_database(path)
+    이전에 중간에 멈춘 시도가 남긴 변경은 건너뛴다(예: 이미 있는 job 열).
+    백업은 0판의 것 하나만 만든다."""
+    backup_database(path, "v0")
     conn = sqlite3.connect(path, isolation_level=None)  # 트랜잭션은 아래에서 직접 연다
     conn.row_factory = sqlite3.Row
     try:
@@ -238,8 +243,7 @@ def migrate_v0_to_v1(path: Path) -> None:
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'run_targets'").fetchone()
         if run_targets_sql is None or "'llm'" not in run_targets_sql[0]:
             _rebuild_run_targets(conn)
-        if "job" not in [row[1] for row in conn.execute("PRAGMA table_info(runs)")]:
-            conn.execute("ALTER TABLE runs ADD COLUMN job TEXT")
+        _add_run_columns(conn)
         for statement in LLM_TABLES:
             conn.execute(statement)
         problems = conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -253,6 +257,32 @@ def migrate_v0_to_v1(path: Path) -> None:
         raise
     finally:
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.close()
+
+
+def _add_run_columns(conn) -> None:
+    """runs에 9단계(job)와 11단계(job_result) 열을 더한다. 이미 있으면 건너뛴다."""
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(runs)")]
+    if "job" not in columns:
+        conn.execute("ALTER TABLE runs ADD COLUMN job TEXT")
+    if "job_result" not in columns:
+        conn.execute("ALTER TABLE runs ADD COLUMN job_result TEXT")
+
+
+def migrate_v1_to_v2(path: Path) -> None:
+    """1판 → 2판: runs에 job_result 열을 더한다. 백업 뒤 한 트랜잭션이다. 행은 그대로 둔다."""
+    backup_database(path, "v1")
+    conn = sqlite3.connect(path, isolation_level=None)  # 트랜잭션은 아래에서 직접 연다
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _add_run_columns(conn)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
         conn.close()
 
 

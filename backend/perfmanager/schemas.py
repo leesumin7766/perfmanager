@@ -166,13 +166,52 @@ class LlmJobIn(InputModel):
         return value
 
 
+class LoadJobIn(InputModel):
+    type: Literal["load"]
+    tool: Literal["k6", "jmeter"]
+    tool_path: str = Field(min_length=1, max_length=1000)
+    script_path: str = Field(min_length=1, max_length=1000)
+    target_name: OptionalText = None
+    variables: dict[str, str] = Field(default_factory=dict)
+    visible_variables: list[str] = Field(default_factory=list)  # 가리지 않을 변수 이름(값은 그대로 보인다)
+
+    @model_validator(mode="after")
+    def check_visible(self):
+        if len(set(self.visible_variables)) != len(self.visible_variables):
+            raise ValueError("보이기로 한 변수 이름이 두 번 들어 있습니다.")
+        for name in self.visible_variables:
+            if name not in self.variables:
+                raise ValueError(f"보이기로 한 변수 '{name}'이(가) 변수 목록에 없습니다.")
+        return self
+
+    @field_validator("tool_path", "script_path")
+    @classmethod
+    def strip_path(cls, value: str) -> str:
+        value = value.strip()
+        if not value or "\0" in value or "\n" in value:
+            raise ValueError("경로를 입력하세요.")
+        return value
+
+    @field_validator("variables")
+    @classmethod
+    def check_variable_count(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 50:
+            raise ValueError("변수는 50개까지 넣을 수 있습니다.")
+        return value
+
+
+class LoadCheckIn(InputModel):
+    tool: Literal["k6", "jmeter"]
+    tool_path: str = Field(min_length=1, max_length=1000)
+
+
 class RunCreate(InputModel):
     name: Name
     device_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(default_factory=list)
     interval_sec: Annotated[StrictInt, Field(ge=1, le=60)] = 1
     duration_sec: Annotated[StrictInt, Field(ge=1, le=86400)] | None = None
     passwords: dict[str, str] | None = None
-    job: LlmJobIn | None = None
+    job: Annotated[LlmJobIn | LoadJobIn, Field(discriminator="type")] | None = None
 
     @model_validator(mode="after")
     def check_run(self):

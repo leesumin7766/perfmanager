@@ -10,13 +10,18 @@ def parse_time(text: str) -> datetime:
     return datetime.strptime(text, TIME_FORMAT)
 
 
-def percentile95(values: list[float]) -> float:
-    """PERCENTILE.INC와 같다. 위치 0.95 × (개수 − 1)에서 앞뒤 값을 선형 보간한다."""
+def percentile(values, q: float) -> float:
+    """PERCENTILE.INC와 같다. 위치 q × (개수 − 1)에서 앞뒤 값을 선형 보간한다. values는 정렬되어 있지 않아도 된다.
+    이미 정렬된 목록이면 정렬이 거의 바로 끝난다(Timsort)."""
     ordered = sorted(values)
-    position = 0.95 * (len(ordered) - 1)
+    position = q * (len(ordered) - 1)
     low = math.floor(position)
     high = math.ceil(position)
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+def percentile95(values: list[float]) -> float:
+    return percentile(values, 0.95)
 
 
 def metric_summary(values: list[float]) -> dict:
@@ -69,7 +74,7 @@ def find_gaps(
 
 def build_stats(run_id: int, interval_sec: int, started_at: str | None, ended_at: str | None,
                 running: bool, targets: list[str], samples: list[tuple[str, str, str, float]],
-                no_gap_targets: frozenset = frozenset()) -> dict:
+                no_gap_targets: frozenset = frozenset(), interval_overrides: dict[str, int] | None = None) -> dict:
     """측정 통계. samples는 (대상, 지표, 시각, 값)이다. 저장된 값만 쓰고 반올림하지 않는다.
     no_gap_targets는 측정 공백을 계산하지 않을 대상이다(LLM 대상은 값이 띄엄띄엄 있는 것이 정상이다)."""
     values: dict[str, dict[str, list[float]]] = {}
@@ -83,6 +88,7 @@ def build_stats(run_id: int, interval_sec: int, started_at: str | None, ended_at
     for name in targets:
         metrics = {metric: metric_summary(vals) for metric, vals in sorted(values.get(name, {}).items())}
         times = [parse_time(t) for t in sorted(moments.get(name, set()))]
-        gaps = [] if name in no_gap_targets else find_gaps(times, interval_sec, started, ended, running)
+        interval = (interval_overrides or {}).get(name, interval_sec)  # 부하 대상은 측정 간격과 관계없이 1초 기준이다
+        gaps = [] if name in no_gap_targets else find_gaps(times, interval, started, ended, running)
         result.append({"name": name, "metrics": metrics, "gaps": gaps})
     return {"run_id": run_id, "targets": result}

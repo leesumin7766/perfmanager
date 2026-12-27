@@ -65,7 +65,7 @@ def test_v0_database_is_migrated_with_all_values_and_row_order(temp_data_dir):
     before = _snapshot(path)
     init_db()
     after = _snapshot(path)
-    assert after["version"] == 1
+    assert after["version"] == db.SCHEMA_VERSION
     # 바뀌지 않은 표: 모든 열과 순서가 같다
     for table in ("projects", "devices", "samples"):
         assert after[table] == before[table], table
@@ -129,7 +129,7 @@ def test_failure_in_the_middle_keeps_the_original(temp_data_dir, monkeypatch):
     assert _snapshot(path) == before  # 원래 상태 그대로(트랜잭션이 되돌아감)
     monkeypatch.undo()
     init_db()  # 다음 실행 때 다시 시도해 성공한다
-    assert _snapshot(path)["version"] == 1
+    assert _snapshot(path)["version"] == db.SCHEMA_VERSION
 
 
 def test_backup_failure_stops_before_any_change(temp_data_dir, monkeypatch):
@@ -137,7 +137,7 @@ def test_backup_failure_stops_before_any_change(temp_data_dir, monkeypatch):
     _make_v0(path)
     digest = _digest(path)
 
-    def no_backup(_path):
+    def no_backup(_path, _label="v0"):
         raise RuntimeError("DB를 백업하지 못해 바꾸지 않았습니다: 테스트")
 
     monkeypatch.setattr(db, "backup_database", no_backup)
@@ -160,7 +160,7 @@ def test_newer_version_stops_without_changes(temp_data_dir):
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as conn:
-        conn.execute("PRAGMA user_version = 2")
+        conn.execute(f"PRAGMA user_version = {db.SCHEMA_VERSION + 1}")
         conn.commit()
     digest = _digest(path)
     with pytest.raises(DatabaseVersionError) as info:
@@ -170,9 +170,10 @@ def test_newer_version_stops_without_changes(temp_data_dir):
     assert not path.with_name("perfmanager.v0.bak").exists()
 
 
-def test_new_database_is_created_at_version_1(temp_data_dir):
+def test_new_database_is_created_at_latest_version(temp_data_dir):
     init_db()
     with closing(sqlite3.connect(db_path())) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2  # 11단계: 새 DB는 2판이다
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"llm_models", "llm_answers", "run_targets", "runs"} <= names

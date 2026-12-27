@@ -10,6 +10,7 @@ from .collectors.linux import LinuxCollector
 from .collectors.windows import WindowsCollector
 from .db import now_text
 from .jobs.llm import LlmJob
+from .jobs.load import LoadJob
 from .selfusage import SELF_NAME, SelfSampler
 from .ssh import HostKeyError, SshTarget
 
@@ -47,6 +48,9 @@ class Factories:
 
     def llm(self, **kwargs):
         return LlmJob(**kwargs)
+
+    def load(self, **kwargs):
+        return LoadJob(**kwargs)
 
 
 @dataclass
@@ -172,24 +176,38 @@ class ActiveRun:
             self._start_job(job)  # 장비와 자체 사용량이 모두 시작된 뒤에 작업을 시작한다
 
     def _start_job(self, job: dict) -> None:
-        """작업을 시작한다. 대상은 모델 이름이고 측정 대상 기록의 kind는 llm이다."""
-        models = job["models"]
-        for config in models:
-            self._add_target(Target(name=config.spec.name, device_id=None, kind="llm"))
+        """작업을 시작한다. 작업이 대상 이름과 종류(kind)를 정한다. 대상을 먼저 적고 나서 시작한다."""
         try:
-            self._job = self._factories.llm(
-                models=models, prompts=job["prompts"], repeat=job["repeat"],
-                max_tokens=job["max_tokens"], temperature=job["temperature"], timeout_sec=job["timeout_sec"],
-                on_record=self._job_record)
-            self._job.start()
+            if job["type"] == "llm":
+                created = self._factories.llm(
+                    models=job["models"], prompts=job["prompts"], repeat=job["repeat"],
+                    max_tokens=job["max_tokens"], temperature=job["temperature"], timeout_sec=job["timeout_sec"],
+                    on_record=self._job_record)
+            else:
+                created = self._factories.load(spec=job["spec"], on_samples=self._job_samples)
+        except Exception as error:
+            raise RunError(502, f"작업을 시작하지 못했습니다: {error}") from None
+        for name in created.target_names():
+            self._add_target(Target(name=name, device_id=None, kind=created.kind))
+        self._job = created
+        try:
+            created.start()
         except Exception as error:
             raise RunError(502, f"작업을 시작하지 못했습니다: {error}") from None
 
     def _job_record(self, row: dict, samples: list) -> None:
-        """답변과 측정값을 한 트랜잭션으로 남긴다. 성공했을 때만 장비별 저장 수를 올린다."""
+        """LLM 답변과 측정값을 한 트랜잭션으로 남긴다. 성공했을 때만 장비별 저장 수를 올린다."""
         run_store.save_answer_with_samples(self.run_id, row, samples)
+        self._count_stored(samples)
+
+    def _job_samples(self, pairs: list) -> None:
+        """작업이 만든 측정값(부하 지표)을 저장한다. 성공했을 때만 저장 수를 올린다."""
+        run_store.save_samples(self.run_id, pairs)
+        self._count_stored(pairs)
+
+    def _count_stored(self, pairs: list) -> None:
         with self._state:
-            for name, _sample in samples:
+            for name, _sample in pairs:
                 target = self.targets.get(name)
                 if target is not None:
                     target.stored += 1
@@ -458,8 +476,9 @@ class ActiveRun:
                 self.last_error = "측정 기록을 DB에 쓰지 못했습니다. 다시 종료하세요."
                 raise FinishPending(self.last_error)
             run_status = "failed" if device_failed else "completed"
+            job_result = self._job.result_json() if self._job is not None else None
             try:
-                run_store.update_run(self.run_id, status=run_status, ended_at=self.ended_at)
+                run_store.update_run(self.run_id, status=run_status, ended_at=self.ended_at, job_result=job_result)
             except Exception as error:
                 self.last_error = f"측정 기록을 DB에 쓰지 못했습니다: {error}"
                 raise FinishPending(self.last_error) from None
@@ -483,9 +502,9 @@ class ActiveRun:
         if self._job is not None and not self._job_stopped:
             try:
                 if not self._job.stop(JOB_STOP_WAIT_SEC):
-                    leftovers.append("LLM 작업을 제때 멈추지 못했습니다")
+                    leftovers.append("작업을 제때 멈추지 못했습니다")
             except Exception as error:
-                leftovers.append(f"LLM 작업: {error}")
+                leftovers.append(f"작업: {error}")
             self._job_stopped = True
         if self._sampler is not None and not self._self_stopped:
             try:
