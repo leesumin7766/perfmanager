@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type RunInfo } from '../api'
 import { formatDuration, parseLocalTime } from '../format'
-import { onRunChanged, useOnline } from '../hooks'
+import { onRunChanged, useOnline, useRoute } from '../hooks'
+import { screenOf } from '../help/screens'
+import { HelpDrawer } from './HelpDrawer'
 import { routeHref } from '../route'
 
 // 진행 중인 측정을 3초마다 찾는다. 연결이 되살아나면 이 확인도 다시 성공해 안내가 사라진다.
@@ -47,6 +49,16 @@ function Elapsed({ since }: { since: string | null }) {
 export function Shell({ children }: { children: ReactNode }) {
   const online = useOnline()
   const active = useActiveRun()
+  const route = useRoute()
+  const [helpOpen, setHelpOpen] = useState(false)
+  const helpButton = useRef<HTMLButtonElement>(null)
+
+  // 닫으면 초점을 도움말 단추로 돌려보낸다.
+  function closeHelp() {
+    setHelpOpen(false)
+    helpButton.current?.focus()
+  }
+
   return (
     <>
       <header className="topbar">
@@ -59,6 +71,15 @@ export function Shell({ children }: { children: ReactNode }) {
             {active.stopping ? '종료 중' : <>경과 <Elapsed since={active.started_at} /></>}
           </p>
         )}
+        <button
+          type="button"
+          ref={helpButton}
+          className="help-button"
+          aria-expanded={helpOpen}
+          onClick={() => setHelpOpen((open) => !open)}
+        >
+          도움말
+        </button>
       </header>
       {!online && (
         <p role="alert" className="banner">
@@ -66,6 +87,12 @@ export function Shell({ children }: { children: ReactNode }) {
         </p>
       )}
       <main className="page">{children}</main>
+      {helpOpen && (
+        <HelpDrawer
+          screen={screenOf(route.name, route.name === 'project' ? route.tab : undefined)}
+          onClose={closeHelp}
+        />
+      )}
     </>
   )
 }

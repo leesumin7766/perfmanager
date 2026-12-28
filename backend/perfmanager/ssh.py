@@ -234,10 +234,18 @@ def _authenticate(transport: paramiko.Transport, target: SshTarget, deadline: fl
         raise CollectError("인증에 실패했습니다. 사용자 이름, 비밀번호 또는 키를 확인하세요.")
 
 
+ENCRYPTED_KEY_MESSAGE = "키에 암호가 걸려 있습니다. 암호가 없는 키를 쓰세요."
+
+
 def _load_key(target: SshTarget) -> paramiko.PKey:
     try:
         return paramiko.PKey.from_path(target.key_path, password=target.password)
     except paramiko.PasswordRequiredException:
-        raise CollectError("키에 암호가 걸려 있습니다. 비밀번호를 입력하세요.") from None
+        raise CollectError(ENCRYPTED_KEY_MESSAGE) from None
+    except TypeError:
+        # 암호 없이 암호가 걸린 키를 읽으면 cryptography가 TypeError를 낸다(paramiko 5.1). 암호가 있는데 나면 다른 실패다.
+        if target.password is None:
+            raise CollectError(ENCRYPTED_KEY_MESSAGE) from None
+        raise CollectError("키 파일을 읽지 못했습니다.") from None
     except (paramiko.SSHException, OSError, ValueError):
         raise CollectError("키 파일을 읽지 못했습니다.") from None

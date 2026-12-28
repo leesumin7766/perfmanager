@@ -91,7 +91,7 @@ export function parseLocalTime(value: string): Date | null {
 }
 
 // 측정하지 못한 항목을 코드 대신 한국어로 보여 준다.
-const METRIC_LABELS: Record<string, string> = {
+export const METRIC_LABELS: Record<string, string> = {
   cpu_percent: 'CPU 사용률',
   mem_percent: '메모리 사용률',
   disk_read_bytes_per_sec: '디스크 읽기',
