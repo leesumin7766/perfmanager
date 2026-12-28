@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { api, type Device, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { CompareGraphs, type CompareSideData, type GraphKey } from '../components/CompareGraphs'
 import { CompareTable } from '../components/CompareTable'
@@ -53,6 +54,9 @@ function CompareCrumbs({ id }: { id: number }) {
 }
 
 export function ComparePage({ id, base, other }: { id: number; base: number | null; other: number | null }) {
+  useEffect(() => {
+    document.title = '비교 - perfmanager'
+  }, [])
   const loaded = useFetch<Loaded>(`compare:${id}:${base}:${other}`, async (signal) => {
     if (base === null || other === null) {
       return { problem: PICK_HINT }

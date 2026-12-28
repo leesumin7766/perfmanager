@@ -56,3 +56,10 @@ describe('프로젝트 탭: 주소에 남고, 없거나 잘못되면 측정 탭'
     expect(parseRoute(routeHref({ name: 'project', id: 4, tab: 'llm' }))).toEqual({ name: 'project', id: 4, tab: 'llm' })
   })
 })
+
+describe('AI로 설정 화면 주소', () => {
+  it('#/ai는 AI 화면이고 주소로 되돌아간다', () => {
+    expect(parseRoute('#/ai')).toEqual({ name: 'ai' })
+    expect(routeHref({ name: 'ai' })).toBe('#/ai')
+  })
+})

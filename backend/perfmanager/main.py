@@ -10,24 +10,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import FRONTEND_DIST
 from .db import init_db
 from .guard import OriginGuard
-from .routers import devices, llm, load, projects, runs
+from .routers import devices, llm, load, plan, projects, runs
 from .runs import RunManager, recover_interrupted
-
-ERROR_MESSAGES = {
-    "missing": "필수 항목입니다.",
-    "extra_forbidden": "허용하지 않는 항목입니다.",
-}
-
+from .schemas import korean_errors
 
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     # 비밀번호 등이 그대로 돌아가지 않도록 입력값(input, ctx)은 응답에서 뺀다.
-    detail = []
-    for error in exc.errors():
-        if error["type"] == "value_error":
-            message = error["msg"].removeprefix("Value error, ")
-        else:
-            message = ERROR_MESSAGES.get(error["type"], "입력값이 올바르지 않습니다.")
-        detail.append({"loc": error["loc"], "msg": message, "type": error["type"]})
+    detail = [{"loc": list(loc), "msg": message, "type": kind}
+              for loc, message, kind in korean_errors(exc.errors())]
     return JSONResponse({"detail": detail}, status_code=422)
 
 
@@ -56,6 +46,7 @@ def create_app(factories=None, run_options=None) -> FastAPI:
     app.include_router(runs.router)
     app.include_router(llm.router)
     app.include_router(load.router)
+    app.include_router(plan.router)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(path: str):

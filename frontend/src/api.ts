@@ -382,7 +382,69 @@ export type RunStats = {
   targets: { name: string; metrics: Record<string, MetricSummary>; gaps: { start: string; end: string; seconds: number }[] }[]
 }
 
+// AI 설정안(18단계). 검사 결과와 적용 결과는 같은 모양이다. 적용이 문제로 막히면 422지만 본문은 그대로 읽는다.
+export type PlanChange = { kind: string; action: 'create' | 'update' | 'same'; name: string; detail: string }
+export type PlanCheck = {
+  ok: boolean
+  errors: string[]
+  notes: string[]
+  project: { id: number | null; name: string | null; is_new: boolean }
+  changes: PlanChange[]
+  run: { name: string; devices: string[]; interval_sec: number; duration_sec: number | null; job: string | null } | null
+}
+export type StoredPlanJob =
+  | {
+      type: 'llm'
+      models: { id: number; name: string }[]
+      prompts: string[]
+      repeat: number
+      max_tokens: number | null
+      temperature: number | null
+      timeout_sec: number
+    }
+  | {
+      type: 'load'
+      tool: 'k6' | 'jmeter'
+      tool_path: string
+      script_path: string
+      target_name: string | null
+      variables: Record<string, string | null>
+      visible_variables: string[]
+    }
+export type StoredPlan = {
+  project_id: number
+  name: string
+  interval_sec: number
+  duration_sec: number | null
+  devices: { id: number; name: string; kind: string }[]
+  job: StoredPlanJob | null
+  needs: { kind: 'password' | 'api_key' | 'external' | 'secret_variable' | 'load_confirm'; names: string[] }[]
+  removed: string[]
+  created_at: string
+}
+
 export const api = {
+  planCheck: (text: string) => request<PlanCheck>('POST', '/api/plan/check', { text }),
+  planApply: async (text: string): Promise<PlanCheck> => {
+    const response = await send('POST', '/api/plan/apply', { text })
+    const body = await response.text()
+    if (response.status === 422) {
+      try {
+        const parsed = JSON.parse(body)
+        if (parsed && Array.isArray(parsed.errors)) {
+          return parsed as PlanCheck
+        }
+      } catch {
+        // 아래에서 일반 오류로 처리한다
+      }
+    }
+    if (!response.ok) {
+      throw errorFrom(response.status, body)
+    }
+    return JSON.parse(body) as PlanCheck
+  },
+  getPlan: (projectId: number) => request<StoredPlan | null>('GET', `/api/projects/${projectId}/plan`),
+  deletePlan: (projectId: number) => request<null>('DELETE', `/api/projects/${projectId}/plan`),
   health: () => request<{ status: string }>('GET', '/api/health'),
   activeRun: () => request<RunInfo | null>('GET', '/api/runs/active'),
   listRuns: (projectId: number) => request<RunSummary[]>('GET', `/api/projects/${projectId}/runs`),

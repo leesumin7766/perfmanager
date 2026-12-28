@@ -847,6 +847,7 @@ a:visited {
 /* 장비 맵 (15단계). 아이콘은 원의 4분의 3을 채우고, 상태는 기호와 선 모양으로도 보인다. */
 .map-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   margin-top: var(--space-3);
 }
@@ -1236,4 +1237,64 @@ a:visited {
   .help-drawer {
     width: 100%;
   }
+}
+
+/* 맵의 목록 보기(18단계): 맵 상자는 숨기고 표를 보인다 */
+.map-box[hidden] {
+  display: none;
+}
+
+/* 준비된 측정 카드와 AI 화면 */
+.plan-card {
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.plan-card h3 {
+  margin-top: 0;
+}
+
+.plan-facts {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-4);
+}
+
+.ai-link {
+  font-size: 14px;
+}
+
+.ai-page textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-family: Consolas, monospace;
+  font-size: 13px;
+}
+
+.ai-prompt {
+  white-space: pre-wrap;
+}
+
+.ai-example {
+  overflow: auto;
+  max-height: 480px;
+  padding: var(--space-3);
+  background: var(--hover);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+
+/* 목록으로 보기와 측정 시작 사이의 간격(기존 간격 변수) */
+.map-list {
+  margin-bottom: var(--space-6);
+}
+
+.map-list h2 {
+  margin: var(--space-6) 0 var(--space-2);
+}
+
+.map-start {
+  margin-top: var(--space-6);
 }

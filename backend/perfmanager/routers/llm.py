@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..db import Conn, now_text
 from ..llm_client import LlmError, ModelSpec, check_model, is_external
+from ..rules import device_names, involves_windows, model_names, name_taken
 from ..schemas import Id, LlmCheckIn, LlmModelCreate, LlmModelOut
 from .projects import get_project_or_404
 
@@ -33,7 +34,7 @@ def list_models(project_id: Id, conn: Conn):
 @router.post("/projects/{project_id}/llm-models", status_code=201, response_model=LlmModelOut)
 def create_model(project_id: Id, body: LlmModelCreate, conn: Conn):
     get_project_or_404(conn, project_id)
-    if conn.execute("SELECT 1 FROM devices WHERE project_id = ? AND name = ?", (project_id, body.name)).fetchone():
+    if name_taken(body.name, device_names(conn, project_id)):
         raise HTTPException(409, "같은 이름의 장비가 이미 있습니다.")  # 측정 대상 이름이 겹치면 값이 섞인다
     try:
         with conn:

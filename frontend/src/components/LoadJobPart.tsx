@@ -143,6 +143,7 @@ export function LoadJobPart({ value, onChange }: { value: LoadForm; onChange: (n
                       <label className="check">
                         <input
                           type="checkbox"
+                          aria-label={`변수 ${index + 1} 가리기`}
                           checked={variable.hide}
                           onChange={(event) => onChange(updateVariable(value, variable.id, { hide: event.target.checked }))}
                         />{' '}

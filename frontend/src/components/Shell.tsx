@@ -71,6 +71,9 @@ export function Shell({ children }: { children: ReactNode }) {
             {active.stopping ? '종료 중' : <>경과 <Elapsed since={active.started_at} /></>}
           </p>
         )}
+        <a href={routeHref({ name: 'ai' })} className="ai-link">
+          AI로 설정
+        </a>
         <button
           type="button"
           ref={helpButton}

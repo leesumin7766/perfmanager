@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, type LlmAnswer, type RunInfo, type RunTarget } from '../api'
 import { availableDeviceMetrics, availableLoadMetrics, overlayPlan } from '../load'
 import { deviceSummaryItems, llmSummaryItems, loadSummaryItems, targetSummary, type SummaryItem } from '../ui'
@@ -86,6 +86,10 @@ function SummaryNumbers({ items }: { items: SummaryItem[] }) {
 
 // 위치 표시: 프로젝트 목록 / 프로젝트 이름 / 측정 이름
 function RunCrumbs({ info }: { info: RunInfo }) {
+  useEffect(() => {
+    // 측정 중이면 탭 제목에 상태를 넣는다
+    document.title = `${info.name}${info.status === 'running' ? ' (측정 중)' : ''} - perfmanager`
+  }, [info.name, info.status])
   const project = useFetch(`project-name:${info.project_id}`, (_signal) => api.getProject(info.project_id))
   const projectName = project.data?.name ?? '프로젝트'
   return (
@@ -242,7 +246,7 @@ function Charts({
         return (
           <section key={metric} className="section">
             <h2>{metricLabel(metric)}</h2>
-            <LineChart data={data} lines={lines} percent={metric.endsWith('_percent')} />
+            <LineChart data={data} lines={lines} percent={metric.endsWith('_percent')} label={`${metricLabel(metric)} 그래프`} />
           </section>
         )
       })}

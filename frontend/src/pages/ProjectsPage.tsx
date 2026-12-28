@@ -7,6 +7,9 @@ import { useOnReconnect } from '../hooks'
 import { routeHref } from '../route'
 
 export function ProjectsPage() {
+  useEffect(() => {
+    document.title = '프로젝트 - perfmanager'
+  }, [])
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -135,15 +138,15 @@ export function ProjectsPage() {
                         {confirmId === project.id ? (
                           <div className="confirm">
                             <p>측정 결과와 원본 로그도 함께 삭제됩니다. 되돌릴 수 없습니다.</p>
-                            <button type="button" className="danger" onClick={() => remove(project.id)} disabled={busy}>
+                            <button type="button" className="danger" onClick={() => remove(project.id)} disabled={busy} aria-label={`${project.name} 삭제 확인`}>
                               삭제 확인
                             </button>{' '}
-                            <button type="button" onClick={() => setConfirmId(null)} disabled={busy}>
+                            <button type="button" onClick={() => setConfirmId(null)} disabled={busy} aria-label={`${project.name} 삭제 취소`}>
                               취소
                             </button>
                           </div>
                         ) : (
-                          <button type="button" className="danger" onClick={() => setConfirmId(project.id)} disabled={busy}>
+                          <button type="button" className="danger" onClick={() => setConfirmId(project.id)} disabled={busy} aria-label={`${project.name} 삭제`}>
                             삭제
                           </button>
                         )}

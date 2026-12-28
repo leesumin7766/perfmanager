@@ -74,6 +74,7 @@ describe('화면마다 처음 보이는 주제', () => {
     llm: 'llm',
     run: 'results',
     compare: 'compare',
+    ai: 'ai',
   }
   for (const [screen, topic] of Object.entries(expected)) {
     it(screen, () => {

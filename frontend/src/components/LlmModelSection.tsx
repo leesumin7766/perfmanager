@@ -203,21 +203,21 @@ function LlmModelRow({ model, onChanged, active }: { model: LlmModel; onChanged:
             />
           </span>
         )}{' '}
-        <button type="button" onClick={() => void check()} disabled={busy}>
+        <button type="button" onClick={() => void check()} disabled={busy} aria-label={`${model.name} 연결 확인`}>
           연결 확인
         </button>{' '}
         {confirmDelete ? (
           <span className="confirm">
             <span>삭제할까요?</span>{' '}
-            <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
+            <button type="button" className="danger" onClick={() => void remove()} disabled={busy} aria-label={`${model.name} 삭제 확인`}>
               삭제 확인
             </button>{' '}
-            <button type="button" onClick={() => setConfirmDelete(false)}>
+            <button type="button" onClick={() => setConfirmDelete(false)} aria-label={`${model.name} 삭제 취소`}>
               취소
             </button>
           </span>
         ) : (
-          <button type="button" className="danger" onClick={() => setConfirmDelete(true)} disabled={busy}>
+          <button type="button" className="danger" onClick={() => setConfirmDelete(true)} disabled={busy} aria-label={`${model.name} 삭제`}>
             삭제
           </button>
         )}

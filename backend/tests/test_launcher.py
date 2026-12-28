@@ -203,12 +203,15 @@ def test_real_server_answers_on_the_given_port(tmp_path):
     proc = subprocess.Popen([sys.executable, "-c", code], cwd=str(config.PROJECT_ROOT / "backend"))
     try:
         body = None
-        for _ in range(60):
+        for _ in range(180):  # 45초
+            if proc.poll() is not None:
+                break  # 서버가 응답하기 전에 끝났다. 아래에서 바로 실패한다.
             try:
                 body = urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1).read()
                 break
             except OSError:
                 time.sleep(0.25)
+        assert proc.poll() is None, "서버 프로세스가 응답하기 전에 끝났습니다"
         assert body == b'{"status":"ok"}'
     finally:
         proc.terminate()

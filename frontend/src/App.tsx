@@ -5,6 +5,7 @@ import { NotFoundPage } from './pages/NotFoundPage'
 import { RunPage } from './pages/RunPage'
 import { ProjectPage } from './pages/ProjectPage'
 import { ProjectsPage } from './pages/ProjectsPage'
+import { AiPage } from './pages/AiPage'
 
 export default function App() {
   const route = useRoute()
@@ -21,6 +22,9 @@ export default function App() {
       break
     case 'compare':
       page = <ComparePage id={route.id} base={route.base} other={route.other} />
+      break
+    case 'ai':
+      page = <AiPage />
       break
     default:
       page = <NotFoundPage />

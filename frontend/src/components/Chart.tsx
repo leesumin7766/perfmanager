@@ -39,9 +39,11 @@ export function LineChart({
   plain = false,
   zoom = null,
   onZoomChange,
+  label,
 }: {
   data: uPlot.AlignedData
   lines: ChartLine[]
+  label?: string // 그래프가 무엇인지 알리는 이름. 없으면 선 이름으로 만든다
   percent: boolean
   range?: [number, number]
   bands?: Band[]
@@ -197,7 +199,12 @@ export function LineChart({
 
   return (
     <>
-      <div ref={holder} className="chart" />
+      <div
+        ref={holder}
+        className="chart"
+        role="img"
+        aria-label={label ?? `${lines.map((line) => line.label).join(', ')} 그래프`}
+      />
       {bandLegend.length > 0 && (
         <ul className="band-legend">
           {bandLegend.map((item) => (

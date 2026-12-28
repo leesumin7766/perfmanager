@@ -178,6 +178,6 @@ def test_new_database_is_created_at_latest_version(temp_data_dir):
     init_db()
     with closing(sqlite3.connect(db_path())) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3  # 15단계: 새 DB는 3판이다
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4  # 18단계: 새 DB는 4판이다
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"llm_models", "llm_answers", "run_targets", "runs"} <= names

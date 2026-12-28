@@ -321,3 +321,34 @@ class LlmCheckIn(InputModel):
 
 class RunStop(InputModel):
     force: StrictBool = False
+
+
+# pydantic 오류 종류 → 화면 문장. 입력값(input)은 여기로 넘기지 않는다.
+ERROR_MESSAGES = {
+    "missing": "필수 항목입니다.",
+    "extra_forbidden": "허용하지 않는 항목입니다.",
+    "literal_error": "허용되지 않는 값입니다.",
+    "int_type": "정수로 입력하세요.",
+    "int_parsing": "정수로 입력하세요.",
+    "float_parsing": "숫자로 입력하세요.",
+    "bool_type": "true 또는 false로 입력하세요.",
+    "string_type": "글자로 입력하세요.",
+    "list_type": "목록([])으로 입력하세요.",
+    "dict_type": "항목({})으로 입력하세요.",
+    "too_long": "너무 깁니다.",
+    "too_short": "너무 짧습니다.",
+    "greater_than_equal": "값이 범위보다 작습니다.",
+    "less_than_equal": "값이 범위보다 큽니다.",
+}
+
+
+def korean_errors(errors: list[dict]) -> list[tuple[tuple, str, str]]:
+    """pydantic 오류 목록을 (위치, 문장, 종류) 목록으로 바꾼다. 입력값은 버린다."""
+    items = []
+    for error in errors:
+        if error["type"] == "value_error":
+            message = error["msg"].removeprefix("Value error, ")
+        else:
+            message = ERROR_MESSAGES.get(error["type"], "입력값이 올바르지 않습니다.")
+        items.append((tuple(error["loc"]), message, error["type"]))
+    return items

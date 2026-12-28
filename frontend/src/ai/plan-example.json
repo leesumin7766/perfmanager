@@ -1,0 +1,18 @@
+{
+  "format": "perfmanager-plan-1",
+  "project": {"name": "쇼핑몰 성능 측정", "start_date": "2026-12-28", "end_date": null},
+  "devices": [
+    {"name": "내 PC", "kind": "windows"},
+    {"name": "웹 서버", "kind": "linux", "host": "192.168.0.10", "port": 22, "username": "tester", "key_path": "C:\\Users\\me\\.ssh\\id_ed25519"},
+    {"name": "DB 서버", "kind": "linux", "is_vm": true, "host": "192.168.0.11", "username": "tester"}
+  ],
+  "links": [["웹 서버", "DB 서버"]],
+  "llm_models": [{"name": "로컬 모델", "api": "ollama", "base_url": "http://localhost:11434", "model": "gemma3", "needs_key": false}],
+  "run": {
+    "name": "10분 기본 측정",
+    "devices": ["웹 서버", "DB 서버"],
+    "duration_sec": 600,
+    "interval_sec": 1,
+    "job": null
+  }
+}

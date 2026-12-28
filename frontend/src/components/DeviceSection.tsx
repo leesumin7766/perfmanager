@@ -209,21 +209,21 @@ function DeviceRow({ device, onChanged, active }: { device: Device; onChanged: (
       <td className="long">{access}</td>
       <td>{formatBytes(device.mem_total_bytes)}</td>
       <td>
-        <button type="button" onClick={startCheck} aria-expanded={open} disabled={check.busy}>
+        <button type="button" onClick={startCheck} aria-expanded={open} disabled={check.busy} aria-label={`${device.name} 연결 확인`}>
           연결 확인
         </button>{' '}
         {confirming ? (
           <span className="confirm">
             <span>장비를 삭제할까요?</span>{' '}
-            <button type="button" className="danger" onClick={remove} disabled={busy}>
+            <button type="button" className="danger" onClick={remove} disabled={busy} aria-label={`${device.name} 삭제 확인`}>
               삭제 확인
             </button>{' '}
-            <button type="button" onClick={() => setConfirming(false)} disabled={busy}>
+            <button type="button" onClick={() => setConfirming(false)} disabled={busy} aria-label={`${device.name} 삭제 취소`}>
               취소
             </button>
           </span>
         ) : (
-          <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy}>
+          <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy} aria-label={`${device.name} 삭제`}>
             삭제
           </button>
         )}

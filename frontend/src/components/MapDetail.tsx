@@ -11,10 +11,10 @@ import { useDeviceCheck } from './useDeviceCheck'
 const INSTALL_COMMAND = 'sudo apt install openssh-server'
 
 export function MapDetail({
-  projectId,
   selected,
   selfSelected,
   windowsDevice,
+  onWindowsMeasured,
   status,
   state,
   measured,
@@ -27,10 +27,10 @@ export function MapDetail({
   onConnectionChanged,
   onManualResult,
 }: {
-  projectId: number
   selected: Device | null
   selfSelected: boolean
   windowsDevice: Device | null
+  onWindowsMeasured: (on: boolean) => void // 내 PC 측정 여부(맵과 목록이 같이 쓴다)
   status: MapStatus | null
   state: CheckState | undefined
   measured: boolean
@@ -55,24 +55,7 @@ export function MapDetail({
           <input
             type="checkbox"
             checked={windowsDevice !== null && chosenIds.includes(windowsDevice.id)}
-            onChange={async (event) => {
-              if (windowsDevice) {
-                toggleChosen(windowsDevice.id, event.target.checked)
-                return
-              }
-              if (!event.target.checked) {
-                return
-              }
-              // 등록되어 있지 않으면 켤 때 '내 PC'라는 이름으로 등록한다. 이름이 이미 있으면 서버의 문장을 보인다.
-              try {
-                const created = await api.createDevice(projectId, { name: '내 PC', kind: 'windows' })
-                onNotice(null)
-                onChanged()
-                onChosenChange([...chosenIds, created.id])
-              } catch (caught) {
-                onNotice(isConnectionError(caught) ? null : messageOf(caught))
-              }
-            }}
+            onChange={(event) => onWindowsMeasured(event.target.checked)}
           />{' '}
           이 PC를 측정에 넣기
         </label>

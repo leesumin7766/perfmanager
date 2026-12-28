@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import type { StoredPlan } from '../api'
+import { changedConnectionIds, shouldApplyQuiet } from '../refresh'
 import { api, type Device, type DeviceLink, type LlmModel, type Project } from '../api'
 import { DeviceSection } from '../components/DeviceSection'
 import { LlmModelSection } from '../components/LlmModelSection'
@@ -35,11 +37,71 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
   const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState(0)
   const [runFormOpen, setRunFormOpen] = useState(false)
+  const [prefill, setPrefill] = useState<StoredPlan | null>(null) // 준비된 측정을 양식에 채울 때 쓴다
+  const [prefillKey, setPrefillKey] = useState(0) // 새 준비된 측정을 고르면 양식을 새로 그린다
+  // 다시 읽을 때 접속 정보가 바뀐 장비만 연결 상태를 지운다. ids는 장비 번호, n은 신호 번호다.
+  const [resetSignal, setResetSignal] = useState<{ ids: number[]; n: number }>({ ids: [], n: 0 })
+  const devicesRef = useRef<Device[]>([])
+  const modelsRef = useRef<LlmModel[]>([])
+  const linksRef = useRef<DeviceLink[]>([])
+  const versionRef = useRef(version)
   const chosenIds = devices.filter((device) => !unchosenIds.includes(device.id)).map((device) => device.id)
   const setChosenIds = (ids: number[]) =>
     setUnchosenIds(devices.filter((device) => !ids.includes(device.id)).map((device) => device.id))
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const reload = () => setVersion((value) => value + 1)
+
+  useEffect(() => {
+    devicesRef.current = devices
+    modelsRef.current = models
+    linksRef.current = links
+    versionRef.current = version
+  }, [devices, models, links, version])
+
+  useEffect(() => {
+    document.title = project ? `${project.name} - perfmanager` : 'perfmanager'
+  }, [project])
+
+  // 보이는 동안 10초마다, 그리고 창에 초점이 돌아올 때 다시 읽는다. 지금 화면과 다를 때만 다시 그린다.
+  // 읽는 동안 사용자가 바꾼 것이 있으면 그 응답은 버린다. 이 화면을 떠나면 늦은 응답도 버린다.
+  useEffect(() => {
+    let active = true
+    function quietRefresh() {
+      if (document.visibilityState !== 'visible') {
+        return
+      }
+      const startVersion = versionRef.current
+      Promise.all([api.listDevices(id), api.listLlmModels(id), api.listLinks(id)]).then(
+        ([nextDevices, nextModels, nextLinks]) => {
+          if (!active) {
+            return
+          }
+          const nowVersion = versionRef.current
+          if (shouldApplyQuiet(devicesRef.current, nextDevices, startVersion, nowVersion)) {
+            const changed = changedConnectionIds(devicesRef.current, nextDevices)
+            setDevices(nextDevices)
+            if (changed.length > 0) {
+              setResetSignal((signal) => ({ ids: changed, n: signal.n + 1 }))
+            }
+          }
+          if (shouldApplyQuiet(modelsRef.current, nextModels, startVersion, nowVersion)) {
+            setModels(nextModels)
+          }
+          if (shouldApplyQuiet(linksRef.current, nextLinks, startVersion, nowVersion)) {
+            setLinks(nextLinks)
+          }
+        },
+        () => undefined, // 연결이 끊기면 보이던 내용을 그대로 둔다
+      )
+    }
+    const timer = window.setInterval(quietRefresh, 10000)
+    window.addEventListener('focus', quietRefresh)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', quietRefresh)
+    }
+  }, [id])
   useOnReconnect(reload)
 
   useEffect(() => {
@@ -139,6 +201,15 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
           onChosenChange={setChosenIds}
           onChanged={reload}
           active={selected === 'map'}
+          planVersion={version}
+          resetSignal={resetSignal}
+          onPlanConfirm={(plan) => {
+            setPrefill(plan)
+            setPrefillKey((key) => key + 1)
+            setChosenIds(plan.devices.map((device) => device.id))
+            setRunFormOpen(true)
+            goTab('runs')
+          }}
         />
       </div>
 
@@ -166,6 +237,7 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
             </div>
           )}
           <RunStartForm
+            key={prefillKey}
             projectId={id}
             devices={devices}
             models={models}
@@ -173,6 +245,7 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
             onChosenChange={setChosenIds}
             open={runFormOpen}
             active={selected === 'runs'}
+            prefill={prefill}
           />
           <div className="run-list-area">
             <RunList projectId={id} />

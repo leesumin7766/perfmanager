@@ -2,7 +2,7 @@
 // 연결 상태는 아이콘 옆 기호와 선의 모양으로 보인다. 계산은 map.ts에 있고 여기서는 그리고 묶는다.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { api, ApiError, CONNECTION_LOST, type Device, type DeviceLink } from '../api'
+import { api, ApiError, CONNECTION_LOST, type Device, type DeviceLink, type StoredPlan } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import { useOnReconnect } from '../hooks'
 import {
@@ -46,6 +46,7 @@ import { passwordDevices } from '../runRequest'
 import { KindIcon, StatusMark } from './MapIcons'
 import { MapDetail } from './MapDetail'
 import { MapStart } from './MapStart'
+import { MapList } from './MapList'
 
 const MAP_HEIGHT = 460
 const TICK_MS = 30_000 // 오래된 결과를 지우려고 이 간격으로 현재 시각을 다시 본다
@@ -95,6 +96,9 @@ export function MapView({
   onChosenChange,
   onChanged,
   active,
+  planVersion,
+  onPlanConfirm,
+  resetSignal,
 }: {
   projectId: number
   devices: Device[]
@@ -103,6 +107,9 @@ export function MapView({
   onChosenChange: (ids: number[]) => void
   onChanged: () => void
   active: boolean // 이 탭이 보이는 중인지. 숨기면 자동 확인과 비밀번호를 멈춘다.
+  planVersion: number
+  onPlanConfirm: (plan: StoredPlan) => void
+  resetSignal?: { ids: number[]; n: number } // 접속 정보가 바뀐 장비 번호들(다시 읽기에서 온다)
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -121,6 +128,7 @@ export function MapView({
   const [pending, setPending] = useState<Record<number, Pending>>({})
   const [menu, setMenu] = useState<Menu | null>(null)
   const [linkMode, setLinkMode] = useState(false)
+  const [listMode, setListMode] = useState(false)
   const [linkFrom, setLinkFrom] = useState<number | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [confirmId, setConfirmId] = useState<number | null>(null)
@@ -147,6 +155,15 @@ export function MapView({
   // 현재 자리(비율): 옮긴 자리가 있고 저장된 자리가 그 뒤 바뀌지 않았으면 옮긴 자리, 아니면 저장된 자리
   const ratioOf = (id: number): Point => effectivePosition(pending[id], stored[id] ?? { x: 0.5, y: 0.5 })
   const baseOf = (id: number): Point => stored[id] ?? { x: 0.5, y: 0.5 }
+
+  // 다시 읽기에서 접속 정보가 바뀐 장비만 연결 상태를 지운다.
+  useEffect(() => {
+    if (resetSignal && resetSignal.n > 0) {
+      resetSignal.ids.forEach((id) => connectionChanged(id))
+    }
+    // 신호 번호가 바뀔 때만 한다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetSignal?.n])
 
   // 서버와 다시 연결되면 모든 연결 확인을 다시 한다(끊겨서 확인 전이 된 장비도 포함).
   useOnReconnect(() => setForcedSince(Date.now()))
@@ -269,6 +286,25 @@ export function MapView({
     setConfirmId(null)
     showNotice(null)
     confirmReturnRef.current?.focus()
+  }
+
+  // 내 PC를 측정에 넣거나 뺀다. 맵 가운데 설정과 목록이 이 함수를 같이 쓴다. 등록되어 있지 않으면 켤 때 등록한다.
+  async function setWindowsMeasured(on: boolean) {
+    if (windowsDevice) {
+      onChosenChange(on ? [...chosenIds, windowsDevice.id] : chosenIds.filter((id) => id !== windowsDevice.id))
+      return
+    }
+    if (!on) {
+      return
+    }
+    try {
+      const created = await api.createDevice(projectId, { name: '내 PC', kind: 'windows' })
+      showNotice(null)
+      onChanged()
+      onChosenChange([...chosenIds, created.id])
+    } catch (caught) {
+      showNotice(isConnectionError(caught) ? null : messageOf(caught))
+    }
   }
 
   async function deleteDevice(device: Device) {
@@ -592,6 +628,9 @@ export function MapView({
         <button type="button" onClick={checkAll}>
           모두 연결 확인
         </button>
+        <button type="button" aria-pressed={listMode} onClick={() => setListMode(!listMode)}>
+          목록으로 보기
+        </button>
       </div>
 
       {/* 알림 자리는 항상 같은 높이다. 삭제를 묻는 동안은 질문만 보인다. */}
@@ -617,8 +656,30 @@ export function MapView({
         )
       })()}
 
+      {listMode && (
+        <MapList
+          devices={devices}
+          links={links}
+          states={states}
+          now={now}
+          chosenIds={chosenIds}
+          onChosenChange={onChosenChange}
+          windowsDevice={windowsDevice}
+          onWindowsMeasured={(on) => void setWindowsMeasured(on)}
+          onSettings={(id) => {
+            // 목록은 그대로 두고, 아래 설정 칸으로 초점을 옮긴다
+            setSelected(id)
+            window.setTimeout(() => document.getElementById('map-settings')?.focus(), 0)
+          }}
+          onDelete={(device) => void deleteDevice(device)}
+          onRemoveLink={(id) => void removeLink(id)}
+          onSaveLink={(a, b) => void saveLink(a, b)}
+        />
+      )}
+
       <div
         ref={boxRef}
+        hidden={listMode}
         className={`map-box${linkMode ? ' link-mode' : ''}`}
         style={{ height: MAP_HEIGHT }}
         onClick={(event) => {
@@ -776,35 +837,49 @@ export function MapView({
         )}
       </div>
 
-      <div className="map-legend" aria-label="범례">
-        <span className="legend-item status-connected"><StatusMark status="connected" /> 연결됨</span>
-        <span className="legend-item status-not_connected"><StatusMark status="not_connected" /> 연결 안 됨</span>
-        <span className="legend-item status-unchecked"><StatusMark status="unchecked" /> 확인 전</span>
-        <span className="legend-item status-needs_setup"><StatusMark status="needs_setup" /> 설정 필요</span>
-        <span className="legend-item status-checking"><StatusMark status="checking" /> 확인하는 중</span>
+      {!listMode && (
+        <>
+        <div className="map-legend" aria-label="범례">
+          <span className="legend-item status-connected"><StatusMark status="connected" /> 연결됨</span>
+          <span className="legend-item status-not_connected"><StatusMark status="not_connected" /> 연결 안 됨</span>
+          <span className="legend-item status-unchecked"><StatusMark status="unchecked" /> 확인 전</span>
+          <span className="legend-item status-needs_setup"><StatusMark status="needs_setup" /> 설정 필요</span>
+          <span className="legend-item status-checking"><StatusMark status="checking" /> 확인하는 중</span>
+        </div>
+        <p className="note">선: 연결됨은 초록 실선, 연결 안 됨은 빨간 점선, 확인 전이나 설정 필요는 점선입니다.</p>
+        </>
+      )}
+
+
+      <div id="map-settings" tabIndex={-1} className="map-settings">
+        <MapDetail
+          key={String(selected)}
+          selected={selectedDevice}
+          selfSelected={selfSelected}
+          windowsDevice={windowsDevice}
+          status={selectedDevice ? statusOf(selectedDevice, states[selectedDevice.id], now) : null}
+          state={selectedDevice ? states[selectedDevice.id] : undefined}
+          measured={selectedDevice ? measuredIds.has(selectedDevice.id) : false}
+          active={active}
+          chosenIds={chosenIds}
+          onChosenChange={onChosenChange}
+          devices={devices}
+          onChanged={onChanged}
+          onNotice={(text) => showNotice(text)}
+          onConnectionChanged={connectionChanged}
+          onManualResult={outcomeFromManual}
+          onWindowsMeasured={(on) => void setWindowsMeasured(on)}
+        />
       </div>
-      <p className="note">선: 연결됨은 초록 실선, 연결 안 됨은 빨간 점선, 확인 전이나 설정 필요는 점선입니다.</p>
 
-      <MapDetail
-        key={String(selected)}
+      <MapStart
         projectId={projectId}
-        selected={selectedDevice}
-        selfSelected={selfSelected}
-        windowsDevice={windowsDevice}
-        status={selectedDevice ? statusOf(selectedDevice, states[selectedDevice.id], now) : null}
-        state={selectedDevice ? states[selectedDevice.id] : undefined}
-        measured={selectedDevice ? measuredIds.has(selectedDevice.id) : false}
+        chosen={chosen}
+        summary={summaryText(chosen, states, now)}
         active={active}
-        chosenIds={chosenIds}
-        onChosenChange={onChosenChange}
-        devices={devices}
-        onChanged={onChanged}
-        onNotice={(text) => showNotice(text)}
-        onConnectionChanged={connectionChanged}
-        onManualResult={outcomeFromManual}
+        planVersion={planVersion}
+        onPlanConfirm={onPlanConfirm}
       />
-
-      <MapStart projectId={projectId} chosen={chosen} summary={summaryText(chosen, states, now)} active={active} />
     </div>
   )
 }

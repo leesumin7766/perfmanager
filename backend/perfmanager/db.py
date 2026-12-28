@@ -127,8 +127,15 @@ LLM_TABLES = [
 ]
 
 # 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB, 2는 11단계 이후 DB,
-# 3은 15단계(장비 맵) 이후 DB다.
-SCHEMA_VERSION = 3
+# 3은 15단계(장비 맵) 이후 DB, 4는 18단계(준비된 측정) 이후 DB다.
+SCHEMA_VERSION = 4
+
+# 프로젝트마다 준비된 측정 하나. body는 측정 시작 요청 모양의 JSON(장비와 모델은 번호로 저장한다).
+PLAN_TABLE = """CREATE TABLE IF NOT EXISTS run_plans (
+    project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)"""
 
 
 def connect() -> sqlite3.Connection:
@@ -168,6 +175,9 @@ def init_db() -> None:
         version = 2
     if version == 2:
         migrate_v2_to_v3(db_path())
+        version = 3
+    if version == 3:
+        migrate_v3_to_v4(db_path())
 
 
 def _statements(text: str) -> list[str]:
@@ -182,7 +192,7 @@ def create_new_database(path: Path) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for statement in _statements(SCHEMA) + LLM_TABLES + [LINKS_TABLE]:
+            for statement in _statements(SCHEMA) + LLM_TABLES + [LINKS_TABLE, PLAN_TABLE]:
                 conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.execute("COMMIT")
@@ -275,6 +285,7 @@ def migrate_v0_to_latest(path: Path) -> None:
             conn.execute(statement)
         _add_map_columns(conn)
         _create_device_links(conn)
+        conn.execute(PLAN_TABLE)
         problems = conn.execute("PRAGMA foreign_key_check").fetchall()
         if problems:
             raise RuntimeError(f"외래 키 검사에서 {len(problems)}건이 맞지 않아 바꾸지 않았습니다")
@@ -327,7 +338,24 @@ def migrate_v2_to_v3(path: Path) -> None:
         conn.execute("BEGIN IMMEDIATE")
         _add_map_columns(conn)
         _create_device_links(conn)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("PRAGMA user_version = 3")
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def migrate_v3_to_v4(path: Path) -> None:
+    """3판 → 4판: 준비된 측정 표(run_plans)를 더한다. 백업 뒤 한 트랜잭션이다. 행은 그대로 둔다."""
+    backup_database(path, "v3")
+    conn = sqlite3.connect(path, isolation_level=None)  # 트랜잭션은 아래에서 직접 연다
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(PLAN_TABLE)
+        conn.execute("PRAGMA user_version = 4")
         conn.execute("COMMIT")
     except BaseException:
         if conn.in_transaction:
@@ -344,7 +372,7 @@ def migrate_v1_to_v2(path: Path) -> None:
     try:
         conn.execute("BEGIN IMMEDIATE")
         _add_run_columns(conn)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("PRAGMA user_version = 2")
         conn.execute("COMMIT")
     except BaseException:
         if conn.in_transaction:

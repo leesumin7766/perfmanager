@@ -7,17 +7,23 @@ import { isConnectionError, messageOf } from '../errors'
 import { routeHref } from '../route'
 import { buildRunBody, defaultRunName, EMPTY_PASSWORD_NOTE, passwordDevices, type RunFormValues } from '../runRequest'
 import { ErrorText } from './common'
+import { PlanCard } from './PlanCard'
+import type { StoredPlan } from '../api'
 
 export function MapStart({
   projectId,
   chosen,
   summary,
   active,
+  planVersion,
+  onPlanConfirm,
 }: {
   projectId: number
   chosen: Device[]
   summary: string
   active: boolean
+  planVersion: number
+  onPlanConfirm: (plan: StoredPlan) => void
 }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
@@ -69,6 +75,7 @@ export function MapStart({
 
   return (
     <section className="map-start" aria-label="측정 시작">
+      {active && <PlanCard projectId={projectId} version={planVersion} onConfirm={onPlanConfirm} />}
       <div className="form-row">
         <p role="status">{summary}</p>
         <button

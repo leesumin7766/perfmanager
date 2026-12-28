@@ -6,6 +6,7 @@ from ..db import Conn, now_text
 from ..collectors.base import CollectError
 from ..collectors.linux import check_linux
 from ..collectors.windows import CHECK_TIMEOUT_SEC, read_once
+from ..rules import device_names, involves_windows, model_names, name_taken
 from ..schemas import (DeviceCheckIn, DeviceCheckOut, DeviceCreate, DeviceOut, DevicePatch, Id, LinkCreate,
                        LinkOut)
 from ..ssh import HostKeyError, SshTarget, known_hosts_path
@@ -24,7 +25,7 @@ def list_devices(project_id: Id, conn: Conn):
 @router.post("/projects/{project_id}/devices", status_code=201, response_model=DeviceOut)
 def create_device(project_id: Id, body: DeviceCreate, conn: Conn):
     get_project_or_404(conn, project_id)
-    if conn.execute("SELECT 1 FROM llm_models WHERE project_id = ? AND name = ?", (project_id, body.name)).fetchone():
+    if name_taken(body.name, model_names(conn, project_id)):
         raise HTTPException(409, "같은 이름의 LLM 모델이 이미 있습니다.")  # 측정 대상 이름이 겹치면 값이 섞인다
     try:
         with conn:
@@ -44,7 +45,7 @@ def create_device(project_id: Id, body: DeviceCreate, conn: Conn):
     return dict(row)
 
 
-def _device_busy(conn, device_id: int) -> bool:
+def device_busy(conn, device_id: int) -> bool:
     return conn.execute(
         "SELECT 1 FROM run_targets t JOIN runs r ON r.id = t.run_id"
         " WHERE t.device_id = ? AND r.status = 'running'",
@@ -62,13 +63,12 @@ def update_device(device_id: Id, body: DevicePatch, conn: Conn):
     connection = {"host", "port", "username", "key_path"} & sent
     if row["kind"] == "windows" and connection:
         raise HTTPException(422, "Windows 장비에는 접속 정보를 입력할 수 없습니다.")
-    if connection and _device_busy(conn, device_id):
+    if connection and device_busy(conn, device_id):
         raise HTTPException(409, "측정이 진행 중이라 접속 정보를 바꿀 수 없습니다.")
     values: dict = {}
     if "name" in sent and body.name is not None:
         if row["kind"] != "windows" or body.name != row["name"]:
-            if conn.execute("SELECT 1 FROM llm_models WHERE project_id = ? AND name = ?",
-                            (row["project_id"], body.name)).fetchone():
+            if name_taken(body.name, model_names(conn, row["project_id"])):
                 raise HTTPException(409, "같은 이름의 LLM 모델이 이미 있습니다.")
         values["name"] = body.name
     for key in ("host", "port", "username", "key_path"):
@@ -113,7 +113,7 @@ def create_link(project_id: Id, body: LinkCreate, conn: Conn):
         "SELECT id, project_id, kind FROM devices WHERE id IN (?, ?)", (a_id, b_id))}
     if len(found) != 2 or any(row["project_id"] != project_id for row in found.values()):
         raise HTTPException(422, "이 프로젝트의 장비만 이을 수 있습니다.")
-    if any(row["kind"] == "windows" for row in found.values()):
+    if involves_windows(row["kind"] for row in found.values()):
         raise HTTPException(422, "내 PC(Windows 장비)와는 선을 이을 수 없습니다.")
     try:
         with conn:
@@ -136,7 +136,7 @@ def delete_link(link_id: Id, conn: Conn) -> None:
 
 @router.delete("/devices/{device_id}", status_code=204)
 def delete_device(device_id: Id, conn: Conn) -> None:
-    if _device_busy(conn, device_id):
+    if device_busy(conn, device_id):
         raise HTTPException(409, "측정이 진행 중이라 장비를 삭제할 수 없습니다.")
     with conn:
         cursor = conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
