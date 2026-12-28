@@ -136,14 +136,22 @@ def get_stats(run_id: Id, conn: Conn, runs: RunManager = Depends(get_manager)):
 
 
 @router.get("/runs/{run_id}/export")
-def export_run(run_id: Id):
-    """끝난 측정 하나를 엑셀 파일로 내려준다. 파일 이름은 프로젝트_측정_시작시각.xlsx다."""
+def export_run(run_id: Id, split: str | None = None):
+    """끝난 측정을 엑셀로 내려준다. 파일 이름은 프로젝트_측정_시작시각.xlsx다.
+    split=device이면 장비마다 엑셀 파일을 담은 zip(이름은 .zip)이다. split이 없으면 한 파일이다."""
+    if split is not None and split not in export.SPLIT_VALUES:
+        raise HTTPException(422, "split은 device만 쓸 수 있습니다. 한 파일로 받으려면 split을 빼세요.")
     try:
-        content, filename = export.build_workbook(run_id)
+        if split == "device":
+            content, filename = export.build_split(run_id)
+            media_type = "application/zip"
+        else:
+            content, filename = export.build_workbook(run_id)
+            media_type = export.EXPORT_MIME
     except export.ExportError as error:
         raise HTTPException(error.status, error.detail) from None
     return Response(
         content=content,
-        media_type=export.EXPORT_MIME,
+        media_type=media_type,
         headers={"Content-Disposition": export.content_disposition(filename)},
     )

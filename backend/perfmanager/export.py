@@ -10,6 +10,7 @@ import io
 import json
 import re
 import tempfile
+import zipfile
 from contextlib import closing
 from urllib.parse import quote
 
@@ -295,11 +296,17 @@ def build_workbook(run_id: int) -> tuple[bytes, str]:
 
 def _build(run_id: int) -> tuple[bytes, str]:
     run, project_name, devices, targets = _load(run_id)
-    interval = run["interval_sec"]
-    started, ended = run["started_at"], run["ended_at"]
-    filename = export_filename(project_name, run["name"], started)
+    filename = export_filename(project_name, run["name"], run["started_at"])
     sheet_names = {target["name"]: sheet_name(index + 1, target["name"]) for index, target in enumerate(targets)}
+    data = _render(run_id, run, project_name, targets, sheet_names, unstarted_sheets=False)
+    if not _run_still_exists(run_id):  # 만드는 도중 프로젝트가 삭제되었다
+        raise ExportError(404, NOT_FOUND)
+    return data, filename
 
+
+def _render(run_id: int, run: dict, project_name: str, targets: list[dict], sheet_names: dict,
+            unstarted_sheets: bool) -> bytes:
+    """엑셀 파일 하나를 바이트로 만든다. 한 파일 모으기와 장비별 파일이 같은 시트 코드를 쓴다."""
     with tempfile.TemporaryDirectory(prefix="perfmanager-xlsx-") as scratch:
         buffer = io.BytesIO()
         workbook = xlsxwriter.Workbook(buffer, {
@@ -310,15 +317,120 @@ def _build(run_id: int) -> tuple[bytes, str]:
             "strings_to_numbers": False,
         })
         try:
-            _fill(workbook, run_id, interval, started, ended, targets, sheet_names, project_name, run)
+            _fill(workbook, run_id, run["interval_sec"], run["started_at"], run["ended_at"], targets, sheet_names,
+                  project_name, run, unstarted_sheets=unstarted_sheets)
             workbook.close()
-            data = buffer.getvalue()
+            return buffer.getvalue()
         except BaseException:
             _release_workbook(workbook)
             raise
-    if not _run_still_exists(run_id):  # 만드는 도중 프로젝트가 삭제되었다
-        raise ExportError(404, NOT_FOUND)
-    return data, filename
+
+
+SPLIT_VALUES = ("device",)  # split 값. 이 밖의 값은 422다.
+FIXED_PART_NAMES = {"load": "부하 결과", "llm": "LLM 응답", "self": "perfmanager 자체 사용량"}
+RESERVED_FILE_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10)),
+    *(f"COM{sup}" for sup in "¹²³"), *(f"LPT{sup}" for sup in "¹²³"),  # 위 첨자 숫자도 예약 이름이다
+}
+PART_NAME_LIMIT = 60  # 장비 이름으로 만드는 파일 이름의 글자 수
+
+
+def file_stem(name: str) -> str:
+    """Windows에서 쓸 수 있는 파일 이름. 금지 글자와 제어 글자는 _로 바꾸고, 끝의 점과 공백을 지우고,
+    글자 수를 제한한다. 예약 이름(CON, NUL 등)이면 뒤에 _를 붙인다. 빈 이름이면 '장비'다."""
+    cleaned = "".join(
+        "_" if (char in _FORBIDDEN_FILE_CHARS or ord(char) < 32 or ord(char) == 127) else char
+        for char in xml_safe(name)
+    ).strip()
+    cleaned = cleaned[:PART_NAME_LIMIT].rstrip(". ")
+    if cleaned == "":
+        return "장비"
+    # Windows는 첫 점 앞부분이 예약 이름이면 막는다(CON.로그.xlsx도 안 된다). 그 부분 뒤에 _를 붙인다.
+    base = cleaned.split(".", 1)[0]
+    if base.upper() in RESERVED_FILE_NAMES:
+        cleaned = base + "_" + cleaned[len(base):]
+    return cleaned
+
+
+def unique_name(stem: str, used: set[str]) -> str:
+    """대소문자를 무시하고 겹치지 않는 이름. 겹치면 ' (2)'처럼 번호를 붙인다. 쓴 이름을 used에 넣는다."""
+    candidate = stem
+    number = 2
+    while candidate.casefold() in used:
+        candidate = f"{stem} ({number})"
+        number += 1
+    used.add(candidate.casefold())
+    return candidate
+
+
+class _Part:
+    """zip 안의 엑셀 파일 하나: 어떤 대상을 넣는지와 파일 이름의 바탕."""
+
+    def __init__(self, targets: list[dict], fixed: str | None, source: str | None):
+        self.targets = targets
+        self.fixed = fixed  # 고정 이름(부하 결과, LLM 응답, perfmanager 자체 사용량)
+        self.source = source  # 장비 이름(장비 파일)
+
+
+def split_parts(targets: list[dict]) -> list[_Part]:
+    """장비마다 파일 하나, 부하 결과와 LLM 응답은 각각 하나(모델은 나누지 않는다), 자체 사용량은 따로 하나.
+    순서는 장비 순서를 따르고, 자체 사용량은 맨 뒤다."""
+    parts: list[_Part] = []
+    for target in targets:
+        if target["kind"] in ("windows", "linux"):
+            parts.append(_Part([target], None, target["name"]))
+    loads = [target for target in targets if target["kind"] == "load"]
+    if loads:
+        parts.append(_Part(loads, FIXED_PART_NAMES["load"], None))
+    llms = [target for target in targets if target["kind"] == "llm"]
+    if llms:
+        parts.append(_Part(llms, FIXED_PART_NAMES["llm"], None))
+    for target in targets:
+        if target["kind"] == "self":
+            parts.append(_Part([target], FIXED_PART_NAMES["self"], None))
+    return parts
+
+
+def part_names(parts: list[_Part]) -> list[str]:
+    """파일 이름. 고정 이름을 먼저 막아 두어, 같은 이름의 장비는 번호를 받는다."""
+    used = {name.casefold() for name in FIXED_PART_NAMES.values()}
+    names = []
+    for part in parts:
+        if part.fixed is not None:
+            names.append(part.fixed)
+        else:
+            names.append(unique_name(file_stem(part.source or ""), used))
+    return names
+
+
+def build_split(run_id: int) -> tuple[bytes, str]:
+    try:
+        return _build_split(run_id)
+    except ExportError:
+        raise
+    except Exception as error:  # noqa: BLE001 - 디스크 부족 등은 500으로 알린다
+        raise ExportError(500, f"엑셀 파일을 만들지 못했습니다: {error}") from None
+
+
+def _build_split(run_id: int) -> tuple[bytes, str]:
+    """파일을 하나씩 만들어 zip에 넣는다. 한꺼번에 여러 엑셀 파일을 들고 있지 않는다."""
+    run, project_name, devices, targets = _load(run_id)
+    zip_name = export_filename(project_name, run["name"], run["started_at"])[: -len(".xlsx")] + ".zip"
+    sheet_names = {target["name"]: sheet_name(index + 1, target["name"]) for index, target in enumerate(targets)}
+    parts = split_parts(targets)
+    names = part_names(parts)
+    archive_buffer = io.BytesIO()
+    with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for part, name in zip(parts, names):
+            # 시트 이름의 번호는 파일마다 1부터 다시 매긴다(다른 장비가 몇 대인지 드러나지 않게)
+            part_sheets = {target["name"]: sheet_name(index + 1, target["name"]) for index, target in enumerate(part.targets)}
+            data = _render(run_id, run, project_name, part.targets, part_sheets, unstarted_sheets=True)
+            archive.writestr(f"{name}.xlsx", data)
+            del data
+            if not _run_still_exists(run_id):  # 만드는 도중 프로젝트가 삭제되었다
+                raise ExportError(404, NOT_FOUND)
+    return archive_buffer.getvalue(), zip_name
 
 
 def _formats(workbook) -> dict:
@@ -335,7 +447,19 @@ def _formats(workbook) -> dict:
     }
 
 
-def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, project_name, run) -> None:
+def _value_header(sheet, formats: dict, metrics: list[str]) -> None:
+    sheet.write_string(0, 0, "시각", formats["header"])
+    for column, metric in enumerate(metrics, start=1):
+        sheet.write_string(0, column, metric_title(metric), formats["header"])
+    sheet.set_column(0, 0, 22)
+    sheet.set_column(1, len(metrics), 20)
+    sheet.freeze_panes(1, 0)
+
+
+def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, project_name, run,
+          unstarted_sheets: bool = False) -> None:
+    """시트를 채운다. unstarted_sheets이면 시작하지 못한 장비도 제목 줄만 있는 값 시트를 만든다(장비별 파일).
+    아니면 한 파일 모으기와 같게 그 장비의 시트를 만들지 않는다."""
     formats = _formats(workbook)
     info = workbook.add_worksheet("측정 정보")
     stats_sheet = workbook.add_worksheet("통계")
@@ -345,7 +469,7 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     value_sheets = {
         target["name"]: workbook.add_worksheet(sheet_names[target["name"]])
         for target in targets
-        if target.get("start_result") is None
+        if unstarted_sheets or target.get("start_result") is None
     }
 
     stats_sheet.write_string(0, 0, "장비", formats["header"])
@@ -366,9 +490,13 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     gap_count = 0
 
     memory_by_kind = {"windows": False, "linux": False}
-    # 시작하지 못한 장비는 값도 시트도 없다. 대상 정보 시트에만 이유를 적는다(16단계에서 시트 구성을 다시 본다).
-    for target in (t for t in targets if t.get("start_result") is None):
+    for target in targets:
         name, kind = target["name"], target["kind"]
+        if target.get("start_result") is not None:
+            # 시작하지 못한 장비: 통계와 공백은 없다. 장비별 파일에서만 제목 줄만 있는 값 시트를 만든다.
+            if unstarted_sheets:
+                _value_header(value_sheets[name], formats, metrics_for(kind))
+            continue
         rows = _read_samples(run_id, name)  # 읽기 끝, 연결 닫힘
         no_gap = frozenset([name]) if kind == "llm" else frozenset()  # LLM 대상은 측정 공백을 계산하지 않는다
         # 부하 대상은 측정 간격과 관계없이 1초 기준으로 공백을 본다
@@ -412,13 +540,15 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
         _write_value_sheet(value_sheet, formats, metrics, _group_by_time(rows))
 
     if gap_count == 0:
-        gaps_sheet.write_string(gaps_row, 0, "없음")
+        # 시작하지 못한 장비만 있는 파일은 잘 잰 것처럼 읽히지 않게 따로 쓴다
+        all_unstarted = bool(targets) and all(t.get("start_result") is not None for t in targets)
+        gaps_sheet.write_string(gaps_row, 0, "측정하지 않았습니다." if all_unstarted else "없음")
     if load_sheet is not None:
         _write_load_results(load_sheet, formats, run)
     if llm_sheet is not None:
         _write_llm_answers(llm_sheet, formats, run_id, run)
 
-    _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind)
+    _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind, set(value_sheets))
 
 
 def _cell(text) -> str:
@@ -502,7 +632,7 @@ def _write_llm_answers(sheet, formats, run_id: int, run) -> None:
 NOT_STARTED_LABELS = {"not_connected": "연결 안 됨", "start_failed": "시작하지 못함"}
 
 
-def _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind) -> None:
+def _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind, with_sheet) -> None:
     info.write_string(0, 0, "측정 정보", formats["title"])
     info.set_column(0, 0, 18)
     info.set_column(1, 1, 30)
@@ -556,7 +686,7 @@ def _write_info(info, formats, run, project_name, targets, sheet_names, memory_b
         if target["error"]:
             info.write_string(row, 3, xml_safe(target["error"]))
         info.write_string(row, 4, "-" if not_started else (", ".join(METRIC_LABELS.get(item, item) for item in missing) or "없음"))
-        info.write_string(row, 5, "-" if not_started else sheet_names[target["name"]])
+        info.write_string(row, 5, sheet_names[target["name"]] if target["name"] in with_sheet else "-")
         row += 1
     row += 1
 

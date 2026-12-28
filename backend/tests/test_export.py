@@ -585,3 +585,178 @@ def test_xml_invalid_characters_are_replaced_everywhere(client):
 
 def test_filename_replaces_xml_invalid_characters():
     assert export.export_filename("a\ufffeb", "c\uffff", "2026-12-26 10:00:01") == "a_b_c__20261226-100001.xlsx"
+
+
+# ---- 장비마다 파일 나누기 (16단계) ----
+
+
+
+def _zip_of(response):
+    return zipfile.ZipFile(io.BytesIO(response.content))
+
+
+def _xml_text(xlsx_bytes):
+    """xlsx 안의 XML 글자를 모두 모은다. 셀, 시트 이름, 문서 속성을 함께 본다."""
+    archive = zipfile.ZipFile(io.BytesIO(xlsx_bytes))
+    return "\n".join(
+        archive.read(name).decode("utf-8", "replace")
+        for name in archive.namelist()
+        if name.endswith((".xml", ".rels"))
+    )
+
+
+def test_default_export_is_still_one_workbook(client):
+    project, run_id = _basic(client)
+    response = _export(client, run_id)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == export.EXPORT_MIME
+    assert any(name.endswith("PC") for name in _book(response).sheetnames)
+
+
+def test_split_gives_one_file_per_device_in_a_zip(client):
+    project, run_id = _basic(client)
+    response = client.get(f"/api/runs/{run_id}/export?split=device")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert set(_zip_of(response).namelist()) == {"PC.xlsx", "DB.xlsx", "perfmanager 자체 사용량.xlsx"}
+    assert ".zip" in unquote(response.headers["content-disposition"])
+
+
+def test_device_file_has_no_other_device_name_value_or_error(client):
+    project = _project(client)
+    mine = _device(client, project, "가장자리PC", "windows")
+    other = _device(client, project, "옆서버시험", "linux")
+    samples = [
+        ("가장자리PC", "cpu_percent", _stamp(0), 11.25),
+        ("옆서버시험", "cpu_percent", _stamp(0), 987.654),
+    ]
+    run_id = _run(
+        project,
+        [(mine, "가장자리PC", "windows"), (other, "옆서버시험", "linux")],
+        samples,
+        errors={"옆서버시험": "옆서버오류문구"},
+    )
+    archive = _zip_of(client.get(f"/api/runs/{run_id}/export?split=device"))
+    mine_text = _xml_text(archive.read("가장자리PC.xlsx"))
+    assert "11.25" in mine_text
+    assert "옆서버" not in mine_text
+    assert "옆서버오류문구" not in mine_text
+    assert "987.654" not in mine_text
+    other_text = _xml_text(archive.read("옆서버시험.xlsx"))
+    assert "987.654" in other_text
+    assert "옆서버오류문구" in other_text
+    assert "11.25" not in other_text
+
+
+def test_unconnected_device_gets_a_file_with_reason_and_a_header_only_value_sheet(client):
+    project = _project(client)
+    pc = _device(client, project, "PC", "windows")
+    lost = _device(client, project, "꺼진 서버", "linux")
+    run_id = _run(project, [(pc, "PC", "windows"), (lost, "꺼진 서버", "linux")],
+                  [("PC", "cpu_percent", _stamp(0), 10.0)])
+    with closing(connect()) as conn, conn:
+        conn.execute(
+            "UPDATE run_targets SET start_result = 'not_connected', status = 'failed', error = ?"
+            " WHERE run_id = ? AND name = ?",
+            ("서버에 연결하지 못했습니다.", run_id, "꺼진 서버"),
+        )
+    archive = _zip_of(client.get(f"/api/runs/{run_id}/export?split=device"))
+    assert "꺼진 서버.xlsx" in archive.namelist()
+    book = load_workbook(io.BytesIO(archive.read("꺼진 서버.xlsx")), data_only=True)
+    info = _rows(book["측정 정보"])
+    assert any("연결 안 됨" in [str(cell) for cell in row] for row in info)
+    assert not any("PC" in str(cell) for row in info for cell in row)  # 다른 장비 행은 없다
+    stats = book["통계"]
+    assert stats.max_row == 1  # 통계는 제목 줄만 있다. 0으로 채우지 않는다.
+    value_sheet = book.worksheets[-1]
+    assert value_sheet.max_row == 1
+    assert value_sheet.title == "1_꺼진 서버"  # 파일마다 1부터 매긴다(전체의 두 번째여도)
+    gaps = book["측정 공백"]
+    assert _rows(gaps)[1][0] == "측정하지 않았습니다."  # 잘 잰 것처럼 '없음'으로 읽히지 않게
+    assert _rows(value_sheet)[0][0] == "시각"
+
+
+def test_file_names_follow_the_rules():
+    cases = {
+        'a/b:c*?"<>|': None,  # 금지 글자는 모두 _로 바뀐다(아래에서 확인)
+        "끝의 점. ": "끝의 점",
+        "  앞뒤 공백  ": "앞뒤 공백",
+        "CON": "CON_",
+        "nul": "nul_",
+        "CON.로그": "CON_.로그",  # 첫 점 앞이 예약 이름이어도 막는다
+        "lpt3.txt": "lpt3_.txt",
+        "COM¹": "COM¹_",  # 위 첨자 숫자도 예약 이름이다
+        "LPT²": "LPT²_",
+        "COM¹x": "COM¹x",  # 예약 이름이 아니면 그대로 둔다
+        "com1": "com1_",
+        "   ": "장비",
+        "": "장비",
+        "한글 장비 이름": "한글 장비 이름",
+    }
+    for raw, expected in cases.items():
+        stem = export.file_stem(raw)
+        if expected is None:
+            assert not any(char in stem for char in '<>:"/\\|?*')
+            assert stem.startswith("a_b_c")
+        else:
+            assert stem == expected, raw
+    long = export.file_stem("가" * 200)
+    assert len(long) == export.PART_NAME_LIMIT
+
+
+def test_names_do_not_collide_case_insensitively_and_fixed_names_are_protected():
+    targets = [
+        {"name": "PC", "kind": "windows"},
+        {"name": "pc", "kind": "linux"},
+        {"name": "부하 결과", "kind": "linux"},
+        {"name": "시험 부하", "kind": "load"},
+        {"name": "perfmanager", "kind": "self"},
+    ]
+    names = export.part_names(export.split_parts(targets))
+    assert names == ["PC", "pc (2)", "부하 결과 (2)", "부하 결과", "perfmanager 자체 사용량"]
+
+
+def test_load_and_llm_runs_get_their_own_fixed_files(client):
+    project = _project(client)
+    load_run = _run(project, [(None, "로그인 시나리오", "load")],
+                    [("로그인 시나리오", "load_response_p95_ms", _stamp(0), 120.0)])
+    archive = _zip_of(client.get(f"/api/runs/{load_run}/export?split=device"))
+    assert archive.namelist() == ["부하 결과.xlsx"]
+    book = load_workbook(io.BytesIO(archive.read("부하 결과.xlsx")), data_only=True)
+    assert "부하 결과" in book.sheetnames
+
+    llm_run = _run(project, [(None, "모델A", "llm"), (None, "모델B", "llm")], [])
+    archive = _zip_of(client.get(f"/api/runs/{llm_run}/export?split=device"))
+    assert archive.namelist() == ["LLM 응답.xlsx"]  # 모델은 나누지 않는다
+
+
+def test_bad_split_values_are_422(client):
+    project, run_id = _basic(client)
+    assert client.get(f"/api/runs/{run_id}/export?split=zip").status_code == 422
+    assert client.get(f"/api/runs/{run_id}/export?split=").status_code == 422
+
+
+def test_split_failure_leaves_no_temp_files_and_no_file(client, monkeypatch):
+    project, run_id = _basic(client)
+    scratch_before = set(glob.glob(os.path.join(tempfile.gettempdir(), "perfmanager-xlsx-*")))
+    calls = {"n": 0}
+    real = export._render
+
+    def fail_second(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError(28, "디스크가 가득 찼습니다")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(export, "_render", fail_second)
+    response = client.get(f"/api/runs/{run_id}/export?split=device")
+    assert response.status_code == 500
+    assert "디스크가 가득 찼습니다" in response.json()["detail"]
+    assert set(glob.glob(os.path.join(tempfile.gettempdir(), "perfmanager-xlsx-*"))) == scratch_before
+
+
+def test_split_run_deleted_mid_export_is_404(client, monkeypatch):
+    project, run_id = _basic(client)
+    monkeypatch.setattr(export, "_run_still_exists", lambda run_id: False)
+    response = client.get(f"/api/runs/{run_id}/export?split=device")
+    assert response.status_code == 404

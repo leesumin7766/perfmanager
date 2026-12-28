@@ -597,7 +597,7 @@ export function MapView({
       {/* 알림 자리는 항상 같은 높이다. 삭제를 묻는 동안은 질문만 보인다. */}
       {(() => {
         const shown = visibleNotice<Notice>(
-          confirmDevice ? { text: `${confirmDevice.name}을(를) 삭제할까요? 지난 측정 결과는 남습니다.`, error: false } : null,
+          confirmDevice ? { text: `'${confirmDevice.name}' 장비를 삭제할까요? 지난 측정 결과는 남습니다.`, error: false } : null,
           notice,
         )
         return (

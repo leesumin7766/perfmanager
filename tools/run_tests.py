@@ -23,7 +23,6 @@ SEQUENTIAL = "test_run_real"  # 실제 측정 간격을 보므로 다른 테스�
 
 
 SOCKET_RETRY = Path(__file__).resolve().parent / "socket-retry"  # 10014로 실패한 소켓 호출만 다시 부르는 장치
-NO_RETRY = "test_lifecycle"  # 프로세스를 강제로 끄는 시간을 보므로 장치 없이 돌린다
 
 
 def run_once(ids, folder, tag, timeout):
@@ -32,9 +31,7 @@ def run_once(ids, folder, tag, timeout):
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                "-o", "junit_family=xunit1", "--junitxml", str(report), *ids]
     try:
-        env = dict(os.environ)
-        if NO_RETRY not in ids[0]:
-            env["PYTHONPATH"] = str(SOCKET_RETRY)
+        env = {**os.environ, "PYTHONPATH": str(SOCKET_RETRY)}
         done = subprocess.run(command, capture_output=True, timeout=timeout, env=env)
         output = (done.stdout + done.stderr).decode("utf-8", "replace")
     except subprocess.TimeoutExpired:

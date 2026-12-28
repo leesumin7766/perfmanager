@@ -1083,3 +1083,13 @@ a:visited {
   color: var(--muted);
   background: var(--pressed);
 }
+
+/* 엑셀 저장 방식 고르기 (16단계): 한 줄에 두 선택지 */
+.export-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  border: 0;
+}

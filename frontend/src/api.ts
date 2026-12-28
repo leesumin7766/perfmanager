@@ -390,8 +390,10 @@ export const api = {
   getRun: (id: number, signal?: AbortSignal) => request<RunInfo>('GET', `/api/runs/${id}`, undefined, signal),
   getStats: (runId: number, signal?: AbortSignal) => request<RunStats>('GET', `/api/runs/${runId}/stats`, undefined, signal),
   // 엑셀 파일. 실패하면 서버 문장(또는 연결 안내)으로 ApiError를 던진다. 실패 본문은 파일로 저장되지 않는다.
-  exportRun: async (runId: number, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> => {
-    const response = await send('GET', `/api/runs/${runId}/export`, undefined, signal)
+  // split이 'device'이면 장비마다 엑셀 파일을 담은 zip을 받는다. 없으면 한 파일이다.
+  exportRun: async (runId: number, signal?: AbortSignal, split?: 'device'): Promise<{ blob: Blob; filename: string }> => {
+    const query = split ? `?split=${split}` : ''
+    const response = await send('GET', `/api/runs/${runId}/export${query}`, undefined, signal)
     if (!response.ok) {
       throw errorFrom(response.status, await response.text())
     }

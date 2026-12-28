@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api } from '../api'
 import { ErrorText } from './common'
 import { messageOf } from '../errors'
@@ -18,7 +18,9 @@ function saveFile(blob: Blob, filename: string): void {
 
 // 결과 화면의 "엑셀 저장". 받는 동안 버튼을 막는다. 화면을 떠나면 요청을 취소하고 저장하지 않는다.
 export function ExportButton({ runId }: { runId: number }) {
+  const [mode, setMode] = useState<'one' | 'device'>('one') // 기본은 한 파일이다. 화면을 떠나면 처음으로 돌아간다.
   const [busy, setBusy] = useState(false)
+  const modeId = useId()
   const [error, setError] = useState<string | null>(null)
   const current = useRef<AbortController | null>(null)
 
@@ -35,7 +37,7 @@ export function ExportButton({ runId }: { runId: number }) {
     setBusy(true)
     setError(null)
     try {
-      const file = await api.exportRun(runId, mine.signal)
+      const file = await api.exportRun(runId, mine.signal, mode === 'device' ? 'device' : undefined)
       if (!mine.signal.aborted) {
         saveFile(file.blob, file.filename)
       }
@@ -53,6 +55,16 @@ export function ExportButton({ runId }: { runId: number }) {
 
   return (
     <div className="export">
+      <fieldset className="export-mode" aria-labelledby={modeId}>
+        <legend id={modeId}>저장 방식</legend>
+        <label className="check">
+          <input type="radio" name={modeId} checked={mode === 'one'} onChange={() => setMode('one')} /> 한 파일에 모으기
+        </label>
+        <label className="check">
+          <input type="radio" name={modeId} checked={mode === 'device'} onChange={() => setMode('device')} /> 장비마다 파일
+          나누기(zip)
+        </label>
+      </fieldset>
       <button type="button" className="primary" onClick={() => void save()} disabled={busy}>
         엑셀 저장
       </button>

@@ -207,4 +207,8 @@ def test_killing_the_holder_releases_the_lock(tmp_path):
     finally:
         holder.kill()  # 이 테스트가 띄운 프로세스만 끈다
         holder.wait()
-    assert acquire_instance_lock(tmp_path)  # 강제 종료되면 잠금이 풀린다
+    # 강제 종료되면 잠금이 풀린다. venv의 python.exe는 실제 파이썬을 자식으로 띄우므로 자식이 끝날 때까지 잠깐 걸린다.
+    deadline = time.monotonic() + 5
+    while not acquire_instance_lock(tmp_path):
+        assert time.monotonic() < deadline, "강제 종료 뒤에도 잠금이 풀리지 않았다"
+        time.sleep(0.05)
