@@ -35,6 +35,7 @@ def _strip_optional(value: str | None) -> str | None:
 Name = Annotated[str, AfterValidator(_strip_name)]
 DateText = Annotated[str, AfterValidator(_check_date)]
 OptionalText = Annotated[str | None, AfterValidator(_strip_optional)]
+MapRatio = Annotated[float, Field(ge=0, le=1)] | None  # 맵의 가로·세로 위치 비율(0~1). NULL이면 화면이 자리를 정한다
 
 
 class InputModel(BaseModel):
@@ -75,19 +76,25 @@ class DeviceCreate(InputModel):
     port: Annotated[int, Field(ge=1, le=65535)] | None = None
     username: OptionalText = None
     key_path: OptionalText = None
+    # 맵에 먼저 그리고 접속 정보는 나중에 넣을 수 있다. Linux의 host와 username은 비워도 된다.
+    is_vm: StrictBool | None = None  # Linux만 받는다. Windows는 422
+    map_x: MapRatio = None
+    map_y: MapRatio = None
 
     @model_validator(mode="after")
     def check_kind(self):
         if self.kind == "windows":
             if any(v is not None for v in (self.host, self.port, self.username, self.key_path)):
                 raise ValueError("Windows 장비에는 접속 정보를 입력할 수 없습니다.")
+            if self.is_vm is not None:
+                raise ValueError("Windows 장비는 VM으로 등록할 수 없습니다.")
             return self
-        if not self.host or not self.username:
-            raise ValueError("Linux 장비는 호스트와 사용자 이름이 필요합니다.")
         if self.key_path and ("\n" in self.key_path or "-----BEGIN" in self.key_path):
             raise ValueError("SSH 키의 내용이 아니라 파일 경로를 입력하세요.")
         if self.port is None:
             self.port = 22
+        if self.is_vm is None:
+            self.is_vm = False
         return self
 
 
@@ -102,6 +109,38 @@ class DeviceOut(BaseModel):
     key_path: str | None
     mem_total_bytes: int | None
     created_at: str
+    is_vm: bool = False
+    map_x: float | None = None
+    map_y: float | None = None
+
+
+class DevicePatch(InputModel):
+    """보낸 항목만 바꾼다. kind와 is_vm은 바꿀 수 없어서 보내면 422다(extra=forbid)."""
+    name: Name | None = None
+    host: OptionalText = None
+    port: Annotated[int, Field(ge=1, le=65535)] | None = None
+    username: OptionalText = None
+    key_path: OptionalText = None
+    map_x: MapRatio = None
+    map_y: MapRatio = None
+
+    @field_validator("name")
+    @classmethod
+    def not_reserved(cls, value: str | None) -> str | None:
+        if value is not None and value.casefold() == "perfmanager":
+            raise ValueError("이 이름은 자체 사용량 기록에 쓰이므로 사용할 수 없습니다.")
+        return value
+
+
+class LinkCreate(InputModel):
+    a_id: Annotated[int, Field(ge=1, le=2**63 - 1)]
+    b_id: Annotated[int, Field(ge=1, le=2**63 - 1)]
+
+
+class LinkOut(BaseModel):
+    id: int
+    a_id: int
+    b_id: int
 
 
 class DeviceCheckIn(InputModel):

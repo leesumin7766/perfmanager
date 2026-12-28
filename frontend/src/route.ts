@@ -1,8 +1,8 @@
 // 주소는 #/... 형식이다. 새로 고침과 뒤로 가기가 되도록 상태를 주소에 둔다.
 
-// 프로젝트 화면의 탭. 주소의 ?tab= 값이다. 없으면 측정 탭이다.
-export type ProjectTab = 'runs' | 'devices' | 'llm'
-export const PROJECT_TABS: ProjectTab[] = ['runs', 'devices', 'llm']
+// 프로젝트 화면의 탭. 주소의 ?tab= 값이다. 없으면 맵 탭이다(측정 탭은 ?tab=runs).
+export type ProjectTab = 'map' | 'runs' | 'devices' | 'llm'
+export const PROJECT_TABS: ProjectTab[] = ['map', 'runs', 'devices', 'llm']
 
 export type Route =
   | { name: 'home' }
@@ -57,7 +57,7 @@ export function routeHref(route: Route): string {
     case 'home':
       return '#/'
     case 'project':
-      return route.tab && route.tab !== 'runs' ? `#/projects/${route.id}?tab=${route.tab}` : `#/projects/${route.id}`
+      return route.tab ? `#/projects/${route.id}?tab=${route.tab}` : `#/projects/${route.id}`
     case 'run':
       return `#/runs/${route.id}`
     case 'compare': {

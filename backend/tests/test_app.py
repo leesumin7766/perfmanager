@@ -15,7 +15,9 @@ def test_tables_and_data_survive_restart(client, project_id, temp_data_dir):
     with closing(connect()) as conn:
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     # 4단계가 run_targets 테이블을 추가했다(지시서 4단계 DB 절). 9단계가 llm_models와 llm_answers를 더했다.
-    assert tables == {"projects", "devices", "runs", "samples", "run_targets", "llm_models", "llm_answers"}
+    # 15단계가 device_links를 더했다.
+    assert tables == {"projects", "devices", "runs", "samples", "run_targets", "llm_models", "llm_answers",
+                      "device_links"}
 
     restarted = TestClient(main.create_app(), base_url="http://localhost")
     assert [p["id"] for p in restarted.get("/api/projects").json()] == [project_id]
@@ -82,9 +84,6 @@ def test_device_crud(client, project_id):
     [
         {**LINUX, "name": " "},
         {**LINUX, "kind": "mac"},
-        {**LINUX, "host": " "},
-        {**LINUX, "username": None},
-        {"name": "a", "kind": "linux"},
         {**LINUX, "port": 0},
         {**LINUX, "port": 65536},
         {**LINUX, "key_path": "-----BEGIN OPENSSH PRIVATE KEY-----"},
@@ -100,9 +99,20 @@ def test_device_invalid(client, project_id, body):
     assert client.get(url).json() == []
 
 
+@pytest.mark.parametrize("body", [
+    {**LINUX, "host": " "},  # 15단계: 맵에 먼저 그리고 접속 정보는 나중에 넣으므로 host와 username은 비워도 된다
+    {**LINUX, "username": None},
+    {"name": "a", "kind": "linux"},
+])
+def test_linux_host_and_user_may_be_empty_for_the_map(client, project_id, body):
+    response = client.post(f"/api/projects/{project_id}/devices", json=body)
+    assert response.status_code == 201, response.text
+    assert response.json()["is_vm"] is False
+
+
 def test_password_is_rejected_without_echo(client, project_id):
-    # host를 빼서 모델 전체 검증 오류에도 입력값이 섞이지 않는지 함께 본다.
-    for body in (LINUX, {"name": "a", "kind": "linux"}):
+    # 모델 전체 검증 오류에도 입력값이 섞이지 않는지 함께 본다(15단계: 주소 없는 Linux는 이제 422가 아니다).
+    for body in (LINUX, {"name": "a", "kind": "windows"}):
         response = client.post(
             f"/api/projects/{project_id}/devices", json={**body, "password": "do-not-echo"}
         )

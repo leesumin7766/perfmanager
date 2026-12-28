@@ -26,6 +26,20 @@
   --radius: 6px;
   --control-height: 32px;
   --font: 'Malgun Gothic', system-ui, sans-serif;
+  /* 장비 맵: 종류(Windows 파랑, Linux 주황, VM 보라)와 상태 색. 연한 바탕에 진한 아이콘이다. */
+  --map-windows: #1f5fbf;
+  --map-windows-bg: #e7f0fc;
+  --map-linux: #a84b00;
+  --map-linux-bg: #fdf0e4;
+  --map-vm: #6b3fb5;
+  --map-vm-bg: #f2ecfb;
+  --map-ok: #1a7f37;
+  --map-bad: #b42318;
+  --map-warn: #8a5a00;
+  --map-busy: #0b5cad;
+  --map-idle: #57606a;
+  --map-link: #8c959f;
+  --map-canvas: #f6f8fa;
 }
 
 * {
@@ -828,4 +842,244 @@ a:visited {
 /* 그래프 묶음은 앞 구역(측정 공백 등)과 같은 간격을 둔다 */
 .graph-grid {
   margin-top: var(--space-4);
+}
+
+/* 장비 맵 (15단계). 아이콘은 원의 4분의 3을 채우고, 상태는 기호와 선 모양으로도 보인다. */
+.map-view {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.map-box {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--map-canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.map-box.link-mode {
+  cursor: crosshair;
+}
+.map-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.map-line {
+  stroke-width: 2.5;
+  fill: none;
+}
+.map-line.tone-ok { stroke: var(--map-ok); }
+.map-line.tone-bad { stroke: var(--map-bad); }
+.map-line.tone-warn { stroke: var(--map-warn); }
+.map-line.tone-busy { stroke: var(--map-busy); }
+.map-line.tone-idle { stroke: var(--map-idle); }
+.map-line.dashed {
+  stroke-dasharray: 7 5;
+}
+.map-link-line {
+  stroke: var(--map-link);
+  stroke-width: 1.5;
+}
+.map-link-hit {
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.map-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  background: var(--surface);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.map-node.dragging {
+  cursor: grabbing;
+}
+.map-node:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.map-node.kind-windows { color: var(--map-windows); background: var(--map-windows-bg); }
+.map-node.kind-linux { color: var(--map-linux); background: var(--map-linux-bg); }
+.map-node.kind-vm { color: var(--map-vm); background: var(--map-vm-bg); }
+.map-node.self {
+  border-width: 3px;
+}
+.map-node.selected {
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 5px var(--accent);
+}
+.map-node.measured {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.map-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.map-icon svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+.map-label {
+  position: absolute;
+  top: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.map-badge {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  background: var(--surface);
+}
+.map-badge svg {
+  width: 14px;
+  height: 14px;
+}
+.map-badge.status-connected { color: var(--map-ok); }
+.map-badge.status-not_connected { color: var(--map-bad); }
+.map-badge.status-unchecked { color: var(--map-idle); }
+.map-badge.status-needs_setup { color: var(--map-warn); }
+.map-badge.status-checking { color: var(--map-busy); }
+.spin {
+  animation: map-spin 1s linear infinite;
+}
+@keyframes map-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.map-popup {
+  position: absolute;
+  width: 220px;
+  padding: var(--space-2);
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+  pointer-events: none;
+  z-index: 5;
+}
+.map-menu {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+  padding: var(--space-1) 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+  z-index: 6;
+}
+.map-menu button {
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.map-menu button:hover,
+.map-menu button:focus-visible {
+  background: var(--hover);
+  outline: none;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  font-size: 13px;
+  color: var(--muted);
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.legend-item svg {
+  width: 14px;
+  height: 14px;
+}
+.map-detail,
+.map-start {
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.setup-steps {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
+}
+.setup-steps li + li {
+  margin-top: var(--space-1);
+}
+@media (max-width: 420px) {
+  .map-toolbar button {
+    flex: 1 1 auto;
+  }
+  .map-popup {
+    width: 180px;
+  }
+}
+
+/* 장비 맵 2차: 알림 자리(높이 고정), 범례의 상태 색, 시작하지 못한 대상의 상태 */
+.map-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.map-notice[role='alert'] {
+  color: var(--failed);
+}
+.map-notice-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+.legend-item.status-connected { color: var(--map-ok); }
+.legend-item.status-not_connected { color: var(--map-bad); }
+.legend-item.status-unchecked { color: var(--map-idle); }
+.legend-item.status-needs_setup { color: var(--map-warn); }
+.legend-item.status-checking { color: var(--map-busy); }
+.status.not-started {
+  color: var(--muted);
+  background: var(--pressed);
 }

@@ -18,6 +18,7 @@ import { useNow } from '../components/useNow'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
 import { dashIfEmpty, formatDuration, metricLabel, parseLocalTime, statusLabel, targetLabel } from '../format'
 import { useFetch } from '../hooks'
+import { isNotStarted, measuredTargets, missingCell, targetStateLabel } from '../runTargets'
 import { joinLines, orderTargets, toLine, WINDOWS_METRICS } from '../series'
 import { stopView } from '../stopState'
 import type { TargetState } from '../llm'
@@ -49,11 +50,13 @@ function TargetTable({ targets }: { targets: RunTarget[] }) {
               <tr key={target.name}>
                 <td className="long">{targetLabel(target)}</td>
                 <td>
-                  <span className={`status status-${target.status}`}>{statusLabel(target.status)}</span>
+                  <span className={`status status-${target.status}${isNotStarted(target) ? ' not-started' : ''}`}>
+                    {targetStateLabel(target)}
+                  </span>
                 </td>
                 <td className="long">{dashIfEmpty(target.error)}</td>
                 <td className="long">
-                  {target.missing_metrics.length > 0 ? target.missing_metrics.map(metricLabel).join(', ') : '없음'}
+                  {missingCell(target, target.missing_metrics.map(metricLabel))}
                 </td>
               </tr>
             ))}
@@ -129,7 +132,7 @@ function LiveView({
     info.duration_sec !== null && started !== null
       ? formatDuration(Math.max(0, info.duration_sec - (now / 1000 - started)))
       : null
-  const windows = info.targets.filter((target) => target.kind === 'windows')
+  const windows = measuredTargets(info.targets).filter((target) => target.kind === 'windows')
 
   return (
     <>
@@ -262,7 +265,7 @@ function ResultView({ info }: { info: RunInfo }) {
   const load = info.job?.type === 'load'
   const targets = orderTargets(info.targets, (devices.data ?? []).map((device) => device.name))
   // 장비 통계와 그래프에는 장비만 넣는다. LLM 모델과 부하 대상은 따로 보인다.
-  const deviceTargets = targets.filter((target) => target.kind !== 'llm' && target.kind !== 'load')
+  const deviceTargets = measuredTargets(targets).filter((target) => target.kind !== 'llm' && target.kind !== 'load')
   const loadTarget = targets.find((target) => target.kind === 'load')
   const modelNames = (llm?.models ?? []).map((model) => model.name)
   const deviceNames = deviceTargets.filter((target) => target.kind === 'windows' || target.kind === 'linux').map((target) => target.name)

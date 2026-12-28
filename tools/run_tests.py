@@ -1,12 +1,14 @@
 """백엔드 테스트를 파일마다 새 프로세스로 나누어 돌리고, 실패한 테스트만 새 프로세스로 다시 돌린다.
 
 이 PC는 Windows 소켓 호출이 WinError 10014 등으로 불규칙하게 실패해 전체 실행이 한 번에 통과하지 못한다.
+소켓 호출마다 다시 부르는 장치(socket-retry)를 넣어 돌리고, 그래도 실패하면 새 프로세스로 다시 돌린다.
 실패를 숨기지 않으려고 모든 실패를 이유별로 보여 주고, 소켓 오류로 볼 수 없는 실패는 따로 모두 적는다.
 
 실행: backend 폴더에서  ..\\.venv\\Scripts\\python ..\\tools\\run_tests.py [파일 이름 일부 ...] [--rounds 6]
 종료 코드: 모든 테스트가 1번 이상 통과했고 건너뛴 것이 없고, 소켓 오류가 아닌 실패가 없으면 0, 아니면 1.
 """
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,13 +22,20 @@ SOCKET_MARKS = ("WinError 10014", "WinError 10022")
 SEQUENTIAL = "test_run_real"  # 실제 측정 간격을 보므로 다른 테스트와 함께 돌리지 않는다
 
 
+SOCKET_RETRY = Path(__file__).resolve().parent / "socket-retry"  # 10014로 실패한 소켓 호출만 다시 부르는 장치
+NO_RETRY = "test_lifecycle"  # 프로세스를 강제로 끄는 시간을 보므로 장치 없이 돌린다
+
+
 def run_once(ids, folder, tag, timeout):
     """pytest 한 번. {테스트: (결과, 이유)}와 비정상 종료 이유를 돌려준다."""
     report = folder / f"{tag}.xml"
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                "-o", "junit_family=xunit1", "--junitxml", str(report), *ids]
     try:
-        done = subprocess.run(command, capture_output=True, timeout=timeout)
+        env = dict(os.environ)
+        if NO_RETRY not in ids[0]:
+            env["PYTHONPATH"] = str(SOCKET_RETRY)
+        done = subprocess.run(command, capture_output=True, timeout=timeout, env=env)
         output = (done.stdout + done.stderr).decode("utf-8", "replace")
     except subprocess.TimeoutExpired:
         return {}, f"{timeout}초 안에 끝나지 않음"

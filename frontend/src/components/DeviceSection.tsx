@@ -197,7 +197,9 @@ function DeviceRow({ device, onChanged, active }: { device: Device; onChanged: (
 
   const access =
     device.kind === 'linux'
-      ? `${device.username ?? '-'}@${device.host ?? '-'}:${device.port ?? '-'}${device.key_path ? ' (키)' : ' (비밀번호)'}`
+      ? device.host && device.username
+        ? `${device.username}@${device.host}:${device.port ?? 22}${device.key_path ? ' (키)' : ' (비밀번호)'}`
+        : '입력 전'
       : '-'
 
   return (

@@ -4,7 +4,7 @@ import { ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
 import { buildJobBody, pruneForm, validateJobForm, type JobForm } from '../llm'
 import { routeHref } from '../route'
-import { needsPassword } from './useDeviceCheck'
+import { buildRunBody, EMPTY_PASSWORD_NOTE, passwordDevices, type RunFormValues } from '../runRequest'
 import { LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
 import { applyPrefs, buildLoadBody, changeTool, clearValues, EMPTY_LOAD_FORM, emptyValueNote, loadPrefs, savePrefs, validateLoadForm, type LoadForm } from '../load'
@@ -29,95 +29,6 @@ const EMPTY_JOB: JobForm = {
   apiKeys: {},
 }
 
-type HostKeyNoticeState = { deviceName: string; code: string; fingerprint?: string }
-
-function hostKeyNotice(error: ApiError): HostKeyNoticeState | null {
-  const detail = error.detail
-  if (detail && typeof detail === 'object' && 'code' in detail && typeof detail.code === 'string') {
-    const device = 'device' in detail && typeof detail.device === 'string' ? detail.device : ''
-    const fingerprint = 'fingerprint' in detail && typeof detail.fingerprint === 'string' ? detail.fingerprint : undefined
-    return { deviceName: device, code: detail.code, fingerprint }
-  }
-  return null
-}
-
-// 측정 시작에서 나온 서버 키 문제. 지문은 연결 확인 API로 수락하고, 측정 시작은 사용자가 다시 누른다.
-function HostKeyNotice({ notice, devices }: { notice: HostKeyNoticeState; devices: Device[] }) {
-  const device = devices.find((item) => item.name === notice.deviceName)
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const passwordId = useId()
-
-  if (notice.code === 'changed_host_key') {
-    return (
-      <div className="warning" role="alert">
-        <p>장비 '{notice.deviceName}': 저장된 서버 키와 다릅니다. 서버가 바뀌었거나 다른 곳으로 연결되고 있을 수 있습니다.</p>
-        <p>서버 관리자와 확인하기 전에는 이 장비에 연결할 수 없습니다.</p>
-        <p>서버를 다시 설치해서 바뀐 것이 확실하면, 데이터 폴더의 known_hosts 파일에서 이 서버의 줄을 지운 뒤 다시 확인하세요.</p>
-      </div>
-    )
-  }
-  if (done) {
-    return <p role="status">지문을 저장했습니다. 측정 시작을 다시 누르세요.</p>
-  }
-  async function accept() {
-    if (!device || !notice.fingerprint) {
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      await api.checkDevice(device.id, {
-        accept_host_key: notice.fingerprint,
-        ...(needsPassword(device) ? { password } : {}),
-      })
-      setDone(true)
-    } catch (caught) {
-      if (!isConnectionError(caught)) {
-        setError(messageOf(caught))
-      }
-    } finally {
-      setPassword('')
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="warning">
-      <p>장비 '{notice.deviceName}': 처음 접속하는 서버입니다.</p>
-      <p>
-        서버 지문: <code>{notice.fingerprint}</code>
-      </p>
-      <p>서버 관리자에게 받은 지문과 같은지 확인하세요. 같을 때만 아래 버튼을 누르세요.</p>
-      <ErrorText message={error} />
-      <form
-        className="inline-form"
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault()
-          void accept()
-        }}
-      >
-        {device && needsPassword(device) && (
-          <>
-            <label htmlFor={passwordId}>지문 확인 뒤 비밀번호를 다시 입력하세요</label>
-            <input
-              id={passwordId}
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </>
-        )}
-        <button type="submit" disabled={busy || !device}>
-          지문이 같습니다
-        </button>
-      </form>
-    </div>
-  )
-}
-
 // 작업 선택지와 한 줄 설명. 없음, LLM 응답 비교, k6, JMeter 네 개다.
 const JOB_CHOICES: { kind: 'none' | 'llm' | 'k6' | 'jmeter'; label: string; note: string }[] = [
   { kind: 'none', label: '없음', note: '장비만 측정합니다.' },
@@ -130,12 +41,16 @@ export function RunStartForm({
   projectId,
   devices,
   models,
+  chosenIds,
+  onChosenChange,
   open = true,
   active = true,
 }: {
   projectId: number
   devices: Device[]
   models: LlmModel[]
+  chosenIds: number[] // 고른 장비. 맵과 함께 쓰므로 부모가 가지고 있다.
+  onChosenChange: (ids: number[]) => void
   open?: boolean // 양식이 열려 있는지. 닫으면 비밀번호와 키를 지운다. 값은 남는다.
   active?: boolean // 이 탭이 보이는 중인지. 숨기면 비밀번호와 키를 지운다.
 }) {
@@ -150,7 +65,6 @@ export function RunStartForm({
   }, [store, load])
   // 목록에서 사라진 모델은 고른 것에서 뺀다. 화면, 검사, 요청이 모두 이 값을 쓴다.
   const view = pruneForm(job, models)
-  const [unchecked, setUnchecked] = useState<number[]>([])
   const [timed, setTimed] = useState(false)
   const [minutes, setMinutes] = useState('10')
   const [seconds, setSeconds] = useState('0')
@@ -158,7 +72,6 @@ export function RunStartForm({
   const [passwords, setPasswords] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [hostKey, setHostKey] = useState<HostKeyNoticeState | null>(null)
   const [activeId, setActiveId] = useState<number | null>(null)
   const [busyNotice, setBusyNotice] = useState(false)
   const ids = { name: useId(), interval: useId(), minutes: useId(), seconds: useId() }
@@ -182,50 +95,15 @@ export function RunStartForm({
     }
   }
 
-  const selected = devices.filter((device) => !unchecked.includes(device.id))
-  const askPasswords = selected.filter((device) => needsPassword(device))
+  const selected = devices.filter((device) => chosenIds.includes(device.id))
+  const askPasswords = passwordDevices(selected)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setError(null)
-    setHostKey(null)
     setActiveId(null)
-    const intervalSec = Number(intervalText)
-    if (!name.trim()) {
-      setError('측정 이름을 입력하세요.')
-      return
-    }
     const useLlm = jobKind === 'llm'
     const useLoad = jobKind === 'load'
-    if (!useLlm && !useLoad && selected.length === 0) {
-      setError('장비를 하나 이상 고르세요.')
-      return
-    }
-    if (!Number.isInteger(intervalSec) || intervalSec < 1 || intervalSec > 60) {
-      setError('측정 간격은 1초부터 60초까지 입력하세요.')
-      return
-    }
-    let durationSec: number | undefined
-    if (timed) {
-      durationSec = Number(minutes) * 60 + Number(seconds)
-      if (!Number.isInteger(durationSec) || durationSec < 1 || durationSec > 86400) {
-        setError('측정 시간은 1초부터 24시간까지 입력하세요.')
-        return
-      }
-      if (durationSec < intervalSec) {
-        setError('측정 시간은 측정 간격보다 길어야 합니다.')
-        return
-      }
-    }
-    const passwordsToSend: Record<string, string> = {}
-    for (const device of askPasswords) {
-      const value = passwords[device.id] ?? ''
-      if (value === '') {
-        setError(`장비 '${device.name}'의 비밀번호를 입력하세요.`)
-        return
-      }
-      passwordsToSend[String(device.id)] = value
-    }
     let jobBody: LlmJobBody | LoadJobBody | undefined
     if (useLlm) {
       const jobError = validateJobForm(view, models)
@@ -243,16 +121,14 @@ export function RunStartForm({
       }
       jobBody = buildLoadBody(load)
     }
-    const body: RunCreate = { name: name.trim(), device_ids: selected.map((device) => device.id), interval_sec: intervalSec }
-    if (durationSec !== undefined) {
-      body.duration_sec = durationSec
+    // 장비가 연결되지 않아도 막지 않는다. 연결하지 못한 장비는 측정 기록에 '연결 안 됨'으로 남는다.
+    const form: RunFormValues = { name, intervalText, timed, minutes, seconds }
+    const built = buildRunBody(form, selected, passwords, jobBody)
+    if (!built.ok) {
+      setError(built.error)
+      return
     }
-    if (Object.keys(passwordsToSend).length > 0) {
-      body.passwords = passwordsToSend
-    }
-    if (jobBody !== undefined) {
-      body.job = jobBody
-    }
+    const body: RunCreate = built.body
     setBusy(true)
     setBusyNotice(true)
     try {
@@ -262,15 +138,10 @@ export function RunStartForm({
       window.location.hash = routeHref({ name: 'run', id: run.id })
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
-        const notice = hostKeyNotice(caught)
-        if (notice) {
-          setHostKey(notice)
-        } else if (caught.message.includes('진행 중')) {
-          setError(caught.message)
+        setError(caught.message)
+        if (caught.message.includes('진행 중')) {
           const active = await api.activeRun().catch(() => null)
           setActiveId(active ? active.id : null)
-        } else {
-          setError(caught.message)
         }
       } else if (!isConnectionError(caught)) {
         setError(messageOf(caught))
@@ -285,7 +156,6 @@ export function RunStartForm({
 
   return (
     <div hidden={!open}>
-      {hostKey && <HostKeyNotice notice={hostKey} devices={devices} />}
       <form onSubmit={submit} className="start-form">
         <ErrorText message={error} />
         {activeId !== null && (
@@ -338,10 +208,12 @@ export function RunStartForm({
               <label key={device.id} className="check">
                 <input
                   type="checkbox"
-                  checked={!unchecked.includes(device.id)}
+                  checked={chosenIds.includes(device.id)}
                   onChange={(event) =>
-                    setUnchecked((list) =>
-                      event.target.checked ? list.filter((id) => id !== device.id) : [...list, device.id],
+                    onChosenChange(
+                      event.target.checked
+                        ? [...chosenIds.filter((id) => id !== device.id), device.id]
+                        : chosenIds.filter((id) => id !== device.id),
                     )
                   }
                 />{' '}
@@ -432,6 +304,7 @@ function PasswordField({ device, value, onChange }: { device: Device; value: str
     <div className="form-row">
       <label htmlFor={id}>{device.name} 비밀번호</label>
       <input id={id} type="password" autoComplete="new-password" value={value} onChange={(event) => onChange(event.target.value)} />
+      {value === '' && <span className="note">{EMPTY_PASSWORD_NOTE}</span>}
     </div>
   )
 }

@@ -201,12 +201,18 @@ def test_password_rules_are_422(app_client, devices):
                                       "passwords": {"abc": SECRET}}).status_code == 422
 
 
-def test_linux_without_key_or_password_is_422(app_client, devices):
+def test_linux_without_key_or_password_is_not_connected_and_alone_is_refused(app_client, devices, fakes):
+    """15단계: 비밀번호가 없어도 422로 막지 않는다. 그 장비는 '연결 안 됨'이고, 잴 것이 없으면 측정을 만들지 않는다."""
     project, _, _ = devices
     no_key = app_client.post(f"/api/projects/{project}/devices", json={
         "name": "키없음", "kind": "linux", "host": "127.0.0.1", "username": "tester"}).json()["id"]
     response = app_client.post(f"/api/projects/{project}/runs", json={"name": "x", "device_ids": [no_key]})
-    assert response.status_code == 422
+    assert response.status_code == 502
+    assert "연결된 장비가 없습니다" in response.json()["detail"]
+    assert "비밀번호가 없어" in response.json()["detail"]
+    assert fakes.created == []  # 접속하지 않았다
+    with closing(connect()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
 
 
 def test_password_is_not_in_response_db_or_files(app_client, devices, tmp_path, fakes):
@@ -226,31 +232,38 @@ def test_password_is_not_in_response_db_or_files(app_client, devices, tmp_path, 
             assert SECRET.encode() not in path.read_bytes()
 
 
-def test_second_device_failure_rolls_back_everything(app_client, devices, tmp_path, fakes):
+def test_failed_device_start_is_start_failed_and_the_others_continue(app_client, devices, fakes):
+    """15단계: 장비 하나가 시작하지 못해도 측정 전체를 취소하지 않는다(옛 규칙: 전부 취소, 502).
+    그 장비는 start_failed로 남고, 나머지는 계속 잰다."""
     project, windows, linux = devices
     fakes.fail["내 PC"] = CollectError("typeperf를 실행하지 못했습니다.")
     response = app_client.post(f"/api/projects/{project}/runs", json={
         "name": "실패", "device_ids": [windows, linux]})
-    assert response.status_code == 502
-    assert "내 PC" in response.json()["detail"]
+    assert response.status_code == 201, response.text
+    body = response.json()
+    targets = {t["name"]: t for t in body["targets"]}
+    assert targets["내 PC"]["start_result"] == "start_failed"
+    assert targets["내 PC"]["status"] == "failed"
+    assert "typeperf를 실행하지 못했습니다." in targets["내 PC"]["error"]
+    assert targets["DB 서버"]["start_result"] is None
     linux_fake = [c for c in fakes.created if c.name == "DB 서버"][0]
-    assert linux_fake.stopped  # 먼저 시작한 Linux는 멈췄다
-    with closing(connect()) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
-        assert conn.execute("SELECT COUNT(*) FROM run_targets").fetchone()[0] == 0
-    assert not (tmp_path / "runs").exists() or not any((tmp_path / "runs").iterdir())
+    assert linux_fake.status == "running"
+    app_client.post(f"/api/runs/{body['id']}/stop", json={"force": True})
 
 
-def test_host_key_problem_is_409_with_device_and_fingerprint(app_client, devices, fakes):
+def test_unknown_host_key_is_not_connected_and_never_accepted_automatically(app_client, devices, fakes):
+    """15단계: 처음 보는 지문은 자동으로 받지 않는다(옛 규칙: 409와 지문). 그 장비는 연결 안 됨이다."""
     project, windows, linux = devices
     fakes.fail["DB 서버"] = HostKeyError("unknown_host_key", "처음 접속하는 서버입니다. 지문을 확인하세요.",
                                          "SHA256:abc")
-    response = app_client.post(f"/api/projects/{project}/runs", json={"name": "x", "device_ids": [linux]})
-    assert response.status_code == 409
-    detail = response.json()["detail"]
-    assert detail["code"] == "unknown_host_key"
-    assert detail["fingerprint"] == "SHA256:abc"
-    assert detail["device"] == "DB 서버"
+    response = app_client.post(f"/api/projects/{project}/runs", json={
+        "name": "x", "device_ids": [windows, linux]})
+    assert response.status_code == 201, response.text
+    target = {t["name"]: t for t in response.json()["targets"]}["DB 서버"]
+    assert target["start_result"] == "not_connected"
+    assert target["error"] == "처음 접속하는 서버입니다. 맵에서 연결을 확인하고 서버 지문을 수락하세요."
+    assert "SHA256:abc" not in response.text
+    app_client.post(f"/api/runs/{response.json()['id']}/stop", json={"force": True})
 
 
 def test_windows_values_are_saved_by_the_writer(app_client, devices):

@@ -120,7 +120,9 @@ def get_samples(run_id: Id, conn: Conn, target: str = Query(...), metric: str = 
 @router.get("/runs/{run_id}/stats")
 def get_stats(run_id: Id, conn: Conn, runs: RunManager = Depends(get_manager)):
     run = _run_or_404(conn, run_id)
-    rows = conn.execute("SELECT name, kind FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,)).fetchall()
+    # 시작하지 못한 장비(연결 안 됨, 시작하지 못함)는 그래프와 요약을 만들지 않는다
+    rows = conn.execute("SELECT name, kind FROM run_targets WHERE run_id = ? AND start_result IS NULL"
+                        " ORDER BY rowid", (run_id,)).fetchall()
     names = [row["name"] for row in rows]
     no_gap = frozenset(row["name"] for row in rows if row["kind"] == "llm")
     # 부하 대상은 측정 간격과 관계없이 1초 기준으로 공백을 본다

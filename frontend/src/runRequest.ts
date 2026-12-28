@@ -1,0 +1,91 @@
+// 측정 시작 요청 만들기. 측정 탭의 양식과 맵의 측정 시작이 함께 쓴다.
+// 연결되지 않은 장비가 있어도 막지 않는다. 비밀번호를 비우면 그 장비는 연결하지 않고 측정한다.
+
+import type { Device, RunCreate } from './api'
+import { needsSetup, usesPassword } from './map'
+
+// 비밀번호를 물을 장비: 접속 정보(주소, 계정)가 있는 비밀번호 장비만 묻는다.
+function asksPassword(device: Device): boolean {
+  return usesPassword(device) && !needsSetup(device)
+}
+
+export type RunFormValues = {
+  name: string
+  intervalText: string
+  timed: boolean
+  minutes: string
+  seconds: string
+}
+
+export type RunBuild = { ok: true; body: RunCreate } | { ok: false; error: string }
+
+export const NO_DEVICE_MESSAGE = '측정할 장비를 고르세요.'
+export const EMPTY_PASSWORD_NOTE = '비우면 연결하지 않고 측정합니다.'
+
+// 고른 장비 가운데 비밀번호를 쓰는 장비의 비밀번호를 요청 형식으로 모은다. 비운 것은 보내지 않는다.
+export function passwordsToSend(chosen: Device[], passwords: Record<number, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const device of chosen) {
+    const value = passwords[device.id] ?? ''
+    if (asksPassword(device) && value !== '') {
+      out[String(device.id)] = value
+    }
+  }
+  return out
+}
+
+// 측정 이름, 간격, 시간, 고른 장비, 비밀번호와 작업을 한 요청으로 만든다. 문제가 있으면 한국어 문장을 돌려준다.
+// 작업(LLM, 부하)이 있으면 장비를 고르지 않아도 된다.
+export function buildRunBody(
+  form: RunFormValues,
+  chosen: Device[],
+  passwords: Record<number, string>,
+  job?: RunCreate['job'],
+): RunBuild {
+  const name = form.name.trim()
+  if (name === '') {
+    return { ok: false, error: '측정 이름을 입력하세요.' }
+  }
+  if (job === undefined && chosen.length === 0) {
+    return { ok: false, error: NO_DEVICE_MESSAGE }
+  }
+  const intervalSec = Number(form.intervalText)
+  if (!Number.isInteger(intervalSec) || intervalSec < 1 || intervalSec > 60) {
+    return { ok: false, error: '측정 간격은 1초부터 60초까지 입력하세요.' }
+  }
+  let durationSec: number | undefined
+  if (form.timed) {
+    durationSec = Number(form.minutes) * 60 + Number(form.seconds)
+    if (!Number.isInteger(durationSec) || durationSec < 1 || durationSec > 86400) {
+      return { ok: false, error: '측정 시간은 1초부터 24시간까지 입력하세요.' }
+    }
+    if (durationSec < intervalSec) {
+      return { ok: false, error: '측정 시간은 측정 간격보다 길어야 합니다.' }
+    }
+  }
+  const body: RunCreate = { name, device_ids: chosen.map((device) => device.id), interval_sec: intervalSec }
+  if (durationSec !== undefined) {
+    body.duration_sec = durationSec
+  }
+  const sent = passwordsToSend(chosen, passwords)
+  if (Object.keys(sent).length > 0) {
+    body.passwords = sent
+  }
+  if (job !== undefined) {
+    body.job = job
+  }
+  return { ok: true, body }
+}
+
+// 기본 측정 이름: 지금 시각. 예) 2026-12-28 10:30 측정
+export function defaultRunName(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )} 측정`
+}
+
+// 고른 장비가 비밀번호를 쓰는지 알려 준다: 비밀번호 칸을 보일지 정할 때 쓴다.
+export function passwordDevices(chosen: Device[]): Device[] {
+  return chosen.filter((device) => asksPassword(device))
+}

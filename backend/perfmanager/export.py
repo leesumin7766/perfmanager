@@ -211,7 +211,8 @@ def _load(run_id: int) -> tuple[dict, str, list[str], list[dict]]:
         devices = [row["name"] for row in conn.execute(
             "SELECT name FROM devices WHERE project_id = ? ORDER BY id", (run["project_id"],))]
         targets = [dict(row) for row in conn.execute(
-            "SELECT name, kind, status, error, missing_metrics FROM run_targets WHERE run_id = ? ORDER BY rowid",
+            "SELECT name, kind, status, error, missing_metrics, start_result FROM run_targets WHERE run_id = ?"
+            " ORDER BY rowid",
             (run_id,))]
     targets.sort(key=lambda target: _rank(target, devices))  # 같은 순위는 저장된 순서를 지킨다
     return dict(run), project["name"], devices, targets
@@ -342,7 +343,9 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     load_sheet = workbook.add_worksheet("부하 결과") if any(t["kind"] == "load" for t in targets) else None
     llm_sheet = workbook.add_worksheet("LLM 응답") if any(t["kind"] == "llm" for t in targets) else None
     value_sheets = {
-        target["name"]: workbook.add_worksheet(sheet_names[target["name"]]) for target in targets
+        target["name"]: workbook.add_worksheet(sheet_names[target["name"]])
+        for target in targets
+        if target.get("start_result") is None
     }
 
     stats_sheet.write_string(0, 0, "장비", formats["header"])
@@ -363,7 +366,8 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     gap_count = 0
 
     memory_by_kind = {"windows": False, "linux": False}
-    for target in targets:
+    # 시작하지 못한 장비는 값도 시트도 없다. 대상 정보 시트에만 이유를 적는다(16단계에서 시트 구성을 다시 본다).
+    for target in (t for t in targets if t.get("start_result") is None):
         name, kind = target["name"], target["kind"]
         rows = _read_samples(run_id, name)  # 읽기 끝, 연결 닫힘
         no_gap = frozenset([name]) if kind == "llm" else frozenset()  # LLM 대상은 측정 공백을 계산하지 않는다
@@ -494,6 +498,10 @@ def _write_llm_answers(sheet, formats, run_id: int, run) -> None:
         sheet.write_string(index, 12, _cell(row["error"]))
 
 
+# 시작하지 못한 장비의 상태 칸 글자(화면과 같은 말)
+NOT_STARTED_LABELS = {"not_connected": "연결 안 됨", "start_failed": "시작하지 못함"}
+
+
 def _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind) -> None:
     info.write_string(0, 0, "측정 정보", formats["title"])
     info.set_column(0, 0, 18)
@@ -537,14 +545,18 @@ def _write_info(info, formats, run, project_name, targets, sheet_names, memory_b
         info.write_string(row, column, title, formats["header"])
     row += 1
     for target in targets:
+        not_started = target.get("start_result") is not None
         missing = json.loads(target["missing_metrics"] or "[]")
         info.write_string(row, 0, xml_safe(target["name"]))
         info.write_string(row, 1, KIND_LABELS.get(target["kind"], target["kind"]))
-        info.write_string(row, 2, STATUS_LABELS.get(target["status"], target["status"]))
+        if not_started:
+            info.write_string(row, 2, NOT_STARTED_LABELS.get(target["start_result"], "시작하지 못함"))
+        else:
+            info.write_string(row, 2, STATUS_LABELS.get(target["status"], target["status"]))
         if target["error"]:
             info.write_string(row, 3, xml_safe(target["error"]))
-        info.write_string(row, 4, ", ".join(METRIC_LABELS.get(item, item) for item in missing) or "없음")
-        info.write_string(row, 5, sheet_names[target["name"]])
+        info.write_string(row, 4, "-" if not_started else (", ".join(METRIC_LABELS.get(item, item) for item in missing) or "없음"))
+        info.write_string(row, 5, "-" if not_started else sheet_names[target["name"]])
         row += 1
     row += 1
 

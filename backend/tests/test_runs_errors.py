@@ -70,7 +70,7 @@ def test_failure_after_all_started_rolls_back(env, monkeypatch):
     assert _db_count("SELECT COUNT(*) FROM runs") == 0
 
 
-def test_host_key_409_keeps_fields_when_cleanup_leaves_something(env, monkeypatch, tmp_path):
+def test_unconnected_only_run_keeps_the_leftover_notes_in_the_502(env, monkeypatch, tmp_path):
     app, client, fakes = env
     project, windows, linux = _devices(client)
     fakes.start_errors["DB 서버"] = None  # 아래에서 직접 예외를 낸다
@@ -85,18 +85,17 @@ def test_host_key_409_keeps_fields_when_cleanup_leaves_something(env, monkeypatc
         return collector
 
     monkeypatch.setattr(fakes, "linux", linux_with_hostkey)
-    windows_fake_start = fakes.windows
     monkeypatch.setattr(shutil, "rmtree", lambda *a, **k: (_ for _ in ()).throw(OSError("잠긴 파일")))
-    response = client.post(f"/api/projects/{project}/runs", json={"name": "x", "device_ids": [linux, windows]})
-    assert response.status_code == 409
+    # 15단계: 처음 보는 서버는 연결 안 됨이다(옛 규칙: 409와 지문). 연결된 장비가 없으니 측정은 만들지 않고 502다.
+    response = client.post(f"/api/projects/{project}/runs", json={"name": "x", "device_ids": [linux]})
+    assert response.status_code == 502
     detail = response.json()["detail"]
-    assert isinstance(detail, dict)
-    assert detail["code"] == "unknown_host_key"
-    assert detail["fingerprint"] == "SHA256:zzz"
-    assert detail["device"] == "DB 서버"
-    assert "처음 접속하는 서버입니다" in detail["message"]
-    assert "정리하지 못한 것" in detail["message"]
-    assert "로그 폴더" in detail["message"]
+    assert isinstance(detail, str)
+    assert "연결된 장비가 없습니다" in detail
+    assert "처음 접속하는 서버입니다" in detail
+    assert "SHA256:zzz" not in detail  # 지문을 자동으로 받지 않고, 응답에도 싣지 않는다
+    assert "정리하지 못한 것" in detail
+    assert "로그 폴더" in detail
 
 
 def test_bad_password_key_gives_422_not_500(env):

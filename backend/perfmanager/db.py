@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS devices (
     key_path TEXT,
     mem_total_bytes INTEGER,
     created_at TEXT NOT NULL,
+    is_vm INTEGER NOT NULL DEFAULT 0 CHECK (is_vm IN (0, 1)),
+    map_x REAL,
+    map_y REAL,
     UNIQUE (project_id, name)
 );
 
@@ -71,9 +74,30 @@ CREATE TABLE IF NOT EXISTS run_targets (
     missing_metrics TEXT NOT NULL DEFAULT '[]',
     clock_offset_sec REAL,
     remote_info TEXT,
+    start_result TEXT CHECK (start_result IN ('not_connected', 'start_failed')),
     PRIMARY KEY (run_id, name)
 );
 """
+
+# 15단계에서 더한 표. 맵에서 직접 그린 관계 선. a_id < b_id로 한 줄만 둔다.
+LINKS_TABLE = """CREATE TABLE IF NOT EXISTS device_links (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    a_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    b_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    UNIQUE (a_id, b_id),
+    CHECK (a_id < b_id)
+)"""
+
+# 15단계에서 더한 열. 새 DB의 표 정의와 옛 DB 마이그레이션이 같은 목록을 쓴다.
+MAP_DEVICE_COLUMNS = [
+    ("is_vm", "INTEGER NOT NULL DEFAULT 0 CHECK (is_vm IN (0, 1))"),
+    ("map_x", "REAL"),
+    ("map_y", "REAL"),
+]
+MAP_TARGET_COLUMNS = [
+    ("start_result", "TEXT CHECK (start_result IN ('not_connected', 'start_failed'))"),
+]
 
 # 9단계에서 더한 표. 새 DB와 옛 DB 마이그레이션이 같은 문장을 쓴다.
 LLM_TABLES = [
@@ -102,8 +126,9 @@ LLM_TABLES = [
 )""",
 ]
 
-# 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB, 2는 11단계 이후 DB다.
-SCHEMA_VERSION = 2
+# 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB, 2는 11단계 이후 DB,
+# 3은 15단계(장비 맵) 이후 DB다.
+SCHEMA_VERSION = 3
 
 
 def connect() -> sqlite3.Connection:
@@ -140,7 +165,9 @@ def init_db() -> None:
         return
     if version == 1:
         migrate_v1_to_v2(db_path())
-
+        version = 2
+    if version == 2:
+        migrate_v2_to_v3(db_path())
 
 
 def _statements(text: str) -> list[str]:
@@ -155,7 +182,7 @@ def create_new_database(path: Path) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for statement in _statements(SCHEMA) + LLM_TABLES:
+            for statement in _statements(SCHEMA) + LLM_TABLES + [LINKS_TABLE]:
                 conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.execute("COMMIT")
@@ -246,6 +273,8 @@ def migrate_v0_to_latest(path: Path) -> None:
         _add_run_columns(conn)
         for statement in LLM_TABLES:
             conn.execute(statement)
+        _add_map_columns(conn)
+        _create_device_links(conn)
         problems = conn.execute("PRAGMA foreign_key_check").fetchall()
         if problems:
             raise RuntimeError(f"외래 키 검사에서 {len(problems)}건이 맞지 않아 바꾸지 않았습니다")
@@ -267,6 +296,45 @@ def _add_run_columns(conn) -> None:
         conn.execute("ALTER TABLE runs ADD COLUMN job TEXT")
     if "job_result" not in columns:
         conn.execute("ALTER TABLE runs ADD COLUMN job_result TEXT")
+
+
+def _existing_columns(conn, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _add_map_columns(conn) -> None:
+    """15단계 열을 더한다. 이미 있으면 건너뛴다. 장비 열과 측정 대상 열(start_result)."""
+    devices = _existing_columns(conn, "devices")
+    for column, definition in MAP_DEVICE_COLUMNS:
+        if column not in devices:
+            conn.execute(f"ALTER TABLE devices ADD COLUMN {column} {definition}")
+    targets = _existing_columns(conn, "run_targets")
+    for column, definition in MAP_TARGET_COLUMNS:
+        if column not in targets:
+            conn.execute(f"ALTER TABLE run_targets ADD COLUMN {column} {definition}")
+
+
+def _create_device_links(conn) -> None:
+    conn.execute(LINKS_TABLE)
+
+
+def migrate_v2_to_v3(path: Path) -> None:
+    """2판 → 3판: 장비 열(is_vm, map_x, map_y), 측정 대상 열(start_result), device_links 표를 더한다.
+    백업 뒤 한 트랜잭션이다. 중간에 실패하면 아무것도 바뀌지 않고, 기존 행은 그대로 남는다."""
+    backup_database(path, "v2")
+    conn = sqlite3.connect(path, isolation_level=None)  # 트랜잭션은 아래에서 직접 연다
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _add_map_columns(conn)
+        _create_device_links(conn)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
 
 
 def migrate_v1_to_v2(path: Path) -> None:

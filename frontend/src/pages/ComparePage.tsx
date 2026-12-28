@@ -8,6 +8,7 @@ import { useFetch } from '../hooks'
 import { routeHref } from '../route'
 import { compareGraphKeys, compareScope } from '../load'
 import { compareProblem, compareRows, hasMixedMemory, orderTargets, type CompareSide } from '../series'
+import { measuredTargets, notStartedLabel } from '../runTargets'
 
 type Loaded =
   | { problem: string }
@@ -30,7 +31,7 @@ function durationSeconds(run: RunInfo): number {
 // 측정의 대상을 장비 순서대로 계산용 형식으로 바꾼다. 값은 서버 통계 그대로다.
 // 부하 대상은 장비 비교 표에 넣지 않는다(부하 결과 표에서 따로 비교한다).
 function sidesOf(run: RunInfo, stats: RunStats, deviceNames: string[]): CompareSide[] {
-  return orderTargets(run.targets, deviceNames).filter((target) => target.kind !== 'load').map((target: RunTarget) => ({
+  return orderTargets(measuredTargets(run.targets), deviceNames).filter((target) => target.kind !== 'load').map((target: RunTarget) => ({
     name: target.name,
     kind: target.kind,
     metrics: stats.targets.find((stat) => stat.name === target.name)?.metrics ?? {},
@@ -193,6 +194,14 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
         <p>
           <a href={routeHref({ name: 'compare', id, base: data.other.id, other: data.base.id })}>서로 바꾸기</a>
         </p>
+        {[data.base, data.other].map((run) => {
+          const skipped = run.targets.filter((target) => notStartedLabel(target) !== null)
+          return skipped.length === 0 ? null : (
+            <p key={`skip-${run.id}`} className="note">
+              {run.name}: {skipped.map((target) => `${target.name}(${notStartedLabel(target)})`).join(', ')}. 값이 없어 비교하지 않습니다.
+            </p>
+          )
+        })}
         {notices.map((notice) => (
           <div key={notice} className="notice">
             {notice}

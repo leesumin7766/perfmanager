@@ -19,7 +19,12 @@ from .collectors.base import CollectError
 from .config import data_dir
 
 
-class HostKeyError(CollectError):
+class ConnectStepError(CollectError):
+    """연결 단계의 실패(주소, 연결, 서버 키, 인증, 키 파일). 측정 시작에서는 '연결 안 됨'으로 센다.
+    이 예외 종류로 구분하므로 오류 문장으로 구분하지 않는다."""
+
+
+class HostKeyError(ConnectStepError):
     """서버 키를 확인하지 못했다. code와 fingerprint로 화면에 지문을 보여 준다."""
 
     def __init__(self, code: str, message: str, fingerprint: str | None = None):
@@ -167,9 +172,9 @@ def open_session(target: SshTarget, deadline: float, known_hosts: Path | None = 
     try:
         sock = socket.create_connection((target.host, target.port), timeout=remaining(deadline))
     except socket.timeout:
-        raise CollectError("서버 응답이 제한 시간을 넘었습니다.") from None
+        raise ConnectStepError("서버 응답이 제한 시간을 넘었습니다.") from None
     except OSError:
-        raise CollectError("서버에 연결하지 못했습니다.") from None
+        raise ConnectStepError("서버에 연결하지 못했습니다.") from None
     transport = paramiko.Transport(sock)
     try:
         transport.start_client(timeout=remaining(deadline))
@@ -179,12 +184,14 @@ def open_session(target: SshTarget, deadline: float, known_hosts: Path | None = 
     except HostKeyError:
         transport.close()
         raise
-    except CollectError:
+    except CollectError as error:  # 인증, 키 파일, 제한 시간 등 연결 단계의 오류
         transport.close()
-        raise
+        if isinstance(error, ConnectStepError):
+            raise
+        raise ConnectStepError(str(error)) from None
     except (paramiko.SSHException, OSError):
         transport.close()
-        raise CollectError("SSH 연결을 완료하지 못했습니다.") from None
+        raise ConnectStepError("SSH 연결을 완료하지 못했습니다.") from None
     return Session(transport)
 
 

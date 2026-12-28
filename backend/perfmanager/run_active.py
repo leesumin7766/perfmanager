@@ -1,6 +1,7 @@
 """진행 중인 측정 하나의 상태: 장비, 저장, 감시, 종료. 종료는 다시 시도할 수 있게 만든다."""
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,9 +13,12 @@ from .db import now_text
 from .jobs.llm import LlmJob
 from .jobs.load import LoadJob
 from .selfusage import SELF_NAME, SelfSampler
-from .ssh import HostKeyError, SshTarget
+from .ssh import ConnectStepError, HostKeyError, SshTarget
 
-LINUX_EXTRA_SEC = 30  # 서버의 vmstat이 측정 종료보다 먼저 끝나지 않게 더하는 시간
+LINUX_EXTRA_SEC = 90  # 서버의 vmstat이 측정 종료보다 먼저 끝나지 않게 더하는 시간(다른 장비 시작을 최대 60초 기다린다)
+LINUX_START_WORKERS = 8  # Linux 장비는 이만큼까지 동시에 시작한다
+NOT_CONNECTED = "not_connected"
+START_FAILED = "start_failed"
 DEFAULT_DURATION_SEC = 86400
 JOB_STOP_WAIT_SEC = 15  # 작업을 멈추는 데 기다리는 최대 시간(종료 요청을 받은 뒤)
 
@@ -61,6 +65,7 @@ class Target:
     collector: object = None
     stored: int = 0
     status: str = "running"
+    start_result: str | None = None  # not_connected, start_failed: 시작하지 못한 장비(측정에서 세지 않는다)
     error: str | None = None
     log_file: str = ""
     missing: list = field(default_factory=list)
@@ -68,6 +73,22 @@ class Target:
     stopped: bool = False  # Windows: 수집기를 멈췄다
     fetched: bool = False  # Linux: 로그를 받아 왔다
     done: bool = False  # Linux: 더 할 일이 없다(저장했거나 포기했다)
+
+
+def _connection_blocked(device: dict, password: str | None) -> str | None:
+    """접속하지 않고도 정할 수 있는 이유. 있으면 그 문장을 돌려주고, 없으면 None이다."""
+    if not device["host"] or not device["username"]:
+        return "접속 정보를 입력하지 않았습니다. 맵에서 주소와 사용자 이름을 입력하세요."
+    if device["key_path"] is None and not password:
+        return "비밀번호가 없어 연결하지 않았습니다. 비밀번호를 입력하거나 SSH 키를 설정하세요."
+    return None
+
+
+def _connect_message(error: ConnectStepError) -> str:
+    if isinstance(error, HostKeyError) and error.code == "unknown_host_key":
+        # 처음 보는 지문은 자동으로 받지 않는다. 맵에서 확인하고 수락하게 한다.
+        return "처음 접속하는 서버입니다. 맵에서 연결을 확인하고 서버 지문을 수락하세요."
+    return str(error)
 
 
 class ActiveRun:
@@ -157,7 +178,8 @@ class ActiveRun:
                 "stopping": self.stopping,
                 "last_error": self.last_error,
                 "targets": {
-                    name: {"status": t.status, "error": t.error, "missing_metrics": list(t.missing)}
+                    name: {"status": t.status, "error": t.error, "missing_metrics": list(t.missing),
+                           "start_result": t.start_result}
                     for name, t in self.targets.items()
                 },
             }
@@ -166,9 +188,15 @@ class ActiveRun:
 
     def start(self, devices: list[dict], passwords: dict[int, str], duration_sec: int | None,
               job: dict | None = None) -> None:
+        """장비를 시작한다. 장비 하나가 시작하지 못해도 나머지는 계속한다(그 장비는 start_result로 남는다).
+        Linux는 동시에(최대 LINUX_START_WORKERS), 그다음 Windows, 자체 사용량, 작업 순서다.
+        DB 오류처럼 장비와 관계없는 실패는 그대로 올린다(호출한 쪽이 측정 전체를 취소한다)."""
         self.writer.start()
-        for device in (d for d in devices if d["kind"] == "linux"):
-            self._start_linux(device, passwords.get(device["id"]), duration_sec)
+        linux = [d for d in devices if d["kind"] == "linux"]
+        if linux:
+            workers = min(LINUX_START_WORKERS, len(linux))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(lambda d: self._start_linux(d, passwords.get(d["id"]), duration_sec), linux))
         for device in (d for d in devices if d["kind"] == "windows"):
             self._start_windows(device)
         self._start_self()
@@ -229,27 +257,50 @@ class ActiveRun:
                     target.status = "completed"
                     self._persist(name, status="completed")
 
+    def _not_started(self, target: Target, result: str, message: str) -> None:
+        """시작하지 못한 장비. 실패로 세지 않고(start_result로 구분), 값을 저장하지 않는다."""
+        with self._state:
+            target.start_result = result
+            target.status = "failed"
+            target.error = message
+            self._persist(target.name, status="failed", error=message, start_result=result)
+
+    def started_device_count(self) -> int:
+        """시작한 장비 수(Linux와 Windows). 자체 사용량과 작업은 셈에 넣지 않는다."""
+        with self._state:
+            return sum(1 for t in self.targets.values()
+                       if t.kind in ("linux", "windows") and t.start_result is None)
+
+    def not_started_message(self) -> str:
+        """시작하지 못한 장비마다 한 줄씩의 이유."""
+        with self._state:
+            return "\n".join(f"장비 '{t.name}': {t.error}" for t in self.targets.values()
+                             if t.start_result is not None)
+
     def _start_linux(self, device: dict, password: str | None, duration_sec: int | None) -> None:
         name = device["name"]
         target = Target(name=name, device_id=device["id"], kind="linux")
         self._add_target(target)
         target.log_file = f"runs/{self.run_id}/{device['id']}-linux.log"
         run_store.update_target(self.run_id, name, log_file=target.log_file)
-        ssh_target = SshTarget(device["host"], device["port"], device["username"],
-                               key_path=device["key_path"], password=password)
-        collector = self._factories.linux(
-            name, ssh_target, self.run_dir / f"{device['id']}-linux.log",
-            lambda sample, t=target: t.pending.append(sample), self.interval_sec,
-            (duration_sec or DEFAULT_DURATION_SEC) + LINUX_EXTRA_SEC)
+        blocked = _connection_blocked(device, password)
+        if blocked is not None:
+            self._not_started(target, NOT_CONNECTED, blocked)  # 접속하지 않고 정할 수 있는 것은 접속하지 않는다
+            return
         try:
+            ssh_target = SshTarget(device["host"], device["port"], device["username"],
+                                   key_path=device["key_path"], password=password)
+            collector = self._factories.linux(
+                name, ssh_target, self.run_dir / f"{device['id']}-linux.log",
+                lambda sample, t=target: t.pending.append(sample), self.interval_sec,
+                (duration_sec or DEFAULT_DURATION_SEC) + LINUX_EXTRA_SEC)
             collector.start()
-        except HostKeyError as error:
-            raise RunError(409, {
-                "code": error.code, "message": f"장비 '{name}': {error}",
-                "fingerprint": error.fingerprint, "device": name,
-            }) from None
+        except ConnectStepError as error:
+            self._not_started(target, NOT_CONNECTED, _connect_message(error))
+            return
         except Exception as error:
-            raise RunError(502, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}") from None
+            self._not_started(target, START_FAILED, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}")
+            return
         target.collector = collector
         run_store.set_remote_info(self.run_id, name, collector.remote_info or {}, collector.clock_offset_sec)
 
@@ -259,13 +310,14 @@ class ActiveRun:
         self._add_target(target)
         target.log_file = f"runs/{self.run_id}/{device['id']}-windows.csv"
         run_store.update_target(self.run_id, name, log_file=target.log_file)
-        collector = self._factories.windows(
-            name, self.run_dir / f"{device['id']}-windows.csv",
-            lambda sample, n=name: self.writer.put(n, sample), self.interval_sec)
         try:
+            collector = self._factories.windows(
+                name, self.run_dir / f"{device['id']}-windows.csv",
+                lambda sample, n=name: self.writer.put(n, sample), self.interval_sec)
             collector.start()
         except Exception as error:
-            raise RunError(502, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}") from None
+            self._not_started(target, START_FAILED, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}")
+            return
         target.collector = collector
 
     def _start_self(self) -> None:
@@ -305,11 +357,13 @@ class ActiveRun:
                 if target.kind == "windows" and target.collector is not None:
                     if target.status == "running" and target.collector.status == "failed":
                         self._fail(target, target.collector.error or "수집이 실패했습니다.")
-                    if target.status == "failed" and not target.stopped:
+                    if target.status == "failed" and not target.stopped and target.collector is not None:
                         to_stop.append(target)
                 if target.kind == "self" and self._sampler is not None and self._sampler.status == "failed":
                     self._fail(target, self._sampler.error or "자체 사용량 기록이 실패했습니다.")
-            devices = [t for t in self.targets.values() if t.kind in ("windows", "linux")]
+            # 시작한 장비만 본다. 시작하지 못한 장비는 측정을 끝내는 판단에 넣지 않는다.
+            devices = [t for t in self.targets.values()
+                       if t.kind in ("windows", "linux") and t.start_result is None]
             job_done = self._job is None or self._job.finished
             # 장비가 모두 실패해도 작업이 진행 중이면 측정을 계속한다
             all_failed = bool(devices) and all(t.status == "failed" for t in devices) and job_done
@@ -428,6 +482,9 @@ class ActiveRun:
     def _finish_linux(self, target: Target, force: bool) -> None:
         if target.done:
             return
+        if target.start_result is not None:
+            target.done = True  # 시작하지 못한 장비는 원격에서 할 일이 없다(로그도 값도 없다)
+            return
         if not target.fetched:
             try:
                 target.collector.stop()
@@ -468,7 +525,8 @@ class ActiveRun:
                     else:
                         target.status = "completed"
                         self._persist(target.name, status="completed")
-                if target.kind != "self" and target.status == "failed":
+                # 시작한 뒤에 실패한 장비만 측정을 failed로 만든다. 시작하지 못한 장비는 세지 않는다.
+                if target.kind != "self" and target.status == "failed" and target.start_result is None:
                     device_failed = True
                 self._persist(target.name, missing_metrics=list(target.missing))
             self._flush_unsaved()

@@ -67,13 +67,17 @@ def test_v0_database_is_migrated_with_all_values_and_row_order(temp_data_dir):
     after = _snapshot(path)
     assert after["version"] == db.SCHEMA_VERSION
     # 바뀌지 않은 표: 모든 열과 순서가 같다
-    for table in ("projects", "devices", "samples"):
+    for table in ("projects", "samples"):
         assert after[table] == before[table], table
+    # devices: 원래 열 열 개와 순서는 같고, 15단계 열(is_vm, map_x, map_y)은 뒤에 기본값으로 생긴다
+    assert [tuple(row)[:10] for row in after["devices"]] == [tuple(row) for row in before["devices"]]
+    assert [tuple(row)[10:] for row in after["devices"]] == [(0, None, None)] * len(before["devices"])
     # runs는 job 열이 뒤에 생겼다. 앞의 여덟 열과 순서는 같다.
     assert [tuple(row)[:8] for row in after["runs"]] == [tuple(row) for row in before["runs"]]
     assert [row[-1] for row in after["runs"]] == [None, None]  # 새 열 job은 NULL이다
-    # run_targets: rowid, 모든 열, 순서가 같다
-    assert after["run_targets"] == before["run_targets"]
+    # run_targets: rowid와 원래 열, 순서가 같다. 15단계 열 start_result는 뒤에 NULL로 생긴다.
+    assert [tuple(row)[:11] for row in after["run_targets"]] == [tuple(row) for row in before["run_targets"]]
+    assert [tuple(row)[11:] for row in after["run_targets"]] == [(None,)] * len(before["run_targets"])
 
 
 def test_backup_is_created_and_matches_original(temp_data_dir):
@@ -174,6 +178,6 @@ def test_new_database_is_created_at_latest_version(temp_data_dir):
     init_db()
     with closing(sqlite3.connect(db_path())) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2  # 11단계: 새 DB는 2판이다
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3  # 15단계: 새 DB는 3판이다
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"llm_models", "llm_answers", "run_targets", "runs"} <= names

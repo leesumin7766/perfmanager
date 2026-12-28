@@ -32,6 +32,9 @@ export type Device = {
   key_path: string | null
   mem_total_bytes: number | null
   created_at: string
+  is_vm: boolean
+  map_x: number | null // 맵 가로 위치(0~1). null이면 화면이 자리를 정한다
+  map_y: number | null
 }
 
 export type DeviceCreate = {
@@ -41,7 +44,23 @@ export type DeviceCreate = {
   port?: number
   username?: string
   key_path?: string
+  is_vm?: boolean // Linux만. Windows는 보내면 422다
+  map_x?: number
+  map_y?: number
 }
+
+// 보낸 항목만 바뀐다. kind와 is_vm은 바꿀 수 없다.
+export type DevicePatch = {
+  name?: string
+  host?: string | null
+  port?: number | null
+  username?: string | null
+  key_path?: string | null
+  map_x?: number | null
+  map_y?: number | null
+}
+
+export type DeviceLink = { id: number; a_id: number; b_id: number }
 
 export type CheckResult = {
   ok: boolean
@@ -230,6 +249,7 @@ export type RunTarget = {
   log_file: string | null
   missing_metrics: string[]
   clock_offset_sec: number | null
+  start_result: 'not_connected' | 'start_failed' | null // 시작하지 못한 장비의 이유(연결 안 됨, 시작하지 못함)
 }
 
 // 측정 조회 응답의 작업 설정. API 키는 들어 있지 않다.
@@ -405,7 +425,13 @@ export const api = {
   createDevice: (projectId: number, body: DeviceCreate) =>
     request<Device>('POST', `/api/projects/${projectId}/devices`, body),
   deleteDevice: (id: number) => request<null>('DELETE', `/api/devices/${id}`),
+  updateDevice: (id: number, body: DevicePatch) => request<Device>('PATCH', `/api/devices/${id}`, body),
   checkDevice: (id: number, body: CheckBody) => request<CheckResult>('POST', `/api/devices/${id}/check`, body),
+  listLinks: (projectId: number, signal?: AbortSignal) =>
+    request<DeviceLink[]>('GET', `/api/projects/${projectId}/links`, undefined, signal),
+  createLink: (projectId: number, aId: number, bId: number) =>
+    request<DeviceLink>('POST', `/api/projects/${projectId}/links`, { a_id: aId, b_id: bId }),
+  deleteLink: (id: number) => request<null>('DELETE', `/api/links/${id}`),
   listLlmModels: (projectId: number, signal?: AbortSignal) =>
     request<LlmModel[]>('GET', `/api/projects/${projectId}/llm-models`, undefined, signal),
   createLlmModel: (projectId: number, body: LlmModelCreate) =>

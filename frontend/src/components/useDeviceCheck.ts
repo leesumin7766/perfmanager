@@ -19,7 +19,8 @@ export function needsPassword(device: Device): boolean {
 }
 
 // 연결 확인의 상태. 비밀번호는 여기 상태에만 있고, 요청이 끝나면 비운다.
-export function useDeviceCheck(device: Device, onChecked: () => void) {
+// onFailed는 실패한 이유를 알린다(맵의 연결 상태를 '연결 안 됨'으로 바꾸는 데 쓴다). 연결 문제 자체는 알리지 않는다.
+export function useDeviceCheck(device: Device, onChecked: () => void, onFailed?: (reason: string, fingerprintNeeded?: boolean) => void) {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<CheckResult | null>(null)
@@ -54,14 +55,19 @@ export function useDeviceCheck(device: Device, onChecked: () => void) {
       if (info?.code === 'changed_host_key') {
         setChanged(true)
         setFingerprint(null)
+        onFailed?.('저장된 서버 키와 다릅니다.')
       } else if (info?.code === 'unknown_host_key' && info.fingerprint) {
         setChanged(false)
         setFingerprint(info.fingerprint)
+        onFailed?.('처음 접속하는 서버입니다. 지문을 수락하세요.', true)
       } else {
         // 지문 문제가 아니면 지문 안내는 없앤다. 지문은 이미 저장됐을 수 있다.
         setChanged(false)
         setFingerprint(null)
         setError(isConnectionError(caught) ? null : messageOf(caught))
+        if (!isConnectionError(caught)) {
+          onFailed?.(messageOf(caught))
+        }
       }
     } finally {
       setPassword('')

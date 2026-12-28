@@ -98,6 +98,9 @@ class RunManager:
             try:
                 ordered = sorted(devices, key=lambda d: d["kind"] != "linux")  # Linux를 먼저 시작한다
                 run.start(ordered, passwords, body.duration_sec, job=job)
+                if job is None and run.started_device_count() == 0:
+                    # 잴 것이 없으면 측정을 만들지 않는다. 장비마다의 이유를 함께 알린다.
+                    raise RunError(502, "측정을 시작하지 못했습니다. 연결된 장비가 없습니다.\n" + run.not_started_message())
                 started_at = now_text()
                 run_store.update_run_started(run_id, started_at)
             except RunError:
@@ -241,9 +244,7 @@ class RunManager:
             if device["kind"] != "linux":
                 raise RunError(422, "Windows 장비에는 비밀번호를 보낼 수 없습니다.")
             passwords[int(key)] = value
-        for device in selected:
-            if device["kind"] == "linux" and device["key_path"] is None and device["id"] not in passwords:
-                raise RunError(422, f"장비 '{device['name']}'에는 비밀번호나 SSH 키가 필요합니다.")
+        # 비밀번호가 필요한 장비에 비밀번호가 없어도 막지 않는다. 그 장비는 '연결 안 됨'으로 측정한다.
         if body.passwords is not None:
             body.passwords.clear()  # 요청 객체에서도 비밀번호 참조를 없앤다
         return selected, passwords
@@ -256,7 +257,7 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
         if row is None:
             raise RunError(404, "측정을 찾을 수 없습니다.")
         targets = [dict(t) for t in conn.execute(
-            "SELECT name, device_id, kind, status, error, log_file, missing_metrics, clock_offset_sec"
+            "SELECT name, device_id, kind, status, error, log_file, missing_metrics, clock_offset_sec, start_result"
             " FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
     info = dict(row)
     info["job"] = json.loads(info["job"]) if info.get("job") else None  # 작업 설정(객체). API 키는 없다

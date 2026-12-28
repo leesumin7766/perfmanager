@@ -46,8 +46,12 @@ describe('프로젝트 탭: 주소에 남고, 없거나 잘못되면 측정 탭'
   it('잘못된 탭 값은 무시한다(측정 탭과 같다)', () => {
     expect(parseRoute('#/projects/1?tab=nope')).toEqual({ name: 'project', id: 1 })
   })
-  it('측정 탭은 주소에 쓰지 않고, 장비와 LLM 탭은 쓴다', () => {
-    expect(routeHref({ name: 'project', id: 1, tab: 'runs' })).toBe('#/projects/1')
+  it('탭은 주소의 tab으로 연다. 맵이 기본이고, 측정 탭은 ?tab=runs다', () => {
+    expect(routeHref({ name: 'project', id: 1, tab: 'runs' })).toBe('#/projects/1?tab=runs')
+    expect(routeHref({ name: 'project', id: 1 })).toBe('#/projects/1')
+    expect(routeHref({ name: 'project', id: 1, tab: 'map' })).toBe('#/projects/1?tab=map')
+    expect(parseRoute('#/projects/1?tab=runs')).toEqual({ name: 'project', id: 1, tab: 'runs' })
+    expect(parseRoute('#/projects/1?tab=map')).toEqual({ name: 'project', id: 1, tab: 'map' })
     expect(routeHref({ name: 'project', id: 1, tab: 'devices' })).toBe('#/projects/1?tab=devices')
     expect(parseRoute(routeHref({ name: 'project', id: 4, tab: 'llm' }))).toEqual({ name: 'project', id: 4, tab: 'llm' })
   })
