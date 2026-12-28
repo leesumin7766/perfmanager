@@ -27,9 +27,24 @@ def resource_root() -> Path:
 FRONTEND_DIST = resource_root() / "frontend" / "dist"
 
 
+INSTALLED_FLAG = "installed.flag"  # 설치 파일(perfmanager-setup)만 이 파일을 만든다
+
+
+def installed_data_dir() -> Path:
+    """설치한 경우의 데이터 폴더. 설치 파일은 프로그램 폴더를 지워도 데이터가 남도록 여기에 둔다."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "perfmanager" / "data"
+
+
 def data_dir() -> Path:
-    # 상대 경로는 현재 작업 폴더가 아니라 app_root()를 기준으로 한다. 절대 경로는 그대로 쓴다.
-    return app_root() / (os.environ.get("PERFMANAGER_DATA_DIR") or "data")
+    """데이터 폴더. 순서: PERFMANAGER_DATA_DIR → 설치한 실행 파일의 %LOCALAPPDATA% → exe 옆(또는 프로젝트 루트)의 data.
+    상대 경로는 현재 작업 폴더가 아니라 app_root()를 기준으로 한다. 절대 경로는 그대로 쓴다."""
+    env = os.environ.get("PERFMANAGER_DATA_DIR")
+    if env:
+        return app_root() / env
+    if is_frozen() and (app_root() / INSTALLED_FLAG).is_file():
+        return installed_data_dir()
+    return app_root() / "data"
 
 
 def db_path() -> Path:

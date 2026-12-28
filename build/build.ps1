@@ -1,4 +1,4 @@
-﻿# perfmanager 실행 파일 빌드: 화면 빌드 → PyInstaller → 라이선스 → 압축 → 목록 검사.
+﻿# perfmanager 실행 파일 빌드: 화면 빌드 → PyInstaller → 라이선스 → 압축 → 목록 검사 → 설치 파일(Inno Setup).
 # 한 단계라도 실패하면 멈추고 0이 아닌 종료 코드로 끝난다.
 # 실행(프로젝트 루트에서): powershell -NoProfile -ExecutionPolicy Bypass -File build\build.ps1
 $ErrorActionPreference = 'Stop'
@@ -43,6 +43,12 @@ if (-not (Test-Path -LiteralPath $py)) {
 $distDir = Join-Path $root 'dist\perfmanager'
 $zipPath = Join-Path $root 'dist\perfmanager-windows-x64.zip'
 
+# 버전은 backend\perfmanager\version.py 한 곳에서만 읽는다(실행 파일 속성과 설치 파일 이름에 같은 값을 쓴다)
+$versionText = Get-Content -LiteralPath (Join-Path $root 'backend\perfmanager\version.py') -Encoding UTF8 -Raw
+if ($versionText -notmatch 'VERSION\s*=\s*"([^"]+)"') { Stop-Build 'backend\perfmanager\version.py에서 VERSION을 읽지 못했습니다.' }
+$version = $Matches[1]
+$setupPath = Join-Path $root ('dist\perfmanager-setup-' + $version + '.exe')
+
 # 사용자 데이터 보호: PyInstaller는 dist\perfmanager를 통째로 지우므로 지우기 전에 확인한다.
 $userData = Join-Path $distDir 'data'
 if (Test-Path -LiteralPath $userData) {
@@ -52,6 +58,7 @@ if (Test-Path -LiteralPath $userData) {
 Write-Host ('이전 결과 지우기: ' + $distDir + ' 와 ' + $zipPath)
 if (Test-Path -LiteralPath $distDir) { Remove-Item -LiteralPath $distDir -Recurse -Force }
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+if (Test-Path -LiteralPath $setupPath) { Remove-Item -LiteralPath $setupPath -Force }
 
 Invoke-Step '화면 빌드 (npm run build)' {
     Push-Location -LiteralPath (Join-Path $root 'frontend')
@@ -126,6 +133,24 @@ if ($missing.Count -gt 0) {
     Stop-Build ('압축 파일에 필요한 항목이 없습니다: ' + ($missing -join ', '))
 }
 
+Write-Host ''
+Write-Host '== 설치 파일 만들기 (Inno Setup 6, ISCC.exe)'
+$isccCandidates = @(
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')
+)
+$iscc = $isccCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $iscc) {
+    # 실행 파일과 압축 파일은 이미 만들어졌다. 설치 파일만 빠졌다고 분명히 알리고 실패로 끝낸다. 자동으로 내려받지 않는다.
+    Stop-Build ('설치 파일을 만들지 못했습니다. Inno Setup 6.7.3(ISCC.exe)이 없습니다. 찾은 위치: ' + ($isccCandidates -join ', ') + '. 실행 폴더(' + $distDir + ')와 압축 파일(' + $zipPath + ')은 만들어졌습니다.')
+}
+Invoke-Step ('Inno Setup (' + $iscc + ')') {
+    & $iscc ('/DMyAppVersion=' + $version) (Join-Path $root 'build\perfmanager.iss')
+}
+if (-not (Test-Path -LiteralPath $setupPath)) {
+    Stop-Build ('설치 파일이 만들어지지 않았습니다: ' + $setupPath)
+}
+
 $treeSize = (Get-ChildItem -LiteralPath $distDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
 $zipSize = (Get-Item -LiteralPath $zipPath).Length
 $elapsed = (Get-Date) - $started
@@ -133,4 +158,5 @@ Write-Host ''
 Write-Host ('빌드 완료: ' + [math]::Round($elapsed.TotalSeconds, 1) + '초')
 Write-Host ('실행 폴더: ' + $distDir + ' (' + [math]::Round($treeSize / 1MB, 1) + ' MB, 파일 ' + $treeNames.Count + '개)')
 Write-Host ('압축 파일: ' + $zipPath + ' (' + [math]::Round($zipSize / 1MB, 1) + ' MB, 항목 ' + $entries.Count + '개)')
+Write-Host ('설치 파일: ' + $setupPath + ' (' + [math]::Round((Get-Item -LiteralPath $setupPath).Length / 1MB, 1) + ' MB, 버전 ' + $version + ')')
 exit 0

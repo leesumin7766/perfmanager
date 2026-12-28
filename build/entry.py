@@ -1,6 +1,8 @@
-"""perfmanager.exe의 시작 파일. 실제 시작 코드는 backend/perfmanager/launcher.py에 있다."""
+"""perfmanager.exe의 시작 파일. 실제 시작 코드는 backend/perfmanager/desktop.py에 있다(트레이, 브라우저, 로그)."""
 
-from perfmanager.launcher import run
+import sys
+
+from perfmanager.desktop import main
 
 if __name__ == "__main__":
-    raise SystemExit(run())
+    raise SystemExit(main(sys.argv[1:]))

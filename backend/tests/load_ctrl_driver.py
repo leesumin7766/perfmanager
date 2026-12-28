@@ -20,7 +20,10 @@ def main() -> int:
     script = work / "main.js"
     script.write_text("// fake\n", encoding="utf-8")
     args = k6_args(str(script), str(run_dir / "result.csv"), {"VUS": "1"})
-    spec = LoadSpec(tool="k6", target="드라이버", argv=[sys.executable, str(FAKE), *args], workdir=str(work),
+    # 도구는 실제 콘솔을 가진 Python 본체로 띄운다. venv의 python.exe는 런처라서 콘솔을 붙일 수 없다
+    # (k6.exe는 네이티브 실행 파일이므로 실제로는 이 문제가 없다).
+    interpreter = str(Path(sys.base_prefix) / "python.exe")  # pythonw로 돌아도 콘솔이 있는 본체를 쓴다
+    spec = LoadSpec(tool="k6", target="드라이버", argv=[interpreter, str(FAKE), *args], workdir=str(work),
                     result_path=str(run_dir / "result.csv"), console_path=str(run_dir / "console.log"),
                     secrets=("1",), env=None)  # 환경을 물려받아 FAKE_MODE와 FAKE_MARK를 쓴다
     job = LoadJob(spec=spec, on_samples=lambda pairs: None, poll_sec=0.1, grace_sec=5.0)

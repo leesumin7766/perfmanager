@@ -5,6 +5,7 @@
 SO_REUSEADDR는 쓰지 않는다. Windows에서는 쓰면 이미 사용 중인 포트도 열려 버린다.
 """
 
+import ctypes
 import errno
 import socket
 import sys
@@ -20,6 +21,14 @@ from .main import create_app
 PORT = 8000
 HOST = "127.0.0.1"
 ENTER_PROMPT = "Enter를 누르면 닫힙니다."
+ALREADY_RUNNING = "같은 데이터 폴더로 perfmanager가 이미 실행 중입니다.\n실행 중인 창을 끈 뒤 다시 실행하세요."
+MB_OK = 0x0
+MB_YESNO = 0x4
+MB_ICONERROR = 0x10
+MB_ICONQUESTION = 0x20
+MB_SETFOREGROUND = 0x10000
+MB_TOPMOST = 0x40000
+IDYES = 6
 # Ctrl+C 뒤 접속 정리를 기다리는 최대 시간(초). 접속 하나의 정리가 소켓 오류로 끝나지 않아도 이 시간이 지나면
 # 접속을 강제로 닫고 측정 마무리(RunManager.shutdown)까지 진행한다. 24시간 자료의 엑셀 저장은 약 18초 걸리므로
 # 그보다 길게 둔다. 정상 종료는 접속이 바로 끝나므로 이 시간을 기다리지 않는다.
@@ -30,6 +39,20 @@ class StartError(Exception):
     """켜지 못한 이유. 메시지는 사용자에게 한국어로 그대로 보인다."""
 
 
+class AlreadyRunning(StartError):
+    """같은 데이터 폴더를 다른 perfmanager가 쥐고 있다(실행 파일은 이때 실행 중인 화면을 연다)."""
+
+
+def _native_box(text: str, title: str, flags: int) -> int:
+    """실제 Windows 메시지 상자. 시험은 이 자리를 바꿔 끼워 멈추지 않게 한다."""
+    return ctypes.windll.user32.MessageBoxW(None, text, title, flags)
+
+
+def message_box(text: str, title: str = "perfmanager", flags: int = MB_OK | MB_ICONERROR) -> int:
+    """Windows 메시지 상자. 돌려주는 값은 누른 단추(예는 IDYES). 다른 창 뒤에 숨지 않도록 항상 앞으로 띄운다."""
+    return _native_box(text, title, flags | MB_SETFOREGROUND | MB_TOPMOST)
+
+
 def check_data_dir(path: Path) -> None:
     """데이터 폴더를 만들고 쓸 수 있는지 확인한다. DB는 만들지 않는다."""
     probe = path / "perfmanager.write-test"
@@ -38,7 +61,7 @@ def check_data_dir(path: Path) -> None:
         probe.write_bytes(b"ok")
         probe.unlink()
     except OSError as error:
-        raise StartError(f"데이터 폴더에 쓸 수 없습니다: {path}\n이유: {error}") from None
+        raise StartError(f"데이터 폴더에 쓸 수 없습니다: {path}\n이유: {error}") from error
 
 
 # Windows WSAEADDRINUSE(10048), POSIX EADDRINUSE: 이미 쓰고 있는 포트
@@ -58,7 +81,7 @@ def bind_port(port: int, host: str = HOST) -> socket.socket:
                 f"포트 {port}을 다른 프로그램이 사용 중입니다.\n"
                 f"그 프로그램을 끈 뒤 다시 실행하세요. 다른 주소로 바꾸어 열지 않습니다."
             ) from None
-        raise StartError(f"포트 {port}을 열지 못했습니다.\n이유: {error}") from None
+        raise StartError(f"포트 {port}을 열지 못했습니다.\n이유: {error}") from error
     return sock
 
 
@@ -80,16 +103,31 @@ def _fail(message: str, interactive: bool) -> int:
     return 1
 
 
+def claim(port: int = PORT) -> socket.socket:
+    """데이터 폴더, 실행 잠금, 포트를 차례로 확인한다. 실패하면 StartError(같은 폴더를 쓰는 실행이 있으면 AlreadyRunning)다.
+    성공하면 확보한 소켓을 돌려준다. DB는 아직 만들지 않는다. 소스 실행과 실행 파일이 함께 쓴다."""
+    data = data_dir()
+    check_data_dir(data)
+    if not acquire_instance_lock(data):
+        raise AlreadyRunning(ALREADY_RUNNING)
+    return bind_port(port)
+
+
+def make_server(app, port: int = PORT, *, quiet: bool = False) -> uvicorn.Server:
+    """uvicorn 서버. quiet이면 uvicorn의 기본 로그 설정(표준 출력과 오류 출력을 쓴다)을 끄고 접속 기록도 끈다.
+    창이 없는 실행 파일은 표준 출력이 없으므로 quiet로 만든다. 로그는 호출한 쪽이 root 로거로 받는다."""
+    options = {"host": HOST, "port": port, "timeout_graceful_shutdown": GRACEFUL_SHUTDOWN_SEC}
+    if quiet:
+        options.update(log_config=None, access_log=False)
+    return uvicorn.Server(uvicorn.Config(app, **options))
+
+
 def run(port: int = PORT, *, interactive: bool | None = None) -> int:
     """perfmanager를 켠다. 켜지 못하면 한국어 이유를 보이고 1을 돌려준다."""
     if interactive is None:
         interactive = _interactive()
     try:
-        data = data_dir()
-        check_data_dir(data)
-        if not acquire_instance_lock(data):
-            raise StartError("같은 데이터 폴더로 perfmanager가 이미 실행 중입니다.\n실행 중인 창을 끈 뒤 다시 실행하세요.")
-        sock = bind_port(port)
+        sock = claim(port)
     except StartError as error:
         return _fail(str(error), interactive)
 
@@ -99,8 +137,7 @@ def run(port: int = PORT, *, interactive: bool | None = None) -> int:
     except Exception as error:  # noqa: BLE001 - 어떤 오류든 이유를 한국어로 보인다
         traceback.print_exc()
         return _fail(_cannot_start(error), interactive)
-    server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port,
-                                           timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SEC))
+    server = make_server(app, port)
     print(f"브라우저에서 http://localhost:{port} 으로 접속하세요.")
     print("끝내려면 Ctrl+C를 누르세요.")
     try:

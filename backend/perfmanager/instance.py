@@ -19,3 +19,17 @@ def acquire_instance_lock(data_dir: Path) -> bool:
         return False
     _held.append(handle)
     return True
+
+
+def release_instance_lock() -> None:
+    """이 프로세스가 쥔 잠금을 모두 푼다. 다시 켜는 새 프로세스가 잠금을 잡기 전에 불러야 한다."""
+    import msvcrt
+
+    while _held:
+        handle = _held.pop()
+        try:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        handle.close()

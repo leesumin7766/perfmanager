@@ -2,3 +2,5 @@ fastapi==0.168.5
 uvicorn==0.58.0
 paramiko==5.1.0
 XlsxWriter==3.3.7
+pystray==0.19.5
+pillow==13.0.0

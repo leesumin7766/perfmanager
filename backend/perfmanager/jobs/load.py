@@ -293,6 +293,10 @@ def _kernel():
         k.GenerateConsoleCtrlEvent.restype = ctypes.c_int
         k.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
         k.TerminateJobObject.restype = ctypes.c_int
+        k.AttachConsole.argtypes = [ctypes.c_uint32]
+        k.AttachConsole.restype = ctypes.c_int
+        k.FreeConsole.argtypes = []
+        k.FreeConsole.restype = ctypes.c_int
         _KERNEL = k
     return _KERNEL
 
@@ -305,8 +309,26 @@ def has_console() -> bool:
 
 
 def send_ctrl_break(pid: int) -> bool:
-    """이 프로세스 그룹에만 CTRL_BREAK를 보낸다. 그룹은 CREATE_NEW_PROCESS_GROUP으로 따로 만든 것이다."""
+    """이 프로세스 그룹에만 CTRL_BREAK를 보낸다. 그룹은 CREATE_NEW_PROCESS_GROUP으로 따로 만든 것이다.
+    perfmanager가 콘솔에 붙어 있을 때(소스 실행)만 쓴다. 같은 콘솔의 도구에만 닿는다."""
     return bool(_kernel().GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid))
+
+
+_CONSOLE_LOCK = threading.Lock()  # 콘솔에 붙는 동작은 한 번에 하나만 한다(붙은 콘솔은 프로세스마다 하나다)
+
+
+def send_ctrl_break_detached(pid: int) -> bool:
+    """콘솔이 없는 perfmanager(실행 파일)가 도구의 콘솔에 잠깐 붙어 그 그룹에만 CTRL_BREAK를 보낸다.
+    도구는 창 없이 자기 콘솔을 가진 채 떠 있으므로 그 콘솔에 붙을 수 있다. 끝나면 바로 떼어 낸다.
+    실패하면 False다. 그때는 호출한 쪽이 Job Object로 끝낸다."""
+    with _CONSOLE_LOCK:
+        kernel = _kernel()
+        if not kernel.AttachConsole(pid):
+            return False
+        try:
+            return bool(kernel.GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid))
+        finally:
+            kernel.FreeConsole()
 
 
 def terminate_job(job: int | None) -> None:
@@ -316,7 +338,7 @@ def terminate_job(job: int | None) -> None:
 
 def _spawn(spec: LoadSpec):
     """도구를 Job Object에 넣어 띄운다. 돌려주는 attached는 도구가 perfmanager와 같은 콘솔에 붙었는지다.
-    붙었을 때만 CTRL_BREAK가 닿는다. 콘솔이 없으면 창 없이 띄우고 CTRL_BREAK는 보내지 않는다."""
+    콘솔이 없으면 창 없이 띄운다(도구의 콘솔은 따로 생기고, 끝낼 때 send_ctrl_break_detached가 그 콘솔에 붙는다)."""
     job = _create_kill_on_close_job()
     attached = has_console()
     flags = CREATE_NEW_PROCESS_GROUP | (0 if attached else CREATE_NO_WINDOW)
@@ -410,15 +432,16 @@ class LoadJob(Job):
         return json.dumps(self._result, ensure_ascii=False)
 
     def stop(self, wait_sec: float) -> bool:
-        """k6는 CTRL_BREAK를 보내고 grace 초를 기다린 뒤 Job Object로 끝낸다. JMeter는 바로 끝낸다."""
+        """k6는 CTRL_BREAK를 보내고 grace 초를 기다린 뒤 Job Object로 끝낸다. JMeter는 바로 끝낸다.
+        perfmanager가 콘솔에 붙어 있으면(소스 실행) 같은 콘솔로 보낸다. 콘솔이 없으면(실행 파일) k6의 콘솔에 잠깐 붙어 보낸다.
+        보내지 못하면 기다리지 않고 Job Object로 끝낸다."""
         started = time.monotonic()
         with self._lock:
             self._stop_requested = True
             proc, job, attached = self._proc, self._job, self._attached
         self._wake.set()
         if proc is not None and proc.poll() is None:
-            # 같은 콘솔에 띄운 k6만 CTRL_BREAK를 받을 수 있다. 아니면 기다리지 않고 바로 Job Object로 끝낸다.
-            if self._spec.tool == "k6" and attached and send_ctrl_break(proc.pid):
+            if self._spec.tool == "k6" and self._send_break(proc.pid, attached):
                 deadline = time.monotonic() + min(self._grace, wait_sec)
                 while not self._finished.is_set() and proc.poll() is None and time.monotonic() < deadline:
                     self._finished.wait(0.1)
@@ -429,6 +452,12 @@ class LoadJob(Job):
         with self._lock:
             self._closed = True
         return False
+
+    @staticmethod
+    def _send_break(pid: int, attached: bool) -> bool:
+        if attached:
+            return send_ctrl_break(pid)
+        return send_ctrl_break_detached(pid)
 
     # ---- 실행 ----
 

@@ -279,16 +279,17 @@ def test_windowless_console_still_receives_ctrl_break(tmp_path):
     assert _elapsed(text) < 5, text
 
 
-def test_no_console_at_all_ends_the_tool_at_once(tmp_path):
-    """콘솔이 전혀 없으면 CTRL_BREAK를 보내지 않는다. 기다리지 않고 Job Object로 바로 끝낸다.
-    pythonw.exe는 콘솔이 없는 Python이다(DETACHED_PROCESS는 콘솔을 없애지 못했다)."""
+def test_no_console_at_all_still_stops_the_tool_with_ctrl_break(tmp_path):
+    """콘솔이 전혀 없는 실행 파일도 k6를 정상 종료시킨다. 도구의 콘솔에 잠깐 붙어 그 그룹에만 CTRL_BREAK를 보낸다.
+    pythonw.exe는 콘솔이 없는 Python이다(DETACHED_PROCESS는 콘솔을 없애지 못했다).
+    이전에는 CTRL_BREAK를 보내지 않고 바로 Job Object로 끝냈다. 실행 파일에서 k6가 정상 종료하도록 14단계에서 바꾸었다."""
     out = tmp_path / "driver.out"
     mark = tmp_path / "break.mark"
     windowed = Path(sys.executable).with_name("pythonw.exe")
     subprocess.run([str(windowed), str(CTRL_DRIVER), str(tmp_path), str(out)],
                    env=_env("break", FAKE_MARK=str(mark)), capture_output=True, timeout=120)
     text = out.read_text(encoding="utf-8")
-    assert "stopped=True; mark=False" in text, text
+    assert "stopped=True; mark=True" in text, text
     assert _elapsed(text) < 5, text
 
 
