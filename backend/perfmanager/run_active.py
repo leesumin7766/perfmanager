@@ -155,6 +155,8 @@ class ActiveRun:
 
     def _persist(self, name: str, **fields) -> None:
         with self._state:
+            # 전에 쓰지 못한 것이 있으면 함께 쓴다. 이번 것만 쓰고 지우면 미뤄 둔 실패 상태와 이유가 사라진다.
+            fields = {**self._unsaved.get(name, {}), **fields}
             try:
                 run_store.update_target(self.run_id, name, **fields)
                 self._unsaved.pop(name, None)

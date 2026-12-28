@@ -155,19 +155,21 @@ def test_failed_value_save_is_not_completed_and_retry_saves_once(env, monkeypatc
     run_id = _start(client, project, [ids["DB 서버"]])
     linux = fakes.by_name("DB 서버")[0]
     real_save = run_store.save_samples
-    calls = {"n": 0}
+    broken = threading.Event()
+    broken.set()
 
-    def save_once_failing(run_id_arg, pairs):
-        calls["n"] += 1
-        if calls["n"] == 1:
+    def save_failing_while_broken(run_id_arg, pairs):
+        # 감시 스레드가 0.2초 뒤 스스로 다시 저장하므로 횟수로 막으면 확인하기 전에 저장될 수 있다
+        if broken.is_set():
             raise sqlite3.OperationalError("disk full")
         return real_save(run_id_arg, pairs)
 
-    monkeypatch.setattr(run_store, "save_samples", save_once_failing)
+    monkeypatch.setattr(run_store, "save_samples", save_failing_while_broken)
     response = client.post(f"/api/runs/{run_id}/stop", json={})
     assert response.status_code == 502
     assert _run_row(run_id)["status"] == "running"  # completed가 되지 않았다
-    assert _count(run_id) == 0
+    assert _count(run_id, "DB 서버") == 0
+    broken.clear()
     response = client.post(f"/api/runs/{run_id}/stop", json={})
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
@@ -321,3 +323,23 @@ def test_passwords_are_released_after_finish(env):
     client.post(f"/api/runs/{run_id}/stop", json={})
     assert run.targets["DB 서버"].collector is None
     assert app.state.runs.get(run_id) is None
+
+
+def test_postponed_failure_is_not_lost_when_another_write_succeeds(env, monkeypatch):
+    """실패 상태를 DB에 쓰지 못해 미뤄 둔 뒤 다른 항목의 쓰기가 성공해도, 미뤄 둔 상태와 이유가 남아야 한다."""
+    app, client, fakes, clock = env
+    project, ids = _project(client, [("DB 서버", "linux")])
+    run_id = _start(client, project, [ids["DB 서버"]])
+    run = app.state.runs.get(run_id)
+    real_update = run_store.update_target
+    with run._state:  # 감시 스레드가 끼어들지 못하게 한다
+        def refuse(*args, **kwargs):
+            raise sqlite3.OperationalError("disk full")
+
+        monkeypatch.setattr(run_store, "update_target", refuse)
+        run._fail(run.targets["DB 서버"], "시험 실패 이유")
+        monkeypatch.setattr(run_store, "update_target", real_update)
+        run._persist("DB 서버", missing_metrics=[])
+    with closing(connect()) as conn:
+        row = conn.execute("SELECT status, error FROM run_targets WHERE run_id = ? AND name = 'DB 서버'", (run_id,)).fetchone()
+    assert tuple(row) == ("failed", "시험 실패 이유")
