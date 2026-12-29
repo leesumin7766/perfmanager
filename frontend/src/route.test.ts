@@ -31,6 +31,10 @@ describe('주소 해석', () => {
 describe('주소 만들기', () => {
   it('비교 주소는 빈 번호를 뺀다', () => {
     expect(routeHref({ name: 'compare', id: 2, base: 1, other: null })).toBe('#/projects/2/compare?base=1')
+    const graphs = '#/projects/2/compare?base=1&other=5&view=graphs'
+    expect(routeHref({ name: 'compare', id: 2, base: 1, other: 5, view: 'graphs' })).toBe(graphs)
+    expect(parseRoute(graphs)).toEqual({ name: 'compare', id: 2, base: 1, other: 5, view: 'graphs' })
+    expect(parseRoute('#/projects/2/compare?base=1&other=5&view=x')).toEqual({ name: 'compare', id: 2, base: 1, other: 5 })
   })
   it('다시 읽으면 같은 경로', () => {
     const href = routeHref({ name: 'project', id: 7 })

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { api, type Device, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { CompareGraphs, type CompareSideData, type GraphKey } from '../components/CompareGraphs'
 import { CompareTable } from '../components/CompareTable'
@@ -11,6 +11,8 @@ import { routeHref } from '../route'
 import { compareGraphKeys, compareScope } from '../load'
 import { compareProblem, compareRows, hasMixedMemory, orderTargets, type CompareSide } from '../series'
 import { measuredTargets, notStartedLabel } from '../runTargets'
+import { rowsForStat, type CompareStat, type CompareView } from '../resultRules'
+import { Alert, Badge, Icon, Segmented, Skeleton, Tabs } from '../components/ui'
 
 type Loaded =
   | { problem: string }
@@ -18,6 +20,17 @@ type Loaded =
 
 const KIND_NAME: Record<string, string> = { windows: 'Windows', linux: 'Linux', self: 'perfmanager' }
 const PICK_HINT = '비교할 측정 두 개를 찾을 수 없습니다. 프로젝트 화면의 측정 목록에서 끝난 측정 두 개를 고른 뒤 비교를 누르세요.'
+
+// 측정 상태의 색. 글자는 statusLabel이 쓴다(색만으로 알리지 않는다).
+function runTone(status: string): 'ok' | 'bad' | 'busy' | undefined {
+  if (status === 'completed') {
+    return 'ok'
+  }
+  if (status === 'failed') {
+    return 'bad'
+  }
+  return status === 'running' ? 'busy' : undefined
+}
 
 function seconds(text: string | null): number | null {
   const moment = text ? parseLocalTime(text) : null
@@ -54,10 +67,11 @@ function CompareCrumbs({ id }: { id: number }) {
   )
 }
 
-export function ComparePage({ id, base, other }: { id: number; base: number | null; other: number | null }) {
+export function ComparePage({ id, base, other, view }: { id: number; base: number | null; other: number | null; view: CompareView | null }) {
   useEffect(() => {
     document.title = '비교 - perfmanager'
   }, [])
+  const [stat, setStat] = useState<CompareStat>('avg')
   const loaded = useFetch<Loaded>(`compare:${id}:${base}:${other}`, async (signal) => {
     if (base === null || other === null) {
       return { problem: PICK_HINT }
@@ -84,7 +98,7 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
       <>
         <CompareCrumbs id={id} />
         <h1>측정 비교</h1>
-        <p>불러오는 중입니다.</p>
+        <Skeleton lines={5} />
       </>
     )
   }
@@ -104,9 +118,7 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
       <>
         <CompareCrumbs id={id} />
         <h1>측정 비교</h1>
-        <div className="warning">
-          <p>{data.problem}</p>
-        </div>
+        <Alert tone="warn" title={data.problem} />
       </>
     )
   }
@@ -184,72 +196,98 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
   if (scope.notice !== null) {
     notices.push(scope.notice)
   }
-  if (mixedMemory) {
-    notices.push('메모리는 Windows와 Linux의 계산 기준이 달라 직접 비교할 때 주의하세요.')
-  }
 
+  const tabs: { id: CompareView; label: string }[] = [
+    ...(hasDeviceTargets ? [{ id: 'stats' as const, label: '통계' }] : []),
+    ...(scope.loadTable ? [{ id: 'requests' as const, label: '요청' }] : []),
+    { id: 'graphs' as const, label: '그래프' },
+  ]
+  const current: CompareView = view !== null && tabs.some((item) => item.id === view) ? view : tabs[0].id
+  // 장비가 시작하지 못해 값이 없는 측정은 알린다(비교하지 않는다)
+  const skippedNotes = [data.base, data.other].flatMap((run) => {
+    const skipped = run.targets.filter((target) => notStartedLabel(target) !== null)
+    return skipped.length === 0 ? [] : [`${run.name}: ${skipped.map((target) => `${target.name}(${notStartedLabel(target)})`).join(', ')}. 값이 없어 비교하지 않습니다.`]
+  })
+  const warnings = [...skippedNotes, ...notices]
   return (
     <>
       <CompareCrumbs id={id} />
-      <h1>측정 비교</h1>
-      <section className="section">
-        <p>
-          기준: <strong>{data.base.name}</strong> · 시작 {dashIfEmpty(data.base.started_at)} ·{' '}
-          {statusLabel(data.base.status)} · 걸린 시간 {formatDuration(durationSeconds(data.base))}
-        </p>
-        <p>
-          비교: <strong>{data.other.name}</strong> · 시작 {dashIfEmpty(data.other.started_at)} ·{' '}
-          {statusLabel(data.other.status)} · 걸린 시간 {formatDuration(durationSeconds(data.other))}
-        </p>
-        <p>
-          <a href={routeHref({ name: 'compare', id, base: data.other.id, other: data.base.id })}>서로 바꾸기</a>
-        </p>
-        {[data.base, data.other].map((run) => {
-          const skipped = run.targets.filter((target) => notStartedLabel(target) !== null)
-          return skipped.length === 0 ? null : (
-            <p key={`skip-${run.id}`} className="note">
-              {run.name}: {skipped.map((target) => `${target.name}(${notStartedLabel(target)})`).join(', ')}. 값이 없어 비교하지 않습니다.
-            </p>
-          )
-        })}
-        {notices.map((notice) => (
-          <div key={notice} className="notice">
-            {notice}
+      <div className="page-head">
+        <div className="page-title">
+          <h1>측정 비교</h1>
+        </div>
+      </div>
+      <div className="versus">
+        <div className="card card-pad side">
+          <div className="cell-sub">기준</div>
+          <div className="cell-main">{data.base.name}</div>
+          <div className="cell-sub">
+            시작 {dashIfEmpty(data.base.started_at)} · <Badge tone={runTone(data.base.status)}>{statusLabel(data.base.status)}</Badge> · 걸린 시간{' '}
+            {formatDuration(durationSeconds(data.base))}
           </div>
-        ))}
-      </section>
-      {scope.loadTable && (
-        <section className="section">
-          <h2>부하 결과 비교</h2>
+        </div>
+        <a className="button" href={routeHref({ name: 'compare', id, base: data.other.id, other: data.base.id, view: current })}>
+          <Icon name="swap" />
+          바꾸기
+        </a>
+        <div className="card card-pad side">
+          <div className="cell-sub">비교</div>
+          <div className="cell-main">{data.other.name}</div>
+          <div className="cell-sub">
+            시작 {dashIfEmpty(data.other.started_at)} · <Badge tone={runTone(data.other.status)}>{statusLabel(data.other.status)}</Badge> · 걸린 시간{' '}
+            {formatDuration(durationSeconds(data.other))}
+          </div>
+        </div>
+      </div>
+      {warnings.length > 0 && (
+        <Alert tone="warn" title="비교할 때 확인하세요">
+          <ul>
+            {warnings.map((notice) => (
+              <li key={notice}>{notice}</li>
+            ))}
+          </ul>
+        </Alert>
+      )}
+      <Tabs<CompareView>
+        label="비교 보기"
+        value={current}
+        onChange={(next) => {
+          window.location.hash = routeHref({ name: 'compare', id, base, other, view: next })
+        }}
+        tabs={tabs.map((item) => ({ id: item.id, label: item.label }))}
+      />
+      {current === 'stats' && (
+        <div role="tabpanel" id="panel-stats" aria-labelledby="tab-stats" className="tab-panel">
+          <Segmented<CompareStat>
+            label="통계 고르기"
+            value={stat}
+            options={[
+              { value: 'avg', label: '평균' },
+              { value: 'max', label: '최대' },
+              { value: 'p95', label: '95백분위' },
+            ]}
+            onChange={setStat}
+          />
+          <CompareTable rows={rowsForStat(rows, stat)} mixedMemory={mixedMemory} />
+        </div>
+      )}
+      {current === 'requests' && (
+        <div role="tabpanel" id="panel-requests" aria-labelledby="tab-requests" className="tab-panel">
           <LoadCompareSection
             base={data.base.job_result ?? null}
             other={data.other.job_result ?? null}
             baseMixed={baseMixed}
             otherMixed={otherMixed}
           />
-          <p className="note">
-            차이는 비교 − 기준입니다. 증감률은 기준에 대한 비율이며, 기준이 0이면 -입니다. 같은 이름의 요청끼리 비교하고, 한쪽에만 있는
-            요청은 그쪽을 -로 둡니다.
-          </p>
-        </section>
-      )}
-      {hasDeviceTargets ? (
-        <section className="section">
-          <h2>통계 비교</h2>
-          <CompareTable rows={rows} />
-          <p className="note">차이는 비교 − 기준입니다. 증감률은 기준에 대한 비율이며, 기준이 0이면 -입니다.</p>
-        </section>
-      ) : (
-        <section className="section">
-          <p className="note">두 측정 모두 장비가 없어 장비 통계 비교는 없습니다.</p>
-        </section>
-      )}
-      <section className="section">
-        <h2>그래프</h2>
-        <div className="graph-grid">
-          <CompareGraphs base={baseSide} other={otherSide} keys={keys} range={range} />
         </div>
-      </section>
+      )}
+      {current === 'graphs' && (
+        <div role="tabpanel" id="panel-graphs" aria-labelledby="tab-graphs" className="tab-panel">
+          <div className="graph-grid">
+            <CompareGraphs base={baseSide} other={otherSide} keys={keys} range={range} />
+          </div>
+        </div>
+      )}
     </>
   )
 }

@@ -17,10 +17,10 @@ export default function App() {
       page = <ProjectPage key={route.id} id={route.id} tab={route.tab} />
       break
     case 'run':
-      page = <RunPage key={route.id} id={route.id} />
+      page = <RunPage key={route.id} id={route.id} view={route.view ?? null} />
       break
     case 'compare':
-      page = <ComparePage id={route.id} base={route.base} other={route.other} />
+      page = <ComparePage id={route.id} base={route.base} other={route.other} view={route.view ?? null} />
       break
     default:
       page = <NotFoundPage />

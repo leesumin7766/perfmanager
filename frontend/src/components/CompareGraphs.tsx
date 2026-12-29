@@ -1,5 +1,6 @@
 import { api, type RunInfo, type RunStats } from '../api'
 import { LineChart } from './Chart'
+import { Skeleton, Tip } from './ui'
 import { ErrorText } from './common'
 import { metricLabel, parseLocalTime, targetLabel } from '../format'
 import { useFetch, type FetchState } from '../hooks'
@@ -99,12 +100,11 @@ function CompareGraph({
   ].filter((text) => text !== null).join(', ')
 
   return (
-    <section className="section">
+    <section className="card card-pad">
       <h2>
-        {metricLabel(metric)} · {label}
+        {metricLabel(metric)} · {label} {metric.startsWith('net_') && <Tip label={metricLabel(metric)}>Linux는 측정하지 않습니다.</Tip>}
       </h2>
-      {metric.startsWith('net_') && <p className="note">Linux는 측정하지 않습니다.</p>}
-      {graph.loading && <p>그래프 데이터를 불러오는 중입니다.</p>}
+      {graph.loading && <Skeleton lines={4} />}
       {!graph.loading && graph.data === null && (
         <>
           <ErrorText message={graph.error} />
@@ -122,9 +122,9 @@ function CompareGraph({
           xMode="elapsed"
         />
       )}
-      {!base && <p className="note">{labels[0]}: 값 없음</p>}
-      {!other && <p className="note">{labels[1]}: 값 없음</p>}
-      {base && other && <p className="note">측정 공백: {gapText}</p>}
+      {!base && <p className="muted">{labels[0]}: 값 없음</p>}
+      {!other && <p className="muted">{labels[1]}: 값 없음</p>}
+      {base && other && base.gaps.length + other.gaps.length > 0 && <p className="muted">측정 공백: {gapText}</p>}
     </section>
   )
 }

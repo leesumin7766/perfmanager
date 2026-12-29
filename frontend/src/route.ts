@@ -1,3 +1,4 @@
+import { compareViewOf, runViewOf, type CompareView, type RunView } from './resultRules'
 // 주소는 #/... 형식이다. 새로 고침과 뒤로 가기가 되도록 상태를 주소에 둔다.
 
 // 프로젝트 화면의 탭. 주소의 ?tab= 값이다. 없으면 맵 탭이다(측정 탭은 ?tab=runs).
@@ -7,8 +8,8 @@ export const PROJECT_TABS: ProjectTab[] = ['map', 'runs', 'devices', 'llm']
 export type Route =
   | { name: 'home' }
   | { name: 'project'; id: number; tab?: ProjectTab }
-  | { name: 'run'; id: number }
-  | { name: 'compare'; id: number; base: number | null; other: number | null }
+  | { name: 'run'; id: number; view?: RunView }
+  | { name: 'compare'; id: number; base: number | null; other: number | null; view?: CompareView }
   | { name: 'notFound' }
 
 function positiveInt(text: string | null | undefined): number | null {
@@ -39,11 +40,17 @@ export function parseRoute(hash: string): Route {
       return { name: 'notFound' }
     }
     const query = new URLSearchParams(queryPart)
-    return { name: 'compare', id, base: positiveInt(query.get('base')), other: positiveInt(query.get('other')) }
+    const view = compareViewOf(query.get('view'))
+    const route = { name: 'compare' as const, id, base: positiveInt(query.get('base')), other: positiveInt(query.get('other')) }
+    return view === null ? route : { ...route, view }
   }
   if (segments[0] === 'runs' && segments.length === 2) {
     const id = positiveInt(segments[1])
-    return id === null ? { name: 'notFound' } : { name: 'run', id }
+    if (id === null) {
+      return { name: 'notFound' }
+    }
+    const view = runViewOf(new URLSearchParams(queryPart).get('view'))
+    return view === null ? { name: 'run', id } : { name: 'run', id, view }
   }
   return { name: 'notFound' }
 }
@@ -59,7 +66,7 @@ export function routeHref(route: Route): string {
     case 'project':
       return route.tab ? `#/projects/${route.id}?tab=${route.tab}` : `#/projects/${route.id}`
     case 'run':
-      return `#/runs/${route.id}`
+      return route.view ? `#/runs/${route.id}?view=${route.view}` : `#/runs/${route.id}`
     case 'compare': {
       const query = new URLSearchParams()
       if (route.base !== null) {
@@ -67,6 +74,9 @@ export function routeHref(route: Route): string {
       }
       if (route.other !== null) {
         query.set('other', String(route.other))
+      }
+      if (route.view) {
+        query.set('view', route.view)
       }
       const text = query.toString()
       return `#/projects/${route.id}/compare${text ? `?${text}` : ''}`

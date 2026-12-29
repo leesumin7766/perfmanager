@@ -1,39 +1,45 @@
 import type { CompareRow } from '../series'
+import { deltaMark } from '../resultRules'
 import { formatDiff, formatMetricValue, formatPercentChange, metricLabel, targetLabel } from '../format'
-
-const STAT_LABEL: Record<string, string> = { avg: '평균', max: '최대', p95: '95백분위' }
+import { Tip } from './ui'
 
 // 비교 표. 값은 서버 통계를 그대로 쓰고 차이와 증감률만 계산한다. 색으로 좋고 나쁨을 나누지 않는다.
 // 한쪽에 없는 장비나 지표는 그쪽을 "-"로 쓴다.
-export function CompareTable({ rows }: { rows: CompareRow[] }) {
+export function CompareTable({ rows, mixedMemory }: { rows: CompareRow[]; mixedMemory: boolean }) {
   return (
-    <div className="table-wrap section-gap">
+    <div className="card">
+    <div className="table-wrap">
       <table>
         <thead>
           <tr>
             <th scope="col">장비</th>
-            <th scope="col">지표</th>
-            <th scope="col">통계</th>
+            <th scope="col">
+              지표 {mixedMemory && <Tip label="메모리 기준">Windows와 Linux는 메모리를 세는 기준이 달라 그대로 견주기 어렵습니다.</Tip>}
+            </th>
             <th scope="col" className="num">기준</th>
             <th scope="col" className="num">비교</th>
-            <th scope="col" className="num">차이 (비교 − 기준)</th>
+            <th scope="col" className="num">
+              차이 <Tip label="차이">비교에서 기준을 뺀 값입니다.</Tip>
+            </th>
             <th scope="col" className="num">증감률</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
+          {rows.map((row, index) => (
             <tr key={`${row.kind}:${row.name}:${row.metric}:${row.stat}`}>
-              <td>{targetLabel(row)}</td>
+              <td>{rows[index - 1]?.name === row.name && rows[index - 1]?.kind === row.kind ? <span className="sr-only">{targetLabel(row)}</span> : targetLabel(row)}</td>
               <td>{metricLabel(row.metric)}</td>
-              <td>{STAT_LABEL[row.stat]}</td>
               <td className="num">{formatMetricValue(row.metric, row.base)}</td>
               <td className="num">{formatMetricValue(row.metric, row.other)}</td>
               <td className="num">{formatDiff(row.metric, row.diff)}</td>
-              <td className="num">{formatPercentChange(row.percent)}</td>
+              <td className="num">
+                {deltaMark(row.percent)} {formatPercentChange(row.percent)}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
     </div>
   )
 }

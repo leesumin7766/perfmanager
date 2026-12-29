@@ -3,6 +3,7 @@ import { formatMetricValue, formatSeconds } from '../format'
 import { bestCells, comparisonRows, type ComparisonRow, type TargetState } from '../llm'
 import type { FetchState } from '../hooks'
 import { ErrorText } from './common'
+import { Skeleton, Tip } from './ui'
 import { LlmAnswerViewer } from './LlmAnswerViewer'
 
 type CellKey = Exclude<keyof ComparisonRow, 'name' | 'completed' | 'total'>
@@ -36,11 +37,11 @@ export function LlmResult({
   targets: Record<string, TargetState>
 }) {
   if (answers.loading || stats.loading) {
-    return <p>LLM 결과를 불러오는 중입니다.</p>
+    return <Skeleton lines={4} />
   }
   if (answers.data === null) {
     return (
-      <section className="section">
+      <section className="card card-pad">
         <h2>LLM 응답 비교</h2>
         <ErrorText message={answers.error} />
         <button type="button" onClick={answers.retry}>
@@ -49,15 +50,10 @@ export function LlmResult({
       </section>
     )
   }
-  const total = prompts.length * repeat * models.length
   const rows = stats.data ? comparisonRows(models, stats.data.targets, answers.data, prompts.length * repeat) : null
   const best = rows ? bestCells(rows) : null
   return (
-    <section className="section">
-      <h2>LLM 응답 비교</h2>
-      <p>
-        완료 {answers.data.filter((item) => item.status === 'completed').length} / 전체 {total}
-      </p>
+    <section className="stack">
       {stats.data === null && (
         <>
           <ErrorText message={stats.error} />
@@ -68,7 +64,8 @@ export function LlmResult({
       )}
       {rows && best && (
         <>
-          <div className="table-wrap section-gap">
+          <div className="card">
+          <div className="table-wrap">
             <table className="llm-table">
               <thead>
                 <tr>
@@ -77,6 +74,12 @@ export function LlmResult({
                   {COLUMNS.map((column) => (
                     <th key={column.key} scope="col" className="num">
                       {column.title}
+                      {column.key === 'loadMax' && ollama && (
+                        <>
+                          {' '}
+                          <Tip label="모델 불러오기">첫 요청에는 모델을 불러오는 시간이 들어갈 수 있습니다.</Tip>
+                        </>
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -93,7 +96,13 @@ export function LlmResult({
                       const isBest = best[column.key][index] && models.length > 1
                       return (
                         <td key={column.key} className={`num${isBest ? ' best' : ''}`}>
-                          {isBest ? <strong>{column.format(value)} (가장 빠름)</strong> : column.format(value)}
+                          {isBest ? (
+                            <>
+                              <strong>{column.format(value)}</strong> <span className="best-mark">최고</span>
+                            </>
+                          ) : (
+                            column.format(value)
+                          )}
                         </td>
                       )
                     })}
@@ -102,7 +111,7 @@ export function LlmResult({
               </tbody>
             </table>
           </div>
-          {ollama && <p className="note">첫 요청에는 모델을 불러오는 시간이 들어갈 수 있습니다.</p>}
+          </div>
         </>
       )}
       <LlmAnswerViewer answers={answers.data} models={models} prompts={prompts} repeat={repeat} running={false} targets={targets} />

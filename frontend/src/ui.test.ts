@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LoadResult, RunStats } from './api'
-import { deviceSummaryItems, llmSummaryItems, loadSummaryItems, nextTabIndex, targetSummary } from './ui'
+import { deviceSummaryItems, llmSummaryItems, loadSummaryItems, nextTabIndex } from './ui'
 
 describe('탭 키보드 조작', () => {
   it('오른쪽과 왼쪽 화살표는 한 칸씩 옮기고 끝에서 돈다', () => {
@@ -17,27 +17,6 @@ describe('탭 키보드 조작', () => {
   })
 })
 
-describe('장비 상태 표를 접는 조건', () => {
-  const ok = { kind: 'windows', status: 'completed', error: null, missing_metrics: [] }
-  it('모두 완료이고 오류와 빠진 항목이 없으면 접는다. 장비 수를 한 줄에 쓴다', () => {
-    const summary = targetSummary([ok, { ...ok, kind: 'linux' }, { ...ok, kind: 'self', error: null }])
-    expect(summary).toEqual({ collapsed: true, text: '장비 2대 모두 정상' })
-  })
-  it('오류가 하나라도 있으면 펼친다', () => {
-    expect(targetSummary([ok, { ...ok, error: '수집이 실패했습니다.' }]).collapsed).toBe(false)
-  })
-  it('빠진 항목이 있거나 실행 중이면 펼친다', () => {
-    expect(targetSummary([{ ...ok, missing_metrics: ['disk'] }]).collapsed).toBe(false)
-    expect(targetSummary([{ ...ok, status: 'running' }]).collapsed).toBe(false)
-  })
-  it('장비가 없으면 측정 대상 수로 쓴다. 대상이 없으면 펼친다', () => {
-    expect(targetSummary([{ kind: 'llm', status: 'completed', error: null, missing_metrics: [] }]).text).toBe(
-      '측정 대상 1개 모두 정상',
-    )
-    expect(targetSummary([])).toEqual({ collapsed: false, text: '' })
-  })
-})
-
 describe('요약 숫자 고르기', () => {
   it('장비마다 CPU와 메모리의 평균과 최대를 고른다. 값이 없는 지표는 뺀다', () => {
     const items = deviceSummaryItems([
@@ -45,10 +24,8 @@ describe('요약 숫자 고르기', () => {
       { name: '서버', metrics: { mem_percent: { count: 2, avg: 50, max: 60, p95: 58 } } },
     ])
     expect(items).toEqual([
-      { label: 'PC CPU 평균', value: '37.5%' },
-      { label: 'PC CPU 최대', value: '71.3%' },
-      { label: '서버 메모리 평균', value: '50.0%' },
-      { label: '서버 메모리 최대', value: '60.0%' },
+      { label: 'PC CPU 평균', value: '37.5%', sub: '최대 71.3%' },
+      { label: '서버 메모리 평균', value: '50.0%', sub: '최대 60.0%' },
     ])
   })
 
@@ -65,7 +42,7 @@ describe('요약 숫자 고르기', () => {
       { label: '요청 수', value: '1,234' },
       { label: '초당 요청 수', value: '-' },
       { label: '95백분위 응답 시간(ms)', value: '33.3' },
-      { label: '실패율', value: '0.4%' },
+      { label: '실패율', value: '0.4%', bad: true },
     ])
     expect(loadSummaryItems(null)).toEqual([])
   })

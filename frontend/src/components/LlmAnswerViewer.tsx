@@ -2,6 +2,8 @@ import { useId, useState } from 'react'
 import type { LlmAnswer } from '../api'
 import { formatMetricValue, formatSeconds } from '../format'
 import { answerNote, answerStatusText, groupAnswers, missingAnswerText, type TargetState } from '../llm'
+import { Badge, Icon } from './ui'
+import { stepIndex } from '../resultRules'
 
 // 답변 보기: 질문을 하나씩 고르고(이전, 다음), 반복을 고른다. 모델의 답변을 나란히 둔다.
 // 답변은 받은 글 그대로 글자로 보여 준다(HTML로 해석하지 않는다). 긴 답변은 정해진 높이에서 스크롤한다.
@@ -32,16 +34,16 @@ export function LlmAnswerViewer({
   }
 
   return (
-    <section className="llm-answers section-gap">
-      <div className="answer-nav">
-        <button type="button" onClick={() => setPromptIndex((value) => Math.max(1, value - 1))} disabled={promptIndex <= 1}>
-          이전 질문
+    <section className="stack">
+      <div className="row">
+        <button type="button" className="icon-only" aria-label="이전 질문" onClick={() => setPromptIndex((value) => stepIndex(value, total, -1))} disabled={promptIndex <= 1}>
+          <Icon name="arrow-left" />
         </button>
         <span>
-          질문 {promptIndex}/{total}
+          질문 {promptIndex} / {total}
         </span>
-        <button type="button" onClick={() => setPromptIndex((value) => Math.min(total, value + 1))} disabled={promptIndex >= total}>
-          다음 질문
+        <button type="button" className="icon-only" aria-label="다음 질문" onClick={() => setPromptIndex((value) => stepIndex(value, total, 1))} disabled={promptIndex >= total}>
+          <Icon name="arrow-right" />
         </button>
         {repeat > 1 && (
           <>
@@ -74,7 +76,7 @@ function AnswerCard({ name, answer, missing }: { name: string; answer: LlmAnswer
     return (
       <article className="answer-card">
         <h3>{name}</h3>
-        <p className="note">{missing}</p>
+        <p className="muted">{missing}</p>
       </article>
     )
   }
@@ -82,10 +84,9 @@ function AnswerCard({ name, answer, missing }: { name: string; answer: LlmAnswer
   const metrics = answer.metrics ?? {}
   return (
     <article className="answer-card">
-      <h3>{name}</h3>
-      <p>
-        <span className={`status status-${answer.status}`}>{answerStatusText(answer)}</span>
-      </p>
+      <h3>
+        {name} <Badge tone={answer.status === 'completed' ? 'ok' : answer.status === 'failed' ? 'bad' : undefined}>{answerStatusText(answer)}</Badge>
+      </h3>
       {answer.status === 'completed' && (
         <ul className="answer-metrics">
           <li>첫 글자까지 {formatSeconds(metrics.llm_first_token_sec)}</li>
@@ -94,7 +95,7 @@ function AnswerCard({ name, answer, missing }: { name: string; answer: LlmAnswer
           <li>출력 토큰 {metrics.llm_output_tokens === undefined ? '-' : formatMetricValue('llm_output_tokens', metrics.llm_output_tokens)}</li>
         </ul>
       )}
-      {note !== null && <p className="note">{note}</p>}
+      {note !== null && <p className="muted">{note}</p>}
       <div className="answer-scroll" role="region" aria-label={`${name}의 답변`} tabIndex={0}>
         <pre className="answer-text">{answer.text ?? ''}</pre>
       </div>

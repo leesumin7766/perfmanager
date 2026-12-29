@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { api, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { LineChart, type ChartLine } from './Chart'
 import { ErrorText } from './common'
+import { Alert, Skeleton, Tip } from './ui'
 import { metricLabel, parseLocalTime } from '../format'
 import { useFetch, type FetchState } from '../hooks'
 import {
@@ -55,7 +56,7 @@ function LoadMetricGraph({
   })
   const data = useMemo(() => (graph.data ? padToRange(graph.data.data, range) : null), [graph.data, range])
   if (graph.loading) {
-    return <p>그래프 데이터를 불러오는 중입니다.</p>
+    return <Skeleton lines={4} />
   }
   if (graph.data === null || data === null) {
     return (
@@ -108,7 +109,7 @@ function DeviceMetricGraph({
   })
   const data = useMemo(() => (graph.data ? padToRange(graph.data.data, range) : null), [graph.data, range])
   if (graph.loading) {
-    return <p>그래프 데이터를 불러오는 중입니다.</p>
+    return <Skeleton lines={4} />
   }
   if (graph.data === null || data === null) {
     return (
@@ -184,54 +185,52 @@ export function LoadOverlay({
     setter(list.includes(metric) ? list.filter((item) => item !== metric) : [...list, metric])
 
   if (stats.loading) {
-    return <p>그래프를 준비하는 중입니다.</p>
+    return <Skeleton lines={4} />
   }
   if (!plan.showLoad && !plan.showDevices) {
     return null // 그릴 값이 없다
   }
 
   return (
-    <section className="section">
-      <h2>{plan.title}</h2>
-      <p className="note">
-        부하 그래프의 통계는 "초마다 구한 값"입니다. 전체 요청의 95백분위는 위의 결과 표를 보세요. 끌어서 확대, 두 번 눌러 되돌리기
-        (모든 그래프가 함께 움직이고 같은 시각을 가리킵니다).
-      </p>
-      <div className="form-grid">
+    <section className="stack">
+      <h2>
+        {plan.title}{' '}
+        <Tip label={plan.title}>초마다 구한 값입니다. 그래프를 끌면 확대되고 모두 함께 움직입니다.</Tip>
+      </h2>
+      <div className="stack chip-rows">
         {plan.showLoad && (
-          <>
-            <span>부하 지표</span>
-            <fieldset className="device-picks">
-              <legend className="sr-only">그릴 부하 지표</legend>
-              {LOAD_GRAPH_METRICS.filter((item) => plan.loadPicks.includes(item.metric)).map(({ metric, label }) => (
-                <label key={metric} className="check">
-                  <input type="checkbox" checked={loadPicks.includes(metric)} onChange={() => toggle(loadPicks, (next) => setLoadChoice(next), metric)} />{' '}
-                  {label}
-                </label>
-              ))}
-            </fieldset>
-          </>
+          <div className="chips" role="group" aria-label="부하 지표">
+            {LOAD_GRAPH_METRICS.filter((item) => plan.loadPicks.includes(item.metric)).map(({ metric, label }) => (
+              <label key={metric} className="chip">
+                <input type="checkbox" checked={loadPicks.includes(metric)} onChange={() => toggle(loadPicks, (next) => setLoadChoice(next), metric)} />
+                {label}
+              </label>
+            ))}
+          </div>
         )}
         {plan.showDevices && (
-          <>
-            <span>장비 지표</span>
-            <fieldset className="device-picks">
-              <legend className="sr-only">그릴 장비 지표</legend>
-              {plan.devicePicks.map((metric) => (
-                <label key={metric} className="check">
-                  <input type="checkbox" checked={devicePicks.includes(metric)} onChange={() => toggle(devicePicks, (next) => setDeviceChoice(next), metric)} />{' '}
-                  {metricLabel(metric)}
-                </label>
-              ))}
-            </fieldset>
-          </>
+          <div className="chips" role="group" aria-label="장비 지표">
+            {plan.devicePicks.map((metric) => (
+              <label key={metric} className="chip">
+                <input type="checkbox" checked={devicePicks.includes(metric)} onChange={() => toggle(devicePicks, (next) => setDeviceChoice(next), metric)} />
+                {metricLabel(metric)}
+              </label>
+            ))}
+          </div>
+        )}
+        {zoom !== null && (
+          <div>
+            <button type="button" onClick={() => setZoom(null)}>
+              전체 보기
+            </button>
+          </div>
         )}
       </div>
 
-      {measured === undefined && <p className="note">측정 시각이 없어 그래프를 그리지 않습니다.</p>}
+      {measured === undefined && <Alert tone="warn" title="측정 시각이 없어 그래프를 그리지 않습니다." />}
       {measured !== undefined && plan.showLoad && loadTarget !== undefined &&
         LOAD_GRAPH_METRICS.filter(({ metric }) => loadPicks.includes(metric)).map(({ metric, label, percent }) => (
-          <div key={metric} className="section-gap">
+          <div key={metric} className="card card-pad">
             <h3>{label}</h3>
             <LoadMetricGraph
               runId={info.id}
@@ -258,7 +257,7 @@ export function LoadOverlay({
             return null
           }
           return (
-            <div key={metric} className="section-gap">
+            <div key={metric} className="card card-pad">
               <h3>{metricLabel(metric)}</h3>
               <DeviceMetricGraph
                 runId={info.id}

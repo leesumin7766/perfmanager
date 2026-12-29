@@ -1,6 +1,7 @@
 import { api, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { LineChart, type BandLegendItem } from './Chart'
 import { ErrorText } from './common'
+import { Alert, Skeleton, Tip } from './ui'
 import { metricLabel, parseLocalTime } from '../format'
 import { useFetch, type FetchState } from '../hooks'
 import { buildGraphData, hasMixedMemory, lineStyle, WINDOWS_METRICS, type Band, type Gap, type GraphData, type GraphInput } from '../series'
@@ -41,7 +42,7 @@ function MetricGraph({
     return buildGraphData(inputs)
   })
   if (graph.loading) {
-    return <p>그래프 데이터를 불러오는 중입니다.</p>
+    return <Skeleton lines={4} />
   }
   if (graph.data === null) {
     return (
@@ -81,10 +82,20 @@ export function ResultGraphs({
   models?: string[]
 }) {
   if (stats.loading) {
-    return <p>그래프를 준비하는 중입니다.</p>
+    return <Skeleton lines={4} />
   }
   if (stats.data === null) {
-    return <p>통계를 읽지 못해 그래프를 그리지 않았습니다. 통계의 다시 읽기를 누르세요.</p>
+    return (
+      <Alert
+        tone="bad"
+        title={stats.error ?? '통계를 읽지 못해 그래프를 그리지 않았습니다.'}
+        actions={
+          <button type="button" onClick={stats.retry}>
+            다시 읽기
+          </button>
+        }
+      />
+    )
   }
   const byName = new Map(stats.data.targets.map((target) => [target.name, target]))
   const started = seconds(info.started_at)
@@ -116,10 +127,12 @@ export function ResultGraphs({
           return null
         }
         return (
-          <section key={metric} className="section">
-            <h2>{metricLabel(metric)}</h2>
-            {metric.startsWith('net_') && <p className="note">Linux는 측정하지 않습니다.</p>}
-            {metric === 'mem_percent' && mixedMemory && <p className="note">메모리는 Windows와 Linux의 계산 기준이 달라 직접 비교할 때 주의하세요.</p>}
+          <section key={metric} className="card card-pad">
+            <h2>
+              {metricLabel(metric)}{' '}
+              {metric.startsWith('net_') && <Tip label={metricLabel(metric)}>Linux는 측정하지 않습니다.</Tip>}
+              {metric === 'mem_percent' && mixedMemory && <Tip label="메모리">Windows와 Linux는 메모리를 세는 기준이 달라 그대로 견주기 어렵습니다.</Tip>}
+            </h2>
             <MetricGraph
               runId={info.id}
               metric={metric}

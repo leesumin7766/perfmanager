@@ -3,21 +3,16 @@ import { ErrorText } from './common'
 import { formatDuration, formatMetricValue, metricLabel, targetLabel } from '../format'
 import { hasMixedMemory, metricsFor } from '../series'
 import type { FetchState } from '../hooks'
+import { Skeleton, Tip } from './ui'
 
 // 통계 표와 측정 공백 표. 값은 서버 통계를 그대로 쓰고 여기서 다시 계산하지 않는다.
 export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: FetchState<RunStats> }) {
   if (stats.loading) {
-    return (
-      <section className="section">
-        <h2>통계</h2>
-        <p>통계를 불러오는 중입니다.</p>
-      </section>
-    )
+    return <Skeleton lines={4} />
   }
   if (stats.data === null) {
     return (
-      <section className="section">
-        <h2>통계</h2>
+      <section className="stack">
         <ErrorText message={stats.error} />
         <button type="button" onClick={stats.retry}>
           다시 읽기
@@ -26,7 +21,6 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
     )
   }
   const byName = new Map(stats.data.targets.map((target) => [target.name, target]))
-  const kinds = new Set(targets.map((target) => target.kind))
   const gapRows = targets.flatMap((target) => (byName.get(target.name)?.gaps ?? []).map((gap) => ({ target, gap })))
   const mixedMemory = hasMixedMemory(
     targets.map((target) => ({ kind: target.kind, hasMemory: byName.get(target.name)?.metrics['mem_percent'] !== undefined })),
@@ -34,14 +28,15 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
 
   return (
     <>
-      <section className="section">
-        <h2>통계</h2>
+      <section className="card">
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
                 <th scope="col">장비</th>
-                <th scope="col">지표</th>
+                <th scope="col">
+                  지표 {mixedMemory && <Tip label="메모리 기준">Windows와 Linux는 메모리를 세는 기준이 달라 그대로 견주기 어렵습니다.</Tip>}
+                </th>
                 <th scope="col" className="num">평균</th>
                 <th scope="col" className="num">최대</th>
                 <th scope="col" className="num">95백분위</th>
@@ -50,11 +45,19 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
             </thead>
             <tbody>
               {targets.flatMap((target) =>
-                metricsFor(target.kind).map((metric) => {
+                metricsFor(target.kind).map((metric, index) => {
                   const summary = byName.get(target.name)?.metrics[metric]
                   return (
                     <tr key={`${target.name}:${metric}`}>
-                      <td>{targetLabel(target)}</td>
+                      <td>
+                        {index === 0 ? targetLabel(target) : <span className="sr-only">{targetLabel(target)}</span>}
+                        {index === 0 && target.kind === 'self' && (
+                          <>
+                            {' '}
+                            <Tip label="perfmanager 자체 사용량">perfmanager 프로세스만 센 값입니다. typeperf는 넣지 않습니다.</Tip>
+                          </>
+                        )}
+                      </td>
                       <td>{metricLabel(metric)}</td>
                       <td className="num">{formatMetricValue(metric, summary?.avg)}</td>
                       <td className="num">{formatMetricValue(metric, summary?.max)}</td>
@@ -67,17 +70,12 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
             </tbody>
           </table>
         </div>
-        {kinds.has('self') && (
-          <p className="note">perfmanager 자체 사용량은 perfmanager 프로세스만 센 값입니다. typeperf의 사용량은 포함하지 않습니다.</p>
-        )}
-        {mixedMemory && <p className="note">메모리는 Windows와 Linux의 계산 기준이 달라 직접 비교할 때 주의하세요.</p>}
       </section>
 
-      <section className="section">
-        <h2>측정 공백</h2>
-        {gapRows.length === 0 ? (
-          <p>측정 공백 없음</p>
-        ) : (
+      {gapRows.length > 0 && (
+        <section className="stack">
+          <h2>측정 공백</h2>
+          <div className="card">
           <div className="table-wrap">
             <table>
               <thead>
@@ -100,8 +98,9 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
               </tbody>
             </table>
           </div>
-        )}
-      </section>
+          </div>
+        </section>
+      )}
     </>
   )
 }

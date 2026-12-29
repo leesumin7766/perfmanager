@@ -350,7 +350,14 @@ details.more > :not(summary) { margin-top: var(--space-3); }
 .kpi dt { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .kpi dd { margin: 2px 0 0; font-size: 22px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.3; white-space: nowrap; }
 .kpi dd small { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
-.kpi .sub { font-size: 12.5px; color: var(--muted); }
+.kpis.many { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kpi dd.sub { font-size: 12.5px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.tab-panel > .segmented { justify-self: start; }
+.run-notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); margin-top: var(--space-4); }
+.chip-rows { gap: var(--space-2); }
+.best-mark { padding: 0 6px; border-radius: 999px; background: var(--ok-soft); font-size: 11.5px; font-weight: 600; }
+.bad-text { color: var(--bad); font-weight: 600; }
+tr.total > td { background: var(--subtle); }
 .kpi.bad dd { color: var(--bad); }
 .kpi-group { grid-column: 1 / -1; }
 
@@ -445,7 +452,9 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 /* ---- 비교 ---- */
 .versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: var(--space-3); }
 .versus .side { padding: var(--space-3) var(--space-4); }
-.versus > button { align-self: center; }
+.versus { margin-top: var(--space-4); }
+.versus > .button { align-self: center; }
+.versus + .alert { margin-top: var(--space-4); }
 .delta { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; }
 
 /* ---- 도움말 ---- */
@@ -479,10 +488,10 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
   .version { display: none; }
   .run-chip { max-width: 150px; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpis, .kpis.many { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi dd { font-size: 19px; }
   .versus { grid-template-columns: minmax(0, 1fr); }
-  .versus > button { justify-self: center; }
+  .versus > .button { justify-self: center; }
   .map-legend { position: static; max-width: none; padding: var(--space-2) var(--space-3); }
   dialog.sheet { width: 100vw; }
   .page-actions { width: 100%; }
