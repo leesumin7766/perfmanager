@@ -1,0 +1,15 @@
+timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,failureMessage,bytes,sentBytes,grpThreads,allThreads,URL,Latency,IdleTime,Connect
+1798551993922,33,GET /login,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
+1798551993958,42,POST /login,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
+1798551994000,30,GET /main,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
+1798551994030,18,GET /dash,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
+1798551993916,123,1명 1회,200,"Number of samples in transaction : 4, number of failing samples : 0",g 1-1,,true,,0,0,1,1,null,0,9,0
+1798551994049,11,A,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
+1798551994048,11,안쪽,200,"Number of samples in transaction : 1, number of failing samples : 0",g 1-1,,true,,0,0,1,1,null,0,1,0
+1798551994060,15,B,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
+1798551994048,26,바깥,200,"Number of samples in transaction : 3, number of failing samples : 0",g 1-1,,true,,0,0,1,1,null,0,1,0
+1798551994075,15,C,403,Forbidden,g 1-1,text,false,,0,0,1,1,null,0,0,0
+1798551994075,15,실패 묶음,,"Number of samples in transaction : 1, number of failing samples : 1",g 1-1,,false,,0,0,1,1,null,0,0,0
+1798551994090,30,부모 방식,200,"Number of samples in transaction : 2, number of failing samples : 0",g 1-1,,true,,0,0,1,1,null,0,0,0
+1798551994090,15,D,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
+1798551994105,15,E,200,OK,g 1-1,text,true,,0,0,1,1,null,0,0,0
