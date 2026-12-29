@@ -112,6 +112,7 @@ class WindowsRemoteCollector(StreamCollector):
         samples = self._parser.feed(_decode(line, self._info.oem))
         if self._parser.header_broken:
             self._restart = True
+            self._halt.set()  # 지금 도는 typeperf를 멈춰야 다시 실행한다
             return []
         return [Sample(self._pc_time(sample.time), self._name, sample.metric, sample.value) for sample in samples]
 

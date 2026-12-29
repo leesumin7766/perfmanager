@@ -226,9 +226,8 @@ class ScriptedSession:
     def follow(self, command, on_data, stop_event, raw=False, silence_sec=60.0):
         on_data(self.outputs[self.follows].encode())
         self.follows += 1
-        while self.outputs[self.follows - 1] is GOOD and not stop_event.is_set():
-            time.sleep(0.02)
-        return -1 if stop_event.is_set() else 0
+        assert stop_event.wait(20), "멈추라는 신호가 오지 않았다"  # 실제 typeperf처럼 멈출 때까지 끝나지 않는다
+        return -1
 
     def close(self):
         pass
