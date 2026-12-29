@@ -379,6 +379,7 @@ export type RunStats = {
 }
 
 export const api = {
+  version: () => request<{ version: string }>('GET', '/api/version'),
   health: () => request<{ status: string }>('GET', '/api/health'),
   activeRun: () => request<RunInfo | null>('GET', '/api/runs/active'),
   listRuns: (projectId: number) => request<RunSummary[]>('GET', `/api/projects/${projectId}/runs`),

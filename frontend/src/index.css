@@ -99,6 +99,17 @@ p {
   text-decoration: none;
 }
 
+.brand-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.version {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .active-run {
   margin: 0;
   font-size: 13px;

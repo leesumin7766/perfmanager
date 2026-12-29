@@ -39,6 +39,10 @@ export const TOPICS: Topic[] = [
         kind: 'p',
         text: '할 수 있는 일과 화면을 한눈에 보려면 {{flow|전체 사용 순서}}를 보세요.',
       },
+      {
+        kind: 'p',
+        text: '지금 쓰는 버전은 화면 왼쪽 위 perfmanager 이름 옆에 작게 나옵니다.',
+      },
     ],
   },
   {

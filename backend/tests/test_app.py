@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from perfmanager import main
 from perfmanager.config import db_path
 from perfmanager.db import connect
+from perfmanager.version import VERSION
 
 LINUX = {"name": "DB 서버", "kind": "linux", "host": "192.0.2.10", "username": "tester"}
 WINDOWS = {"name": "내 PC", "kind": "windows"}
@@ -29,6 +30,11 @@ def test_tables_and_data_survive_restart(client, project_id, temp_data_dir):
 def test_health(client):
     response = client.get("/api/health")
     assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
+def test_version_comes_from_version_py(client):
+    response = client.get("/api/version")
+    assert (response.status_code, response.json()) == (200, {"version": VERSION})
 
 
 def test_project_crud(client):

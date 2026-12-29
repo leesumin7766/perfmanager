@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type RunInfo } from '../api'
 import { formatDuration, parseLocalTime } from '../format'
-import { onRunChanged, useOnline, useRoute } from '../hooks'
+import { onRunChanged, useOnline, useOnReconnect, useRoute } from '../hooks'
 import { screenOf } from '../help/screens'
 import { HelpDrawer } from './HelpDrawer'
 import { routeHref } from '../route'
@@ -33,6 +33,28 @@ function useActiveRun(): RunInfo | null {
   return active
 }
 
+// 서버의 버전. 읽지 못하면 null이고 아무것도 보이지 않는다. 다시 연결되면 새 버전일 수 있어 다시 읽는다.
+function useVersion(): string | null {
+  const [version, setVersion] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  useOnReconnect(() => setAttempt((value) => value + 1))
+  useEffect(() => {
+    let cancelled = false
+    api.version().then(
+      (body) => {
+        if (!cancelled) {
+          setVersion(body.version)
+        }
+      },
+      () => undefined,
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [attempt])
+  return version
+}
+
 function Elapsed({ since }: { since: string | null }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -49,6 +71,7 @@ function Elapsed({ since }: { since: string | null }) {
 export function Shell({ children }: { children: ReactNode }) {
   const online = useOnline()
   const active = useActiveRun()
+  const version = useVersion()
   const route = useRoute()
   const [helpOpen, setHelpOpen] = useState(false)
   const helpButton = useRef<HTMLButtonElement>(null)
@@ -62,9 +85,12 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <>
       <header className="topbar">
-        <a href="#/" className="brand">
-          perfmanager
-        </a>
+        <div className="brand-line">
+          <a href="#/" className="brand">
+            perfmanager
+          </a>
+          {version && <span className="version">v{version}</span>}
+        </div>
         {active && (
           <p className="active-run">
             진행 중인 측정: <a href={routeHref({ name: 'run', id: active.id })}>{active.name}</a> ·{' '}

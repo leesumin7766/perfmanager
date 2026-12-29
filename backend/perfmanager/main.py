@@ -13,6 +13,7 @@ from .guard import OriginGuard
 from .routers import devices, llm, load, projects, runs
 from .runs import RunManager, recover_interrupted
 from .schemas import korean_errors
+from .version import VERSION
 
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     # 비밀번호 등이 그대로 돌아가지 않도록 입력값(input, ctx)은 응답에서 뺀다.
@@ -40,6 +41,10 @@ def create_app(factories=None, run_options=None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    @app.get("/api/version")
+    def version():
+        return {"version": VERSION}
 
     app.include_router(projects.router)
     app.include_router(devices.router)
