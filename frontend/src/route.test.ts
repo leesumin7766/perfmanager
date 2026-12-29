@@ -57,9 +57,8 @@ describe('프로젝트 탭: 주소에 남고, 없거나 잘못되면 측정 탭'
   })
 })
 
-describe('AI로 설정 화면 주소', () => {
-  it('#/ai는 AI 화면이고 주소로 되돌아간다', () => {
-    expect(parseRoute('#/ai')).toEqual({ name: 'ai' })
-    expect(routeHref({ name: 'ai' })).toBe('#/ai')
+describe('없앤 화면의 주소', () => {
+  it('#/ai는 없는 주소다(19단계에서 뺐다)', () => {
+    expect(parseRoute('#/ai')).toEqual({ name: 'notFound' })
   })
 })

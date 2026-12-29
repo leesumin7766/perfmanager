@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { METRIC_LABELS } from '../format'
 import { DEVICE_METRIC_ORDER, LIVE_LOAD_METRICS, LOAD_GRAPH_METRICS } from '../load'
 import { LINUX_METRICS, LOAD_COMPARE_GRAPH_METRICS, SELF_METRICS, WINDOWS_METRICS } from '../series'
-import { PROJECT_TABS } from '../route'
+import { parseRoute, PROJECT_TABS } from '../route'
 import { NO_RESULT, normalize, linkTargets, searchTopics, termsShown, uiNames, topicTexts, termTexts } from './text'
 import { SCREEN_NAME, SCREEN_TOPIC, ROUTE_SCREEN, TAB_SCREEN, screenOf, type ScreenId } from './screens'
 import { TERMS, TOPICS } from './topics'
@@ -74,7 +74,6 @@ describe('화면마다 처음 보이는 주제', () => {
     llm: 'llm',
     run: 'results',
     compare: 'compare',
-    ai: 'ai',
   }
   for (const [screen, topic] of Object.entries(expected)) {
     it(screen, () => {
@@ -120,6 +119,24 @@ describe('규칙 4: 주제 링크는 있는 주제를 가리킨다', () => {
         expect(topicIds.has(target)).toBe(true)
       })
     }
+  }
+})
+
+describe('전체 사용 순서의 주소는 실제 화면으로 간다', () => {
+  const topic = TOPICS.find((item) => item.id === 'flow')
+  const addresses = (topic ? topicTexts(topic) : []).flatMap((text) => text.match(/^#\/\S*/) ?? [])
+  it('주소가 있다', () => {
+    expect(addresses.length).toBeGreaterThan(0)
+  })
+  for (const address of addresses) {
+    it(address, () => {
+      const route = parseRoute(address.replace('번호', '1'))
+      expect(route.name).not.toBe('notFound')
+      const tab = address.match(/tab=(\w+)/)?.[1]
+      if (tab !== undefined) {
+        expect(route).toMatchObject({ tab })
+      }
+    })
   }
 })
 

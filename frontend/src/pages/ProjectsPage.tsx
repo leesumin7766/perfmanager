@@ -2,7 +2,6 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import { api, type Project } from '../api'
 import { ErrorRetry, ErrorText } from '../components/common'
 import { messageOf, isConnectionError } from '../errors'
-import { dashIfEmpty } from '../format'
 import { useOnReconnect } from '../hooks'
 import { routeHref } from '../route'
 
@@ -14,15 +13,11 @@ export function ProjectsPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState('')
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
   const [confirmId, setConfirmId] = useState<number | null>(null)
   const [version, setVersion] = useState(0)
   // 등록 양식: 등록한 프로젝트가 없으면 처음부터 열려 있다. 버튼을 누르면 열고 닫는다.
   const [formOpen, setFormOpen] = useState<boolean | null>(null)
   const nameId = useId()
-  const startId = useId()
-  const endId = useId()
   const reload = () => setVersion((value) => value + 1)
   useOnReconnect(reload)
 
@@ -54,14 +49,8 @@ export function ProjectsPage() {
     setBusy(true)
     setError(null)
     try {
-      await api.createProject({
-        name,
-        start_date: startDate || undefined,
-        end_date: endDate || undefined,
-      })
+      await api.createProject({ name })
       setName('')
-      setStartDate('')
-      setEndDate('')
       setFormOpen(false)
       reload()
     } catch (caught) {
@@ -121,8 +110,7 @@ export function ProjectsPage() {
                 <thead>
                   <tr>
                     <th scope="col">이름</th>
-                    <th scope="col">시작일</th>
-                    <th scope="col">종료일</th>
+                    <th scope="col">등록일</th>
                     <th scope="col">작업</th>
                   </tr>
                 </thead>
@@ -132,8 +120,7 @@ export function ProjectsPage() {
                       <td className="long">
                         <a href={routeHref({ name: 'project', id: project.id })}>{project.name}</a>
                       </td>
-                      <td>{dashIfEmpty(project.start_date)}</td>
-                      <td>{dashIfEmpty(project.end_date)}</td>
+                      <td>{project.created_at.slice(0, 10)}</td>
                       <td>
                         {confirmId === project.id ? (
                           <div className="confirm">
@@ -163,10 +150,6 @@ export function ProjectsPage() {
           <h3>새 프로젝트</h3>
           <label htmlFor={nameId}>이름</label>
           <input id={nameId} value={name} onChange={(event) => setName(event.target.value)} required />
-          <label htmlFor={startId}>시작일(선택)</label>
-          <input id={startId} type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
-          <label htmlFor={endId}>종료일(선택)</label>
-          <input id={endId} type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
           <div>
             <button type="submit" className="primary" disabled={busy}>
               등록

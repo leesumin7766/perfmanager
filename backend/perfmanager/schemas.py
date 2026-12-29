@@ -1,5 +1,4 @@
 import re
-from datetime import date
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -17,23 +16,11 @@ def _strip_name(value: str) -> str:
     return value
 
 
-def _check_date(value: str) -> str:
-    try:
-        # fromisoformat은 20261226 같은 형식도 받으므로 다시 비교한다.
-        valid = date.fromisoformat(value).isoformat() == value
-    except ValueError:
-        valid = False
-    if not valid:
-        raise ValueError("날짜는 YYYY-MM-DD 형식으로 입력하세요.")
-    return value
-
-
 def _strip_optional(value: str | None) -> str | None:
     return (value or "").strip() or None
 
 
 Name = Annotated[str, AfterValidator(_strip_name)]
-DateText = Annotated[str, AfterValidator(_check_date)]
 OptionalText = Annotated[str | None, AfterValidator(_strip_optional)]
 MapRatio = Annotated[float, Field(ge=0, le=1)] | None  # 맵의 가로·세로 위치 비율(0~1). NULL이면 화면이 자리를 정한다
 
@@ -44,21 +31,11 @@ class InputModel(BaseModel):
 
 class ProjectCreate(InputModel):
     name: Name
-    start_date: DateText | None = None
-    end_date: DateText | None = None
-
-    @model_validator(mode="after")
-    def check_period(self):
-        if self.start_date and self.end_date and self.end_date < self.start_date:
-            raise ValueError("종료일은 시작일보다 빠를 수 없습니다.")
-        return self
 
 
 class ProjectOut(BaseModel):
     id: int
     name: str
-    start_date: str | None
-    end_date: str | None
     created_at: str
 
 

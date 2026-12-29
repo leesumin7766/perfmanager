@@ -1,8 +1,0 @@
-{
-  "project": ["name"],
-  "devices[]": ["name", "kind"],
-  "llm_models[]": ["name", "api", "base_url", "model"],
-  "run": ["name"],
-  "run.job.llm": ["models", "prompts"],
-  "run.job.load": ["tool", "tool_path", "script_path"]
-}

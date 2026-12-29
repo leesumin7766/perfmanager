@@ -13,8 +13,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    start_date TEXT,
-    end_date TEXT,
+    start_date TEXT,  -- 19단계부터 쓰지 않는다. 예전 값을 지키려고 칸은 남긴다
+    end_date TEXT,  -- 위와 같다
     created_at TEXT NOT NULL
 );
 
@@ -128,9 +128,10 @@ LLM_TABLES = [
 
 # 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB, 2는 11단계 이후 DB,
 # 3은 15단계(장비 맵) 이후 DB, 4는 18단계(준비된 측정) 이후 DB다.
+# 19단계에서 준비된 측정 기능을 뺐다. 기존 DB를 다시 바꾸지 않으려고 4판과 run_plans 표는 그대로 둔다(읽거나 쓰지 않는다).
 SCHEMA_VERSION = 4
 
-# 프로젝트마다 준비된 측정 하나. body는 측정 시작 요청 모양의 JSON(장비와 모델은 번호로 저장한다).
+# 이제 쓰지 않는 표(위 설명). 4판의 모양을 맞추려고 만들기만 한다.
 PLAN_TABLE = """CREATE TABLE IF NOT EXISTS run_plans (
     project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
     body TEXT NOT NULL,

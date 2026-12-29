@@ -9,7 +9,6 @@ export type Route =
   | { name: 'project'; id: number; tab?: ProjectTab }
   | { name: 'run'; id: number }
   | { name: 'compare'; id: number; base: number | null; other: number | null }
-  | { name: 'ai' }
   | { name: 'notFound' }
 
 function positiveInt(text: string | null | undefined): number | null {
@@ -42,9 +41,6 @@ export function parseRoute(hash: string): Route {
     const query = new URLSearchParams(queryPart)
     return { name: 'compare', id, base: positiveInt(query.get('base')), other: positiveInt(query.get('other')) }
   }
-  if (segments.length === 1 && segments[0] === 'ai') {
-    return { name: 'ai' }
-  }
   if (segments[0] === 'runs' && segments.length === 2) {
     const id = positiveInt(segments[1])
     return id === null ? { name: 'notFound' } : { name: 'run', id }
@@ -75,8 +71,6 @@ export function routeHref(route: Route): string {
       const text = query.toString()
       return `#/projects/${route.id}/compare${text ? `?${text}` : ''}`
     }
-    case 'ai':
-      return '#/ai'
     case 'notFound':
       return '#/missing'
   }

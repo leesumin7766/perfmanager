@@ -1,9 +1,11 @@
+import sqlite3
 from contextlib import closing
 
 import pytest
 from fastapi.testclient import TestClient
 
 from perfmanager import main
+from perfmanager.config import db_path
 from perfmanager.db import connect
 
 LINUX = {"name": "DB 서버", "kind": "linux", "host": "192.0.2.10", "username": "tester"}
@@ -30,12 +32,11 @@ def test_health(client):
 
 
 def test_project_crud(client):
-    first = client.post(
-        "/api/projects", json={"name": "  첫째  ", "start_date": "2026-12-01", "end_date": "2026-12-01"}
-    )
+    first = client.post("/api/projects", json={"name": "  첫째  "})
     assert first.status_code == 201
     assert first.json()["name"] == "첫째"
-    second = client.post("/api/projects", json={"name": "둘째", "end_date": "2026-12-31"})
+    assert set(first.json()) == {"id", "name", "created_at"}
+    second = client.post("/api/projects", json={"name": "둘째"})
     assert second.status_code == 201
     assert [p["name"] for p in client.get("/api/projects").json()] == ["둘째", "첫째"]
 
@@ -51,16 +52,31 @@ def test_project_crud(client):
     [
         {},
         {"name": "   "},
-        {"name": "a", "start_date": "2026-13-01"},
-        {"name": "a", "start_date": "20261201"},
-        {"name": "a", "start_date": 1},
-        {"name": "a", "start_date": "2026-12-02", "end_date": "2026-12-01"},
+        {"name": "a", "start_date": "2026-12-01"},  # 19단계에서 기간을 뺐다
+        {"name": "a", "end_date": "2026-12-01"},
         {"name": "a", "unknown": 1},
     ],
 )
 def test_project_invalid(client, body):
     assert client.post("/api/projects", json=body).status_code == 422
     assert client.get("/api/projects").json() == []
+
+
+def test_project_saved_with_a_period_is_still_read(client, project_id):
+    """19단계 이전에 기간을 넣은 프로젝트도 그대로 읽고, 저장된 값은 건드리지 않는다."""
+    with closing(sqlite3.connect(db_path())) as conn, conn:
+        conn.execute("UPDATE projects SET start_date = '2026-01-01', end_date = '2026-01-31' WHERE id = ?", (project_id,))
+    body = client.get(f"/api/projects/{project_id}").json()
+    assert set(body) == {"id", "name", "created_at"}
+    assert [p["id"] for p in client.get("/api/projects").json()] == [project_id]
+    with closing(sqlite3.connect(db_path())) as conn:
+        assert conn.execute("SELECT start_date, end_date FROM projects").fetchall() == [("2026-01-01", "2026-01-31")]
+
+
+def test_removed_plan_api_is_404(client, project_id):
+    assert client.post("/api/plan/check", json={"text": "{}"}).status_code == 404
+    assert client.post("/api/plan/apply", json={"text": "{}"}).status_code == 404
+    assert client.get(f"/api/projects/{project_id}/plan").status_code == 404
 
 
 def test_device_crud(client, project_id):

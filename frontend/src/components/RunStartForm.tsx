@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type RunCreate, type StoredPlan } from '../api'
+import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type RunCreate } from '../api'
 import { ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
 import { buildJobBody, pruneForm, validateJobForm, type JobForm } from '../llm'
@@ -7,7 +7,6 @@ import { routeHref } from '../route'
 import { buildRunBody, EMPTY_PASSWORD_NOTE, passwordDevices, type RunFormValues } from '../runRequest'
 import { LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
-import { deletePlanIfSame, formsFromPlan, type PlanForms } from '../ai/plan'
 import { applyPrefs, buildLoadBody, changeTool, clearValues, EMPTY_LOAD_FORM, emptyValueNote, loadPrefs, savePrefs, validateLoadForm, type LoadForm } from '../load'
 
 // 저장소를 쓸 수 없으면(브라우저 설정 등) 저장하지 않는다.
@@ -46,7 +45,6 @@ export function RunStartForm({
   onChosenChange,
   open = true,
   active = true,
-  prefill = null,
 }: {
   projectId: number
   devices: Device[]
@@ -55,27 +53,22 @@ export function RunStartForm({
   onChosenChange: (ids: number[]) => void
   open?: boolean // 양식이 열려 있는지. 닫으면 비밀번호와 키를 지운다. 값은 남는다.
   active?: boolean // 이 탭이 보이는 중인지. 숨기면 비밀번호와 키를 지운다.
-  prefill?: StoredPlan | null // 준비된 측정. 처음 그릴 때 이 값으로 채운다. 다시 채우려면 부모가 key를 바꾼다.
 }) {
   const store = browserStore()
-  // 준비된 측정이 있으면 처음 그릴 때만 그 값으로 채운다. 비밀 값은 비운다.
-  const [seed] = useState<PlanForms | null>(() =>
-    prefill ? formsFromPlan(prefill, applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store))) : null,
-  )
-  const [name, setName] = useState(seed?.name ?? '')
-  const [jobKind, setJobKind] = useState<'none' | 'llm' | 'load'>(seed?.jobKind ?? 'none')
-  const [job, setJob] = useState<JobForm>(seed?.job ?? EMPTY_JOB)
+  const [name, setName] = useState('')
+  const [jobKind, setJobKind] = useState<'none' | 'llm' | 'load'>('none')
+  const [job, setJob] = useState<JobForm>(EMPTY_JOB)
   // 부하 입력은 저장된 경로와 변수 이름을 먼저 채운다. 변수 값은 저장하지 않으므로 비어 있다.
-  const [load, setLoad] = useState<LoadForm>(() => seed?.load ?? applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
+  const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
   useEffect(() => {
     savePrefs(store, load)
   }, [store, load])
   // 목록에서 사라진 모델은 고른 것에서 뺀다. 화면, 검사, 요청이 모두 이 값을 쓴다.
   const view = pruneForm(job, models)
-  const [timed, setTimed] = useState(seed?.timed ?? false)
-  const [minutes, setMinutes] = useState(seed?.minutes ?? '10')
-  const [seconds, setSeconds] = useState(seed?.seconds ?? '0')
-  const [intervalText, setIntervalText] = useState(seed?.interval ?? '1')
+  const [timed, setTimed] = useState(false)
+  const [minutes, setMinutes] = useState('10')
+  const [seconds, setSeconds] = useState('0')
+  const [intervalText, setIntervalText] = useState('1')
   const [passwords, setPasswords] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -142,9 +135,6 @@ export function RunStartForm({
       const run = await api.createRun(projectId, body)
       // 시작에 성공했을 때만 변수 값을 비운다. 실패하면 값은 그대로 남는다.
       setLoad((current) => clearValues(current))
-      if (prefill) {
-        await deletePlanIfSame(api, projectId, prefill.created_at) // 준비된 측정으로 시작했으면 그것을 지운다
-      }
       window.location.hash = routeHref({ name: 'run', id: run.id })
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {

@@ -2,7 +2,7 @@
 // 연결 상태는 아이콘 옆 기호와 선의 모양으로 보인다. 계산은 map.ts에 있고 여기서는 그리고 묶는다.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { api, ApiError, CONNECTION_LOST, type Device, type DeviceLink, type StoredPlan } from '../api'
+import { api, ApiError, CONNECTION_LOST, type Device, type DeviceLink } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import { useOnReconnect } from '../hooks'
 import {
@@ -96,8 +96,6 @@ export function MapView({
   onChosenChange,
   onChanged,
   active,
-  planVersion,
-  onPlanConfirm,
   resetSignal,
 }: {
   projectId: number
@@ -107,8 +105,6 @@ export function MapView({
   onChosenChange: (ids: number[]) => void
   onChanged: () => void
   active: boolean // 이 탭이 보이는 중인지. 숨기면 자동 확인과 비밀번호를 멈춘다.
-  planVersion: number
-  onPlanConfirm: (plan: StoredPlan) => void
   resetSignal?: { ids: number[]; n: number } // 접속 정보가 바뀐 장비 번호들(다시 읽기에서 온다)
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
@@ -877,8 +873,6 @@ export function MapView({
         chosen={chosen}
         summary={summaryText(chosen, states, now)}
         active={active}
-        planVersion={planVersion}
-        onPlanConfirm={onPlanConfirm}
       />
     </div>
   )

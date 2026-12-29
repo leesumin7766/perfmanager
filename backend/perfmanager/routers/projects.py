@@ -26,8 +26,8 @@ def list_projects(conn: Conn):
 def create_project(body: ProjectCreate, conn: Conn):
     with conn:
         cursor = conn.execute(
-            "INSERT INTO projects (name, start_date, end_date, created_at) VALUES (?, ?, ?, ?)",
-            (body.name, body.start_date, body.end_date, now_text()),
+            "INSERT INTO projects (name, created_at) VALUES (?, ?)",
+            (body.name, now_text()),
         )
     return get_project_or_404(conn, cursor.lastrowid)
 

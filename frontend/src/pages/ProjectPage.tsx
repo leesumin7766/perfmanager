@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { StoredPlan } from '../api'
 import { changedConnectionIds, shouldApplyQuiet } from '../refresh'
 import { api, type Device, type DeviceLink, type LlmModel, type Project } from '../api'
 import { DeviceSection } from '../components/DeviceSection'
@@ -9,18 +8,9 @@ import { RunList } from '../components/RunList'
 import { RunStartForm } from '../components/RunStartForm'
 import { Crumbs, ErrorRetry, ErrorText, HomeLink } from '../components/common'
 import { isConnectionError, messageOf } from '../errors'
-import { dashIfEmpty } from '../format'
 import { useOnReconnect } from '../hooks'
 import { routeHref, PROJECT_TABS, type ProjectTab } from '../route'
 import { nextTabIndex } from '../ui'
-
-// 기간이 하나라도 있을 때만 "기간" 줄을 보여 준다.
-function periodText(project: Project): string | null {
-  if (!project.start_date && !project.end_date) {
-    return null
-  }
-  return `${dashIfEmpty(project.start_date)} ~ ${dashIfEmpty(project.end_date)}`
-}
 
 const TAB_LABEL: Record<ProjectTab, string> = { map: '맵', runs: '측정', devices: '장비', llm: 'LLM 모델' }
 
@@ -37,8 +27,6 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
   const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState(0)
   const [runFormOpen, setRunFormOpen] = useState(false)
-  const [prefill, setPrefill] = useState<StoredPlan | null>(null) // 준비된 측정을 양식에 채울 때 쓴다
-  const [prefillKey, setPrefillKey] = useState(0) // 새 준비된 측정을 고르면 양식을 새로 그린다
   // 다시 읽을 때 접속 정보가 바뀐 장비만 연결 상태를 지운다. ids는 장비 번호, n은 신호 번호다.
   const [resetSignal, setResetSignal] = useState<{ ids: number[]; n: number }>({ ids: [], n: 0 })
   const devicesRef = useRef<Device[]>([])
@@ -160,13 +148,11 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
       </>
     )
   }
-  const period = periodText(project)
   const selected: ProjectTab = tab !== undefined && PROJECT_TABS.includes(tab) ? tab : 'map'
   return (
     <>
       <Crumbs items={[{ label: '프로젝트 목록', href: routeHref({ name: 'home' }) }, { label: project.name }]} />
       <h1>{project.name}</h1>
-      {period && <p>기간: {period}</p>}
       <ErrorText message={error} />
 
       <div role="tablist" aria-label="프로젝트 화면" className="tabs">
@@ -201,15 +187,7 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
           onChosenChange={setChosenIds}
           onChanged={reload}
           active={selected === 'map'}
-          planVersion={version}
           resetSignal={resetSignal}
-          onPlanConfirm={(plan) => {
-            setPrefill(plan)
-            setPrefillKey((key) => key + 1)
-            setChosenIds(plan.devices.map((device) => device.id))
-            setRunFormOpen(true)
-            goTab('runs')
-          }}
         />
       </div>
 
@@ -237,7 +215,6 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
             </div>
           )}
           <RunStartForm
-            key={prefillKey}
             projectId={id}
             devices={devices}
             models={models}
@@ -245,7 +222,6 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
             onChosenChange={setChosenIds}
             open={runFormOpen}
             active={selected === 'runs'}
-            prefill={prefill}
           />
           <div className="run-list-area">
             <RunList projectId={id} />

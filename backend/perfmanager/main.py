@@ -10,7 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import FRONTEND_DIST
 from .db import init_db
 from .guard import OriginGuard
-from .routers import devices, llm, load, plan, projects, runs
+from .routers import devices, llm, load, projects, runs
 from .runs import RunManager, recover_interrupted
 from .schemas import korean_errors
 
@@ -46,7 +46,6 @@ def create_app(factories=None, run_options=None) -> FastAPI:
     app.include_router(runs.router)
     app.include_router(llm.router)
     app.include_router(load.router)
-    app.include_router(plan.router)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(path: str):

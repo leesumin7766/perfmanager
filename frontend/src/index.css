@@ -1244,48 +1244,6 @@ a:visited {
   display: none;
 }
 
-/* 준비된 측정 카드와 AI 화면 */
-.plan-card {
-  padding: var(--space-3);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-}
-
-.plan-card h3 {
-  margin-top: 0;
-}
-
-.plan-facts {
-  margin: 0 0 var(--space-2);
-  padding-left: var(--space-4);
-}
-
-.ai-link {
-  font-size: 14px;
-}
-
-.ai-page textarea {
-  width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  font-family: Consolas, monospace;
-  font-size: 13px;
-}
-
-.ai-prompt {
-  white-space: pre-wrap;
-}
-
-.ai-example {
-  overflow: auto;
-  max-height: 480px;
-  padding: var(--space-3);
-  background: var(--hover);
-  border-radius: var(--radius);
-  font-size: 12px;
-}
-
 /* 목록으로 보기와 측정 시작 사이의 간격(기존 간격 변수) */
 .map-list {
   margin-bottom: var(--space-6);

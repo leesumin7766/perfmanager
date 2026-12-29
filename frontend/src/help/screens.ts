@@ -3,7 +3,7 @@
 
 import { type ProjectTab } from '../route'
 
-export type ScreenId = 'home' | 'map' | 'runs' | 'devices' | 'llm' | 'run' | 'compare' | 'ai'
+export type ScreenId = 'home' | 'map' | 'runs' | 'devices' | 'llm' | 'run' | 'compare'
 
 // 화면마다 처음 보여 줄 주제
 export const SCREEN_TOPIC: Record<ScreenId, string> = {
@@ -14,7 +14,6 @@ export const SCREEN_TOPIC: Record<ScreenId, string> = {
   llm: 'llm',
   run: 'results',
   compare: 'compare',
-  ai: 'ai',
 }
 
 // 프로젝트의 탭 → 화면
@@ -31,7 +30,6 @@ export const ROUTE_SCREEN: Record<string, ScreenId> = {
   project: 'map', // 탭이 없으면 맵이다(프로젝트 화면의 기본 탭)
   run: 'run',
   compare: 'compare',
-  ai: 'ai',
   notFound: 'home',
 }
 
@@ -43,7 +41,6 @@ export const SCREEN_NAME: Record<ScreenId, string> = {
   llm: 'LLM 모델',
   run: '측정 화면',
   compare: '비교',
-  ai: 'AI로 설정',
 }
 
 export function screenOf(routeName: string, tab?: ProjectTab): ScreenId {
