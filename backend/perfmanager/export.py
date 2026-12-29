@@ -17,6 +17,7 @@ from urllib.parse import quote
 import xlsxwriter
 
 from .db import connect
+from .load_results import MIXED_NOTE, code_label, is_mixed_old_result
 from .stats import build_stats, parse_time
 
 EXPORT_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -50,7 +51,12 @@ LOAD_METRICS = [
 ]
 LOAD_P95_NOTE = "초마다 구한 값의 통계이며 전체 요청의 95백분위는 '부하 결과' 시트를 보세요."
 LOAD_RESULT_HEADERS = ["구분", "요청 이름", "요청 수", "실패 수", "실패율 (%)", "평균 (ms)", "중앙값 (ms)",
-                       "95백분위 (ms)", "99백분위 (ms)", "최대 (ms)", "초당 요청 수 (건/초)"]
+                       "95백분위 (ms)", "99백분위 (ms)", "최대 (ms)", "초당 요청 수 (건/초)", "실패 코드"]
+
+
+def _codes_text(codes: list[dict]) -> str:
+    """실패 코드 칸: "403 × 12, 500 × 3". 없으면 빈 칸이다."""
+    return ", ".join(f"{code_label(item['code'])} × {item['count']}" for item in codes)
 LLM_METRICS = [
     "llm_first_token_sec", "llm_total_sec", "llm_output_tokens", "llm_input_tokens",
     "llm_tokens_per_sec", "llm_load_sec",
@@ -568,12 +574,16 @@ def _write_load_results(sheet, formats, run) -> None:
     sheet.set_column(0, 0, 10)
     sheet.set_column(1, 1, 40)
     sheet.set_column(2, 10, 16)
+    sheet.set_column(11, 11, 30)
     sheet.freeze_panes(1, 0)
     if result is None:
         sheet.write_string(1, 0, "결과가 없습니다.")
         return
-    rows = [("전체", "전체", result["overall"])] + [("요청 이름", item["name"], item) for item in result["names"]]
-    for index, (group, name, summary) in enumerate(rows, start=1):
+    # 묶음 줄, 개별 요청 전체 줄, 요청 이름 줄 순서. 묶음 줄의 실패 코드는 비운다.
+    rows = ([("묶음", item["name"], item, "") for item in result.get("groups", [])]
+            + [("전체", "전체", result["overall"], "")]
+            + [("요청 이름", item["name"], item, _codes_text(item.get("codes", []))) for item in result["names"]])
+    for index, (group, name, summary, codes) in enumerate(rows, start=1):
         sheet.write_string(index, 0, group)
         sheet.write_string(index, 1, _cell(name))
         sheet.write_number(index, 2, summary["count"], formats["count"])
@@ -581,8 +591,13 @@ def _write_load_results(sheet, formats, run) -> None:
         for column, key in enumerate(["failure_percent", "avg", "median", "p95", "p99", "max", "rps"], start=4):
             if summary[key] is not None:
                 sheet.write_number(index, column, summary[key], formats["rate"])
+        if codes:
+            sheet.write_string(index, len(LOAD_RESULT_HEADERS) - 1, codes)
     note_row = len(rows) + 2
     notes = []
+    job = json.loads(run["job"]) if run["job"] else {}
+    if is_mixed_old_result(result.get("tool", ""), bool(job.get("simple")), result):
+        notes.append(MIXED_NOTE)
     if result.get("late_samples"):
         notes.append(f"저장한 뒤에 늦게 온 결과 {result['late_samples']}개는 초별 값에는 들어가지 않았고, 이 표에는 포함했습니다.")
     if result.get("unpaired_requests"):

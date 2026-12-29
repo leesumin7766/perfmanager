@@ -66,12 +66,21 @@ export function loadSummaryItems(result: LoadResult | null): SummaryItem[] {
     return []
   }
   const overall = result.overall
-  return [
-    { label: '요청 수', value: formatLoadField('count', overall.count) },
-    { label: '초당 요청 수', value: formatCount(overall.rps) },
-    { label: '95백분위 응답 시간(ms)', value: formatLoadField('p95', overall.p95) },
-    { label: '실패율', value: formatLoadField('failure_percent', overall.failure_percent) },
-  ]
+  const groups = result.groups ?? []
+  // 묶음이 있으면 나머지 칸은 개별 요청의 값이다. 묶음이 하나면 그 평균을 맨 앞에 보인다.
+  // 묶음이 둘 이상이면 묶음을 합친 평균은 만들지 않는다(묶음마다 인원이 달라 뜻이 없다).
+  const grouped = groups.length > 0
+  const items: SummaryItem[] = []
+  if (groups.length === 1) {
+    items.push({ label: `묶음 평균(ms) · ${groups[0].name}`, value: formatLoadField('avg', groups[0].avg) })
+  }
+  items.push(
+    { label: grouped ? '개별 요청 수' : '요청 수', value: formatLoadField('count', overall.count) },
+    { label: grouped ? '초당 개별 요청 수' : '초당 요청 수', value: formatCount(overall.rps) },
+    { label: grouped ? '개별 요청 95백분위 응답 시간(ms)' : '95백분위 응답 시간(ms)', value: formatLoadField('p95', overall.p95) },
+    { label: grouped ? '개별 요청 실패율' : '실패율', value: formatLoadField('failure_percent', overall.failure_percent) },
+  )
+  return items
 }
 
 // LLM: 모델마다 전체 응답 시간 평균과 생성 속도 평균.

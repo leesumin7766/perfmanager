@@ -495,8 +495,29 @@ export function limitNames<T>(items: T[], showAll: boolean, limit: number = NAME
 
 // ---- 비교 ----
 
+// 묶음과 요청 이름은 이름이 같아도 섞이지 않는다. 같은 이름의 묶음과 요청도 group 값으로 구별한다.
+export const MIXED_NOTE = '이 측정은 묶음과 개별 요청을 함께 센 값일 수 있습니다. 묶음 이름의 줄을 보세요.'
+
+// JMeter 시나리오 파일 결과인데 묶음 정보가 없는 옛 결과다. 묶음과 요청이 섞였을 수 있다. 주소만 넣기는 묶음이 없다.
+export function isMixedOldResult(tool: string, simple: boolean, result: { groups?: unknown }): boolean {
+  return tool === 'jmeter' && !simple && result.groups === undefined
+}
+
+// 2xx나 3xx 응답 코드인데 실패로 센 요청은 그 사실을 적는다.
+export function codeLabel(code: string): string {
+  return /^[23]\d\d$/.test(code) ? `${code}(실패로 판정)` : code
+}
+
+// 실패 코드 칸: "403 × 12, 500 × 3". 없거나 옛 결과면 "-"다(0으로 채우지 않는다).
+export function codesText(codes: { code: string; count: number }[] | undefined): string {
+  if (!codes || codes.length === 0) {
+    return '-'
+  }
+  return codes.map((item) => `${codeLabel(item.code)} × ${item.count}`).join(', ')
+}
+
 export type LoadCompareRow = {
-  group: 'overall' | 'name' // 전체 행과 요청 이름 행을 구별한다(이름이 "전체"여도 겹치지 않는다)
+  group: 'overall' | 'name' | 'group' // 전체 행, 요청 이름 행, 묶음 행을 구별한다(이름이 같아도 겹치지 않는다)
   name: string
   field: keyof LoadSummary // 값의 형식을 정한다
   metric: string // 화면에 쓸 이름
@@ -519,7 +540,7 @@ export const LOAD_COMPARE_FIELDS: { key: keyof LoadSummary; label: string }[] = 
   { key: 'max', label: '최대(ms)' },
 ]
 
-function compareFields(group: 'overall' | 'name', name: string, base: LoadSummary | null, other: LoadSummary | null): LoadCompareRow[] {
+function compareFields(group: LoadCompareRow['group'], name: string, base: LoadSummary | null, other: LoadSummary | null): LoadCompareRow[] {
   return LOAD_COMPARE_FIELDS.map(({ key, label }) => {
     const baseValue = base ? base[key] : null
     const otherValue = other ? other[key] : null
@@ -527,15 +548,68 @@ function compareFields(group: 'overall' | 'name', name: string, base: LoadSummar
     const o = typeof otherValue === 'number' ? otherValue : null
     const diff = b !== null && o !== null ? o - b : null
     const percent = diff !== null && b !== null && b !== 0 ? (diff / b) * 100 : null
-    return { group, name, field: key, metric: label, base: b, other: o, diff, percent }
+    return { group, name, field: key, metric: group === 'group' ? groupMetric(key, label) : label, base: b, other: o, diff, percent }
   })
+}
+
+// 묶음 행은 실행을 센 값이다. 요청 수와 초당 요청 수의 이름만 바꾼다.
+function groupMetric(key: keyof LoadSummary, label: string): string {
+  if (key === 'count') {
+    return '실행 수'
+  }
+  if (key === 'rps') {
+    return '초당 실행 수'
+  }
+  return label
+}
+
+// 옛 JMeter 결과 한쪽의 값을 반대쪽 묶음 행에 맞춘다. 저장된 결과는 바꾸지 않고 비교 화면에서만 옮긴다.
+// 옛 쪽의 요청 이름이 새 쪽의 묶음 이름과 같고, 새 쪽의 요청 이름에는 없을 때만 옮긴다.
+// 새 쪽에도 같은 이름의 요청이 있으면 옛 값이 묶음인지 요청인지 구분할 수 없으므로 옮기지 않는다.
+// 둘 다 옛 결과이거나 둘 다 새 결과면 그대로 둔다.
+export function alignOldGroups(
+  base: LoadResult | null,
+  other: LoadResult | null,
+  baseMixed: boolean,
+  otherMixed: boolean,
+): { base: LoadResult | null; other: LoadResult | null } {
+  if (base === null || other === null || baseMixed === otherMixed) {
+    return { base, other }
+  }
+  const oldIsBase = baseMixed
+  const old = oldIsBase ? base : other
+  const fresh = oldIsBase ? other : base
+  const freshGroups = fresh.groups ?? []
+  const freshRequests = new Set(fresh.names.map((item) => item.name))
+  const oldByName = new Map<string, LoadName>(old.names.map((item) => [item.name, item]))
+  const moved = new Map<string, LoadName>()
+  for (const group of freshGroups) {
+    const oldItem = oldByName.get(group.name)
+    if (oldItem !== undefined && !freshRequests.has(group.name)) {
+      moved.set(group.name, oldItem)
+    }
+  }
+  if (moved.size === 0) {
+    return { base, other }
+  }
+  const adjusted: LoadResult = {
+    ...old,
+    groups: [...(old.groups ?? []), ...moved.values()],
+    names: old.names.filter((item) => !moved.has(item.name)),
+  }
+  return oldIsBase ? { base: adjusted, other } : { base, other: adjusted }
 }
 
 // 두 결과의 요청 이름을 순서대로 모은다. 기준의 순서가 먼저이고, 비교에만 있는 이름이 뒤에 온다.
 export function unionNames(base: LoadResult | null, other: LoadResult | null): string[] {
+  return unionOf(base?.names ?? [], other?.names ?? [])
+}
+
+// 두 목록의 이름을 앞에 온 순서대로 모은다(이름이 겹치면 한 번만).
+function unionOf(first: LoadName[], second: LoadName[]): string[] {
   const seen = new Set<string>()
   const names: string[] = []
-  for (const item of [...(base?.names ?? []), ...(other?.names ?? [])]) {
+  for (const item of [...first, ...second]) {
     if (!seen.has(item.name)) {
       seen.add(item.name)
       names.push(item.name)
@@ -547,7 +621,14 @@ export function unionNames(base: LoadResult | null, other: LoadResult | null): s
 // 전체 행 다음에 요청 이름별 행. 이름마다 찾기는 Map으로 한다(이름이 많아도 빠르다).
 // 한쪽에만 있는 이름은 그쪽 값이 null이다(화면에서 "-").
 export function loadCompareRows(base: LoadResult | null, other: LoadResult | null, names?: string[]): LoadCompareRow[] {
-  const rows = compareFields('overall', '전체', base?.overall ?? null, other?.overall ?? null)
+  // 묶음 행을 맨 앞에 둔다. 묶음이 없는 옛 결과는 묶음 행이 없다.
+  const rows: LoadCompareRow[] = []
+  const baseGroups = new Map<string, LoadName>((base?.groups ?? []).map((item) => [item.name, item]))
+  const otherGroups = new Map<string, LoadName>((other?.groups ?? []).map((item) => [item.name, item]))
+  for (const name of unionOf(base?.groups ?? [], other?.groups ?? [])) {
+    rows.push(...compareFields('group', name, baseGroups.get(name) ?? null, otherGroups.get(name) ?? null))
+  }
+  rows.push(...compareFields('overall', '전체', base?.overall ?? null, other?.overall ?? null))
   const baseByName = new Map<string, LoadName>((base?.names ?? []).map((item) => [item.name, item]))
   const otherByName = new Map<string, LoadName>((other?.names ?? []).map((item) => [item.name, item]))
   for (const name of names ?? unionNames(base, other)) {

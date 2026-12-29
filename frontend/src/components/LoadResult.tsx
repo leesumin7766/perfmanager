@@ -1,14 +1,25 @@
 import { useState } from 'react'
-import { type LoadName, type LoadResult as LoadResultData, type RunInfo, type RunStats, type RunTarget } from '../api'
+import { type LoadResult as LoadResultData, type LoadSummary, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { ErrorText } from './common'
 import { formatLoadField } from '../format'
-import { ariaSort, limitNames, nextSort, simpleText, sortRows, type SortState } from '../load'
+import {
+  ariaSort,
+  codesText,
+  isMixedOldResult,
+  limitNames,
+  MIXED_NOTE,
+  nextSort,
+  simpleText,
+  sortRows,
+  type SortState,
+} from '../load'
 import type { FetchState } from '../hooks'
 import { LoadOverlay } from './LoadOverlay'
 
-// 요청 이름별 표의 열. 값이 없으면 "-"이고, 정렬하면 항상 뒤에 간다.
-const NAME_COLUMNS: { key: keyof LoadName & string; label: string }[] = [
-  { key: 'name', label: '요청 이름' },
+// 표의 한 행. 묶음과 요청 이름 표가 같은 모양을 쓴다. 실패 코드는 요청 이름에만 있다.
+type StatRow = LoadSummary & { name: string; codes?: { code: string; count: number }[] }
+
+const FIELD_COLUMNS: { key: keyof LoadSummary; label: string }[] = [
   { key: 'count', label: '요청 수' },
   { key: 'failed', label: '실패 수' },
   { key: 'failure_percent', label: '실패율(%)' },
@@ -31,15 +42,95 @@ const SUMMARY_ROWS: { key: keyof LoadResultData['overall']; label: string }[] = 
   { key: 'max', label: '최대 응답 시간(ms)' },
 ]
 
-function cellValue(row: LoadName, key: string): string | number | null {
+function cellValue(row: StatRow, key: string): string | number | null {
   if (key === 'name') {
     return row.name
   }
-  const value = row[key as keyof LoadName]
+  const value = row[key as keyof LoadSummary]
   return typeof value === 'number' ? value : null
 }
 
-// 부하 측정의 결과 화면: 전체 요약, 안내, 요청 이름별 표, 겹쳐 보기 그래프.
+// 묶음별 표와 요청 이름별 표: 열이 같고, 정렬과 "모두 보기"도 같다. 정렬은 전체를 대상으로 한 뒤에 자른다.
+function StatTable({
+  rows,
+  nameTitle,
+  countTitle,
+  caption,
+  rpsTitle = '초당 요청 수',
+  withCodes = false,
+}: {
+  rows: StatRow[]
+  nameTitle: string
+  countTitle: string
+  caption: string
+  rpsTitle?: string
+  withCodes?: boolean
+}) {
+  const [sort, setSort] = useState<SortState>(null)
+  const [showAll, setShowAll] = useState(false)
+  const sorted = sort === null ? rows : sortRows(rows, (row) => cellValue(row, sort.key), sort.dir)
+  const { shown, hidden } = limitNames(sorted, showAll)
+  const columns: { key: string; label: string; sortable: boolean }[] = [
+    { key: 'name', label: nameTitle, sortable: true },
+    ...FIELD_COLUMNS.map(({ key, label }) => ({
+      key,
+      label: key === 'count' ? countTitle : key === 'rps' ? rpsTitle : label,
+      sortable: true,
+    })),
+  ]
+  if (withCodes) {
+    columns.push({ key: 'codes', label: '실패 코드', sortable: false })
+  }
+  return (
+    <>
+      <div className="table-wrap">
+        <table>
+          <caption className="sr-only">{caption}</caption>
+          <thead>
+            <tr>
+              {columns.map(({ key, label, sortable }) => (
+                <th key={key} scope="col" aria-sort={sortable ? ariaSort(sort, key) : undefined} className={key === 'name' || key === 'codes' ? undefined : 'num'}>
+                  {sortable ? (
+                    <button type="button" className="sort-button" onClick={() => setSort(nextSort(sort, key))}>
+                      {label}
+                      {sort?.key === key ? (
+                        <span aria-hidden="true"> {sort.dir === 'asc' ? '▲' : '▼'}</span>
+                      ) : (
+                        <span className="sort-hint" aria-hidden="true"> ↕</span>
+                      )}
+                    </button>
+                  ) : (
+                    label
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => (
+              <tr key={row.name}>
+                {columns.map(({ key }) => (
+                  <td key={key} className={key === 'name' ? 'long' : key === 'codes' ? 'long' : 'num'}>
+                    {key === 'name' && row.name}
+                    {key === 'codes' && codesText(row.codes)}
+                    {key !== 'name' && key !== 'codes' && formatLoadField(key as keyof LoadSummary, row[key as keyof LoadSummary] as number | null)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {hidden > 0 && (
+        <button type="button" className="section-gap" onClick={() => setShowAll(true)}>
+          모두 보기({rows.length}개)
+        </button>
+      )}
+    </>
+  )
+}
+
+// 부하 측정의 결과 화면: 묶음별 표(있을 때), 개별 요청 전체, 요청 이름별 표, 겹쳐 보기 그래프.
 // 값은 job_result의 것이다. 여기서는 정렬과 표시만 한다.
 export function LoadResult({
   info,
@@ -52,22 +143,19 @@ export function LoadResult({
   deviceTargets: RunTarget[]
   stats: FetchState<RunStats>
 }) {
-  const [sort, setSort] = useState<SortState>(null)
-  const [showAllNames, setShowAllNames] = useState(false)
   const result = info.job_result ?? null
   const tool = info.job?.tool ?? result?.tool ?? ''
   const loadGaps = stats.data?.targets.find((item) => item.name === loadTarget?.name)?.gaps ?? []
-  // 정렬하지 않으면 측정에서 나온 순서다. 정렬은 전체를 대상으로 한 뒤에 자른다. 빈 값은 항상 뒤에 간다.
-  const sortedNames =
-    result === null || sort === null ? (result?.names ?? []) : sortRows(result.names, (row) => cellValue(row, sort.key), sort.dir)
-  const { shown: orderedNames, hidden } = limitNames(sortedNames, showAllNames)
+  const groups = result?.groups ?? []
+  const mixed = result !== null && isMixedOldResult(tool, Boolean(info.job?.simple), result)
+  const oldFailures = result !== null && result.groups === undefined && result.names.some((item) => item.failed > 0)
 
   return (
     <>
     <section className="section">
       <h2>부하 결과</h2>
       {info.job?.simple && <p>시험 조건: {simpleText(info.job.simple)}</p>}
-      {tool === 'jmeter' && !info.job?.simple && <p className="note">Transaction Controller를 쓰면 묶음도 요청으로 셉니다.</p>}
+      {mixed && <div className="notice warn">{MIXED_NOTE}</div>}
       {result?.threshold_failed && (
         <div className="notice">k6의 설정한 기준(thresholds)을 만족하지 못했습니다. 측정은 실패가 아닙니다.</div>
       )}
@@ -83,9 +171,17 @@ export function LoadResult({
         <p className="note">요청 결과가 없습니다. 측정이 실패했거나 요청이 하나도 없었습니다.</p>
       ) : (
         <>
-          <div className="table-wrap section-gap">
+          {groups.length > 0 && (
+            <>
+              <h3 className="section-gap">묶음별</h3>
+              <StatTable rows={groups} nameTitle="묶음 이름" countTitle="실행 수" rpsTitle="초당 실행 수" caption="묶음별 결과" />
+            </>
+          )}
+
+          <h3 className="section-gap">개별 요청 전체</h3>
+          <div className="table-wrap">
             <table className="narrow">
-              <caption className="sr-only">전체 결과</caption>
+              <caption className="sr-only">개별 요청 전체</caption>
               <thead>
                 <tr>
                   <th scope="col">항목</th>
@@ -104,42 +200,8 @@ export function LoadResult({
           </div>
 
           <h3 className="section-gap">요청 이름별</h3>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  {NAME_COLUMNS.map(({ key, label }) => (
-                    <th key={key} scope="col" aria-sort={ariaSort(sort, key)} className={key === 'name' ? undefined : 'num'}>
-                      <button type="button" className="sort-button" onClick={() => setSort(nextSort(sort, key))}>
-                        {label}
-                        {sort?.key === key ? (
-                          <span aria-hidden="true"> {sort.dir === 'asc' ? '▲' : '▼'}</span>
-                        ) : (
-                          <span className="sort-hint" aria-hidden="true"> ↕</span>
-                        )}
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {orderedNames.map((row) => (
-                  <tr key={row.name}>
-                    {NAME_COLUMNS.map(({ key }) => (
-                      <td key={key} className={key === 'name' ? undefined : 'num'}>
-                        {key === 'name' ? row.name : formatLoadField(key, row[key as keyof LoadName] as number | null)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {hidden > 0 && (
-            <button type="button" className="section-gap" onClick={() => setShowAllNames(true)}>
-              모두 보기({sortedNames.length}개)
-            </button>
-          )}
+          {oldFailures && <p className="note">이 측정은 실패 코드를 저장하지 않은 옛 결과입니다.</p>}
+          <StatTable rows={result.names} nameTitle="요청 이름" countTitle="요청 수" caption="요청 이름별 결과" withCodes />
         </>
       )}
       <ErrorText message={stats.error} />

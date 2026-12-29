@@ -282,12 +282,14 @@ export type LoadSummary = {
   rps: number | null // 첫 요청이 끝난 때부터 마지막 요청이 끝난 때까지 1초 이상일 때만
 }
 
-export type LoadName = LoadSummary & { name: string }
+// 요청 이름과 묶음 이름은 같은 모양이다. codes는 실패한 요청의 응답 코드별 건수(많은 순, 10가지와 "그 밖"). 옛 결과와 묶음에는 없다.
+export type LoadName = LoadSummary & { name: string; codes?: { code: string; count: number }[] }
 
 export type LoadResult = {
   tool: string
   overall: LoadSummary
   names: LoadName[]
+  groups?: LoadName[] // JMeter 묶음(Transaction Controller)별. 옛 결과에는 없다
   late_samples: number
   unpaired_requests: number
   threshold_failed: boolean

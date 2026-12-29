@@ -3,6 +3,7 @@ import { api, type Device, type RunInfo, type RunStats, type RunTarget } from '.
 import { CompareGraphs, type CompareSideData, type GraphKey } from '../components/CompareGraphs'
 import { CompareTable } from '../components/CompareTable'
 import { LoadCompareSection } from '../components/LoadCompareTable'
+import { isMixedOldResult } from '../load'
 import { Crumbs, ErrorText } from '../components/common'
 import { dashIfEmpty, formatDuration, parseLocalTime, statusLabel } from '../format'
 import { useFetch } from '../hooks'
@@ -123,6 +124,11 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
     { has_devices: hasDevices(data.other), job_type: data.other.job?.type },
   )
   // 부하 측정이 끼었는데 두 쪽 모두 장비가 없으면 장비 비교는 없다고 알린다. 그 밖의 측정은 지금과 같다.
+  // 옛 JMeter 결과(묶음 정보 없음)가 있으면 묶음과 요청이 섞였을 수 있다고 알린다
+  const mixedOf = (run: RunInfo) =>
+    run.job_result != null && isMixedOldResult(run.job?.tool ?? run.job_result.tool, Boolean(run.job?.simple), run.job_result)
+  const baseMixed = mixedOf(data.base)
+  const otherMixed = mixedOf(data.other)
   const anyLoad = data.base.job?.type === 'load' || data.other.job?.type === 'load'
   const hasDeviceTargets = hasDevices(data.base) || hasDevices(data.other) || !anyLoad
 
@@ -215,7 +221,12 @@ export function ComparePage({ id, base, other }: { id: number; base: number | nu
       {scope.loadTable && (
         <section className="section">
           <h2>부하 결과 비교</h2>
-          <LoadCompareSection base={data.base.job_result ?? null} other={data.other.job_result ?? null} />
+          <LoadCompareSection
+            base={data.base.job_result ?? null}
+            other={data.other.job_result ?? null}
+            baseMixed={baseMixed}
+            otherMixed={otherMixed}
+          />
           <p className="note">
             차이는 비교 − 기준입니다. 증감률은 기준에 대한 비율이며, 기준이 0이면 -입니다. 같은 이름의 요청끼리 비교하고, 한쪽에만 있는
             요청은 그쪽을 -로 둡니다.

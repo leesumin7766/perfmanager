@@ -9,8 +9,9 @@ import bisect
 import codecs
 import csv
 import io
+import re
 from array import array
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -20,6 +21,11 @@ MAX_NAMES = 200  # 요청 이름은 이만큼만 따로 나누고 나머지는 "
 OTHER_NAME = "그 밖"
 LATE_SEC = 3  # 이만큼 지난 초만 저장한다(늦게 온 줄을 기다리는 시간)
 ZERO_WINDOW_SEC = 60  # 앞뒤 이 시간 안에 결과가 있을 때만 요청 0건을 저장한다
+MAX_CODES = 10  # 요청 이름마다 실패 코드는 많은 순으로 이만큼만 두고 나머지는 "그 밖"으로 합친다
+CODE_MAX = 100  # 응답 코드는 앞에서 이만큼 글자만 쓴다
+NO_CODE = "코드 없음"
+# JMeter 묶음 줄의 responseMessage 전체 형식. 이 형식과 정확히 맞을 때만 묶음으로 본다.
+GROUP_MESSAGE = re.compile(r"Number of samples in transaction : (\d+), number of failing samples : (\d+)")
 
 
 class LoadFormatError(Exception):
@@ -134,6 +140,25 @@ class RequestEvent:
     end_ms: int
     duration_ms: float
     failed: bool
+    code: str = ""  # 응답 코드(실패했을 때만 쓴다). 비면 "코드 없음"으로 센다
+
+
+@dataclass(frozen=True)
+class GroupEvent:
+    """JMeter 묶음(Transaction Controller) 줄. 개별 요청 값에는 넣지 않고 묶음 값으로만 센다."""
+    name: str
+    end_ms: int
+    duration_ms: float
+    failed: bool
+
+
+def _k6_code(status: str, error_code: str) -> str:
+    """k6 상태 코드. 상태가 0이거나 비면 오류 코드를 "오류 <값>"으로 쓴다. 둘 다 없으면 ""(집계에서 "코드 없음")."""
+    status = status.strip()
+    if status not in ("", "0"):
+        return status
+    error_code = error_code.strip()
+    return f"오류 {error_code}" if error_code else ""
 
 
 @dataclass(frozen=True)
@@ -153,12 +178,14 @@ class K6Events:
     REQUIRED = ("metric_name", "timestamp", "metric_value")
 
     def __init__(self, header: list[str]):
-        at = positions(header, self.REQUIRED, optional=("name", "url"))
+        at = positions(header, self.REQUIRED, optional=("name", "url", "status", "error_code"))
         self._metric_at = at["metric_name"]
         self._time_at = at["timestamp"]
         self._value_at = at["metric_value"]
         self._name_at = at["name"]
         self._url_at = at["url"]
+        self._status_at = at["status"]
+        self._error_code_at = at["error_code"]
         self._pending: dict[tuple[str, int], deque] = {}
         self.saw_http = False  # HTTP 지표가 하나라도 있었는지(없으면 HTTP 요청이 없는 시나리오다)
 
@@ -185,7 +212,8 @@ class K6Events:
                 duration = queue.popleft()
                 if not queue:
                     del self._pending[key]
-                yield RequestEvent(name, moment, duration, value > 0.5)
+                code = _k6_code(_cell(row, self._status_at), _cell(row, self._error_code_at))
+                yield RequestEvent(name, moment, duration, value > 0.5, code)
 
     def unpaired(self) -> int:
         return sum(len(queue) for queue in self._pending.values())
@@ -197,12 +225,14 @@ class JMeterEvents:
     REQUIRED = ("timeStamp", "elapsed", "label", "success")
 
     def __init__(self, header: list[str]):
-        at = positions(header, self.REQUIRED, optional=("allThreads",))
+        at = positions(header, self.REQUIRED, optional=("allThreads", "responseCode", "responseMessage"))
         self._start_at = at["timeStamp"]
         self._elapsed_at = at["elapsed"]
         self._label_at = at["label"]
         self._success_at = at["success"]
         self._threads_at = at["allThreads"]
+        self._code_at = at["responseCode"]
+        self._message_at = at["responseMessage"]  # 없으면 묶음을 구분할 수 없어 모두 요청으로 센다
         self.saw_http = False
 
     def feed(self, row: list[str]):
@@ -214,7 +244,11 @@ class JMeterEvents:
         self.saw_http = True
         end = start + int(elapsed)
         success = _cell(row, self._success_at).strip().lower() == "true"
-        yield RequestEvent(_cell(row, self._label_at), end, elapsed, not success)
+        label = _cell(row, self._label_at)
+        if self._message_at is not None and GROUP_MESSAGE.fullmatch(_cell(row, self._message_at)):
+            yield GroupEvent(label, end, elapsed, not success)
+        else:
+            yield RequestEvent(label, end, elapsed, not success, _cell(row, self._code_at).strip())
         threads = _cell(row, self._threads_at).strip()
         if threads:
             try:
@@ -257,12 +291,23 @@ def _summary(durations: array, failed: int, first_ms: int | None, last_ms: int |
     }
 
 
+def _top_codes(counter: Counter) -> list[dict]:
+    """실패 코드를 많은 순으로 MAX_CODES개까지 두고, 나머지는 "그 밖"으로 합친다."""
+    ordered = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+    out = [{"code": code, "count": count} for code, count in ordered[:MAX_CODES]]
+    rest = sum(count for _, count in ordered[MAX_CODES:])
+    if rest:
+        out.append({"code": OTHER_NAME, "count": rest})
+    return out
+
+
 class _NameTotals:
     def __init__(self):
         self.durations = array("d")
         self.failed = 0
         self.first_ms: int | None = None
         self.last_ms: int | None = None
+        self.codes: Counter = Counter()  # 실패한 요청의 응답 코드별 건수(요청에만 쓴다)
 
     @property
     def count(self) -> int:
@@ -286,6 +331,8 @@ class Aggregator:
         self.late = 0  # 저장한 뒤에 온 줄 수
         self.overall = _NameTotals()
         self._names: dict[str, _NameTotals] = {}
+        self._groups: dict[str, _NameTotals] = {}  # 묶음 이름별. 요청 이름과 따로 센다
+        self._group_events = 0
         self._overall_failed = 0
         self.first_ms: int | None = None
         self.last_ms: int | None = None
@@ -301,7 +348,10 @@ class Aggregator:
         if key not in self._names:
             key = key if len(self._names) < MAX_NAMES else OTHER_NAME
             self._names.setdefault(key, _NameTotals())
-        self._names[key].add(event)
+        totals = self._names[key]
+        totals.add(event)
+        if event.failed:
+            totals.codes[event.code[:CODE_MAX] or NO_CODE] += 1
         second = event.end_ms // 1000
         if self._closed(second):
             self.late += 1
@@ -311,6 +361,19 @@ class Aggregator:
         bucket.failed += 1 if event.failed else 0
         bucket.durations.append(event.duration_ms)
         self._mark(second)
+
+    def add_group(self, event: GroupEvent) -> None:
+        """묶음 줄. 전체 값과 초별 값에는 넣지 않는다. 묶음 이름만 따로 센다."""
+        self._group_events += 1
+        key = event.name
+        if key not in self._groups:
+            key = key if len(self._groups) < MAX_NAMES else OTHER_NAME
+            self._groups.setdefault(key, _NameTotals())
+        self._groups[key].add(event)
+
+    @property
+    def has_groups(self) -> bool:
+        return self._group_events > 0
 
     def add_users(self, event: UsersEvent) -> None:
         second = event.ms // 1000
@@ -390,16 +453,33 @@ class Aggregator:
     def result(self, tool: str, threshold_failed: bool, unpaired: int) -> dict:
         names = []
         for name, totals in self._names.items():
-            names.append({"name": name, **_summary(totals.durations, totals.failed, totals.first_ms, totals.last_ms)})
+            names.append({"name": name, **_summary(totals.durations, totals.failed, totals.first_ms, totals.last_ms),
+                          "codes": _top_codes(totals.codes)})
+        groups = [{"name": name, **_summary(totals.durations, totals.failed, totals.first_ms, totals.last_ms)}
+                  for name, totals in self._groups.items()]
         total = self.overall
         return {
             "tool": tool,
             "overall": _summary(total.durations, self._overall_failed, self.first_ms, self.last_ms),
             "names": names,
+            "groups": groups,
             "late_samples": self.late,
             "unpaired_requests": unpaired,
             "threshold_failed": threshold_failed,
         }
+
+
+MIXED_NOTE = "이 측정은 묶음과 개별 요청을 함께 센 값일 수 있습니다. 묶음 이름의 줄을 보세요."
+
+
+def is_mixed_old_result(tool: str, simple: bool, result: dict) -> bool:
+    """JMeter 시나리오 파일 결과인데 묶음 정보(groups)가 없는 옛 결과다. 묶음과 요청이 섞였을 수 있다."""
+    return tool == "jmeter" and not simple and "groups" not in result
+
+
+def code_label(code: str) -> str:
+    """2xx나 3xx 응답 코드인데 실패로 센 요청은 그 사실을 적는다."""
+    return f"{code}(실패로 판정)" if re.fullmatch(r"[23]\d\d", code) else code
 
 
 def local_time_text(second: int) -> str:

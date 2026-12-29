@@ -21,7 +21,7 @@ from urllib.parse import quote, quote_plus
 
 from ..collectors.base import Sample
 from ..collectors.windows import CREATE_NO_WINDOW, _assign_to_job, _close_handle, _create_kill_on_close_job
-from ..load_results import (Aggregator, CsvTail, JMeterEvents, K6Events, LoadFormatError, RequestEvent,
+from ..load_results import (Aggregator, CsvTail, GroupEvent, JMeterEvents, K6Events, LoadFormatError, RequestEvent,
                             UsersEvent, local_time_text)
 from ..load_tools import find_java
 from .base import Job
@@ -49,6 +49,7 @@ JMETER_PROPERTIES = (
     "jmeter.save.saveservice.timestamp=true",
     "jmeter.save.saveservice.response_code=true",
     "jmeter.save.saveservice.thread_counts=true",
+    "jmeter.save.saveservice.response_message=true",  # 묶음 줄을 구분하려고 항상 적는다
 )
 
 
@@ -576,9 +577,13 @@ class LoadJob(Job):
 
     def _add(self, event) -> None:
         if isinstance(event, RequestEvent):
-            # 요청 이름에 변수 값이 들어갔을 수 있으므로 저장 전에 가린다
+            # 요청 이름과 응답 코드에 변수 값이 들어갔을 수 있으므로 저장 전에 가린다
             self._aggregator.add_request(RequestEvent(mask_text(event.name, self._spec.secrets), event.end_ms,
-                                                      event.duration_ms, event.failed))
+                                                      event.duration_ms, event.failed,
+                                                      mask_text(event.code, self._spec.secrets)))
+        elif isinstance(event, GroupEvent):
+            self._aggregator.add_group(GroupEvent(mask_text(event.name, self._spec.secrets), event.end_ms,
+                                                  event.duration_ms, event.failed))
         elif isinstance(event, UsersEvent):
             self._aggregator.add_users(event)
 
@@ -602,7 +607,7 @@ class LoadJob(Job):
         self._threshold_failed = self._spec.tool == "k6" and code == 99
         if self._error is not None:
             return
-        if overall == 0:
+        if overall == 0 and not self._aggregator.has_groups:  # 개별 요청이 없어도 묶음이 있으면 결과다
             tail = mask_text(self._console_tail[-TAIL_CHARS:], self._spec.secrets).strip()
             if code != 0 and not self._stop_requested:
                 # 시작하지 못한 이유(시나리오 문법 오류 등)는 콘솔에 있다
