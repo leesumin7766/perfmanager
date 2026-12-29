@@ -316,6 +316,8 @@ dialog[open].sheet { animation: slide 0.18s ease-out; }
 .panel-body { flex: 1 1 auto; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-5); padding: var(--space-5); }
 .panel-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); background: var(--surface); }
 .panel-foot .summary { margin-right: auto; font-size: 13px; color: var(--muted); }
+.panel-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); min-width: 0; }
+.panel-form .row > textarea { flex: 1 1 260px; width: auto; }
 .group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
 .group > legend, .group-title { font-size: 13px; font-weight: 650; margin-bottom: var(--space-2); }
 .group > legend { float: left; width: 100%; }
@@ -374,7 +376,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .device-line .check { flex: 1 1 200px; min-width: 0; }
 .device-line input[type='password'] { flex: 0 1 190px; }
 .kind-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; border-radius: var(--radius); }
-.kind-icon svg { width: 17px; height: 17px; fill: currentColor; }
+.kind-icon svg { width: 17px; height: 17px; }
 .kind-icon.windows { color: var(--windows); background: var(--windows-soft); }
 .kind-icon.linux { color: var(--linux); background: var(--linux-soft); }
 .kind-icon.vm { color: var(--vm); background: var(--vm-soft); }

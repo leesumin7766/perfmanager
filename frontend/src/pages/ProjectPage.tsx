@@ -1,32 +1,48 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { changedConnectionIds, shouldApplyQuiet } from '../refresh'
 import { api, type Device, type DeviceLink, type LlmModel, type Project } from '../api'
 import { DeviceSection } from '../components/DeviceSection'
 import { LlmModelSection } from '../components/LlmModelSection'
 import { MapView } from '../components/MapView'
 import { RunList } from '../components/RunList'
-import { RunStartForm } from '../components/RunStartForm'
+import { StartSheet } from '../components/StartSheet'
 import { Crumbs, ErrorRetry, ErrorText, HomeLink } from '../components/common'
+import { Segmented, Skeleton, Tabs } from '../components/ui'
 import { isConnectionError, messageOf } from '../errors'
 import { useOnReconnect } from '../hooks'
-import { routeHref, PROJECT_TABS, type ProjectTab } from '../route'
-import { nextTabIndex } from '../ui'
+import { type MapStatus } from '../map'
+import { routeHref, type ProjectTab } from '../route'
 
-const TAB_LABEL: Record<ProjectTab, string> = { map: '맵', runs: '측정', devices: '장비', llm: 'LLM 모델' }
+// 탭 묶음: 장비(맵 또는 목록), 측정, LLM 모델. 주소의 ?tab=map과 ?tab=devices는 장비 탭 안의 보기다. 없으면 맵이다.
+type Group = 'devices' | 'runs' | 'llm'
 
-// 프로젝트 화면. 탭 네 개는 모두 그려 두고 숨긴다. 그래서 입력하던 값과 연결 확인 결과가 탭을 옮겨도 남는다.
-// 비밀번호와 키는 탭을 옮기거나 양식을 접을 때 각 영역이 지운다(active 값으로 알린다).
+function groupOf(tab: ProjectTab | undefined): Group {
+  if (tab === 'runs' || tab === 'llm') {
+    return tab
+  }
+  return 'devices'
+}
+
+// 프로젝트 화면. 탭은 모두 그려 두고 숨긴다. 그래서 입력하던 값과 연결 확인 결과가 탭을 옮겨도 남는다.
+// 측정 시작 칸(StartSheet)은 이 화면이 가지고, 맵과 측정 탭이 함께 연다.
 export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
   const [project, setProject] = useState<Project | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
   const [models, setModels] = useState<LlmModel[]>([])
   const [links, setLinks] = useState<DeviceLink[]>([])
-  // 고른 장비는 맵과 측정 탭이 함께 쓴다. 기본은 모두 고른 것이므로 고르지 않은 장비만 기억한다.
+  const [statuses, setStatuses] = useState<Partial<Record<number, MapStatus>>>({})
+  const [startOpen, setStartOpen] = useState(false)
+  const [openedAt, setOpenedAt] = useState(0)
+  // 측정 시작 칸을 여는 곳(맵, 측정 목록, 장비 목록)은 이 함수를 쓴다. 누른 시각을 함께 정한다.
+  const openStart = () => {
+    setOpenedAt(Date.now())
+    setStartOpen(true)
+  }
+  // 고른 장비는 맵과 측정 칸이 함께 쓴다. 기본은 모두 고른 것이므로 고르지 않은 장비만 기억한다.
   const [unchosenIds, setUnchosenIds] = useState<number[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState(0)
-  const [runFormOpen, setRunFormOpen] = useState(false)
   // 다시 읽을 때 접속 정보가 바뀐 장비만 연결 상태를 지운다. ids는 장비 번호, n은 신호 번호다.
   const [resetSignal, setResetSignal] = useState<{ ids: number[]; n: number }>({ ids: [], n: 0 })
   const devicesRef = useRef<Device[]>([])
@@ -36,7 +52,6 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
   const chosenIds = devices.filter((device) => !unchosenIds.includes(device.id)).map((device) => device.id)
   const setChosenIds = (ids: number[]) =>
     setUnchosenIds(devices.filter((device) => !ids.includes(device.id)).map((device) => device.id))
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const reload = () => setVersion((value) => value + 1)
 
   useEffect(() => {
@@ -127,17 +142,8 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
     window.location.hash = routeHref({ name: 'project', id, tab: next })
   }
 
-  function onTabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const next = nextTabIndex(PROJECT_TABS.length, index, event.key)
-    if (next !== index) {
-      event.preventDefault()
-      tabRefs.current[next]?.focus()
-      goTab(PROJECT_TABS[next])
-    }
-  }
-
   if (!loaded) {
-    return <p>불러오는 중입니다.</p>
+    return <Skeleton lines={5} />
   }
   if (!project) {
     return (
@@ -148,94 +154,89 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
       </>
     )
   }
-  const selected: ProjectTab = tab !== undefined && PROJECT_TABS.includes(tab) ? tab : 'map'
+  const group = groupOf(tab)
+  // 장비 탭 안의 보기: 주소가 ?tab=devices이면 목록, 그 밖이면 맵
+  const view: 'map' | 'list' = tab === 'devices' ? 'list' : 'map'
+
   return (
     <>
       <Crumbs items={[{ label: '프로젝트 목록', href: routeHref({ name: 'home' }) }, { label: project.name }]} />
-      <h1>{project.name}</h1>
+      <div className="page-head">
+        <div className="page-title">
+          <h1>{project.name}</h1>
+        </div>
+      </div>
       <ErrorText message={error} />
 
-      <div role="tablist" aria-label="프로젝트 화면" className="tabs">
-        {PROJECT_TABS.map((item, index) => (
-          <button
-            key={item}
-            ref={(element) => {
-              tabRefs.current[index] = element
-            }}
-            type="button"
-            role="tab"
-            id={`tab-${item}`}
-            aria-selected={selected === item}
-            aria-controls={`panel-${item}`}
-            tabIndex={selected === item ? 0 : -1}
-            className="tab"
-            onClick={() => goTab(item)}
-            onKeyDown={(event) => onTabKey(event, index)}
-          >
-            {TAB_LABEL[item]}
-          </button>
-        ))}
-      </div>
+      <Tabs<Group>
+        label="프로젝트 화면"
+        value={group}
+        onChange={(next) => goTab(next === 'devices' ? (view === 'list' ? 'devices' : 'map') : next)}
+        tabs={[
+          { id: 'devices', label: '장비', count: devices.length },
+          { id: 'runs', label: '측정' },
+          { id: 'llm', label: 'LLM 모델', count: models.length },
+        ]}
+      />
 
-      <div role="tabpanel" id="panel-map" aria-labelledby="tab-map" hidden={selected !== 'map'}>
-        <MapView
-          key={id}
-          projectId={id}
-          devices={devices}
-          links={links}
-          chosenIds={chosenIds}
-          onChosenChange={setChosenIds}
-          onChanged={reload}
-          active={selected === 'map'}
-          resetSignal={resetSignal}
-        />
-      </div>
-
-      <div role="tabpanel" id="panel-runs" aria-labelledby="tab-runs" hidden={selected !== 'runs'}>
-        <section className="section">
-          <div className="form-row">
-            <h2>측정</h2>
-            <button
-              type="button"
-              className={runFormOpen ? undefined : 'primary'}
-              aria-expanded={runFormOpen}
-              onClick={() => setRunFormOpen(!runFormOpen)}
-            >
-              {runFormOpen ? '양식 닫기' : '새 측정'}
+      <div role="tabpanel" id="panel-devices" aria-labelledby="tab-devices" hidden={group !== 'devices'} className="tab-panel">
+        <div className="page-actions">
+          <Segmented<'map' | 'list'>
+            label="장비 보기"
+            value={view}
+            options={[
+              { value: 'map', label: '맵' },
+              { value: 'list', label: '목록' },
+            ]}
+            onChange={(next) => goTab(next === 'list' ? 'devices' : 'map')}
+          />
+          <div className="spacer" />
+          {view === 'list' && (
+            <button type="button" className="primary" onClick={openStart}>
+              측정 시작
             </button>
-          </div>
-          {devices.length === 0 && (
-            <div className="notice section-gap">
-              <p>
-                측정할 장비가 없습니다. 장비를 등록하거나, 장비 없이 할 수 있는 작업(LLM 응답 비교, 부하 테스트)을 고르세요.
-              </p>
-              <button type="button" onClick={() => goTab('devices')}>
-                장비 등록하러 가기
-              </button>
-            </div>
           )}
-          <RunStartForm
+        </div>
+        <div hidden={view !== 'map'}>
+          <MapView
+            key={id}
             projectId={id}
             devices={devices}
-            models={models}
+            links={links}
             chosenIds={chosenIds}
             onChosenChange={setChosenIds}
-            open={runFormOpen}
-            active={selected === 'runs'}
+            onChanged={reload}
+            active={group === 'devices' && view === 'map'}
+            resetSignal={resetSignal}
+            onOpenStart={openStart}
+            onStatusChange={setStatuses}
           />
-          <div className="run-list-area">
-            <RunList projectId={id} />
-          </div>
-        </section>
+        </div>
+        <div hidden={view !== 'list'}>
+          <DeviceSection projectId={id} devices={devices} onChanged={reload} active={group === 'devices' && view === 'list'} />
+        </div>
       </div>
 
-      <div role="tabpanel" id="panel-devices" aria-labelledby="tab-devices" hidden={selected !== 'devices'}>
-        <DeviceSection projectId={id} devices={devices} onChanged={reload} active={selected === 'devices'} />
+      <div role="tabpanel" id="panel-runs" aria-labelledby="tab-runs" hidden={group !== 'runs'} className="tab-panel">
+        <RunList projectId={id} onNew={openStart} />
       </div>
 
-      <div role="tabpanel" id="panel-llm" aria-labelledby="tab-llm" hidden={selected !== 'llm'}>
-        <LlmModelSection projectId={id} models={models} onChanged={reload} active={selected === 'llm'} />
+      <div role="tabpanel" id="panel-llm" aria-labelledby="tab-llm" hidden={group !== 'llm'} className="tab-panel">
+        <LlmModelSection projectId={id} models={models} onChanged={reload} active={group === 'llm'} />
       </div>
+
+      <StartSheet
+        projectId={id}
+        devices={devices}
+        models={models}
+        chosenIds={chosenIds}
+        onChosenChange={setChosenIds}
+        statuses={statuses}
+        open={startOpen}
+        openedAt={openedAt}
+        onClose={() => setStartOpen(false)}
+        resetKey={group + view}
+      />
     </>
   )
 }

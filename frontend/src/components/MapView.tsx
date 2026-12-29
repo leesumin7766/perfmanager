@@ -35,7 +35,6 @@ import {
   setOutcome,
   startCheck,
   statusOf,
-  summaryText,
   usesPassword,
   type CheckOutcome,
   type CheckState,
@@ -45,7 +44,6 @@ import {
 import { passwordDevices } from '../runRequest'
 import { KindIcon, StatusMark } from './MapIcons'
 import { MapDetail } from './MapDetail'
-import { MapStart } from './MapStart'
 import { MapList } from './MapList'
 
 const MAP_HEIGHT = 460
@@ -97,6 +95,8 @@ export function MapView({
   onChanged,
   active,
   resetSignal,
+  onOpenStart,
+  onStatusChange,
 }: {
   projectId: number
   devices: Device[]
@@ -106,6 +106,8 @@ export function MapView({
   onChanged: () => void
   active: boolean // 이 탭이 보이는 중인지. 숨기면 자동 확인과 비밀번호를 멈춘다.
   resetSignal?: { ids: number[]; n: number } // 접속 정보가 바뀐 장비 번호들(다시 읽기에서 온다)
+  onOpenStart: () => void // 측정 시작 칸을 연다
+  onStatusChange?: (statuses: Partial<Record<number, MapStatus>>) => void // 장비마다 연결 상태(측정 시작 칸의 점에 쓴다)
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -140,7 +142,19 @@ export function MapView({
   const mapDevices = useMemo(() => devices.filter((device) => device.kind !== 'windows'), [devices])
   const stored = useMemo(() => positionsOf(mapDevices, size), [mapDevices, size])
   const byId = useMemo(() => new Map(devices.map((device) => [device.id, device])), [devices])
-  const chosen = devices.filter((device) => chosenIds.includes(device.id))
+  // 장비마다 연결 상태를 부모에게 알린다(측정 시작 칸의 점에 쓴다). 바뀐 때만 알린다.
+  const lastStatusKey = useRef('')
+  useEffect(() => {
+    const next: Partial<Record<number, MapStatus>> = {}
+    for (const device of devices) {
+      next[device.id] = statusOf(device, states[device.id], now)
+    }
+    const key = JSON.stringify(next)
+    if (key !== lastStatusKey.current) {
+      lastStatusKey.current = key
+      onStatusChange?.(next)
+    }
+  }, [devices, states, now, onStatusChange])
   const measuredIds = new Set(chosenIds)
   const center = { x: size.w / 2, y: size.h / 2 }
   const selfRadius = SELF_DIAMETER / 2
@@ -868,12 +882,11 @@ export function MapView({
         />
       </div>
 
-      <MapStart
-        projectId={projectId}
-        chosen={chosen}
-        summary={summaryText(chosen, states, now)}
-        active={active}
-      />
+      <div className="page-actions">
+        <button type="button" className="primary" onClick={onOpenStart}>
+          측정 시작
+        </button>
+      </div>
     </div>
   )
 }

@@ -60,9 +60,7 @@ export function ProjectsPage() {
       toast('프로젝트를 등록했습니다.')
       window.location.hash = routeHref({ name: 'project', id: created.id })
     } catch (caught) {
-      if (!isConnectionError(caught)) {
-        setCreateError(messageOf(caught))
-      }
+      setCreateError(messageOf(caught)) // 끊겼을 때의 위쪽 안내는 대화 상자에 가려지므로 여기에도 보인다
     } finally {
       setBusy(false)
     }

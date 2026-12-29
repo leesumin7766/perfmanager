@@ -11,7 +11,7 @@ import { nextTabIndex } from '../ui'
 export type IconName =
   | 'close' | 'help' | 'more' | 'alert' | 'info' | 'check' | 'trash' | 'plus' | 'copy'
   | 'search' | 'chevron' | 'server' | 'pc' | 'vm' | 'link' | 'refresh' | 'play' | 'stop'
-  | 'arrow-left' | 'arrow-right' | 'logo'
+  | 'arrow-left' | 'arrow-right' | 'logo' | 'chat' | 'load'
 
 // 24×24 선 아이콘. 경로는 이 파일에서만 쓴다.
 const ICON_PATHS: Record<IconName, string[]> = {
@@ -35,6 +35,8 @@ const ICON_PATHS: Record<IconName, string[]> = {
   stop: ['M7 7h10v10H7z'],
   'arrow-left': ['M15 6l-6 6 6 6'],
   'arrow-right': ['M9 6l6 6-6 6'],
+  chat: ['M4 5h16v11H9l-5 4z', 'M8 9h8M8 12h5'],
+  load: ['M13 3L5 14h6l-1 7 8-11h-6l1-7z'],
   logo: ['M3 17l5-6 4 3 5-8 4 5', 'M3 21h18'],
 }
 
@@ -396,9 +398,11 @@ export function Field({
   optional = false,
   tip,
   error,
+  name,
   children,
 }: {
   label: string
+  name?: string // 오류가 났을 때 초점을 옮길 칸을 찾는 이름(data-field)
   optional?: boolean
   tip?: string
   error?: string | null
@@ -407,7 +411,7 @@ export function Field({
   const id = useId()
   const errorId = useId()
   return (
-    <div className="field">
+    <div className="field" data-field={name}>
       <div className="label">
         <label htmlFor={id}>{label}</label>
         {optional && <span className="optional">(선택)</span>}

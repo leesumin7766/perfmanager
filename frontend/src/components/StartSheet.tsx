@@ -1,0 +1,616 @@
+// 측정 시작 옆 칸(28단계 파트 B). 맵과 측정 탭이 같은 것을 연다. 예전의 RunStartForm과 MapStart를 합쳤다.
+// 동작은 그대로다: 연결 못 한 장비 안내(24단계), 지문 수락은 누를 때만, 수락해도 시작하지 않음,
+// 비밀번호와 키와 변수 값은 시작에 성공하면 지우고 실패하면 남긴다. 칸을 고치면 안내를 지운다.
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
+import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type LoadTools, type RunCreate } from '../api'
+import { isConnectionError, messageOf } from '../errors'
+import { buildJobBody, pruneForm, validateJobForm, plannedRequests, type JobForm } from '../llm'
+import { routeHref } from '../route'
+import { buildRunBody, defaultRunName, passwordDevices, type RunFormValues } from '../runRequest'
+import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
+import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
+import { fieldOfError, inAdvanced, START_KINDS, summaryLine, type FieldErrors, type FieldKey, type StartKind } from '../startForm'
+import { KIND_LABEL, STATUS_LABEL, hostText, mapKindOf, type MapStatus } from '../map'
+import {
+  applyPrefs,
+  buildLoadBody,
+  changeTool,
+  clearValues,
+  currentPaths,
+  EMPTY_LOAD_FORM,
+  loadPrefs,
+  savePrefs,
+  toolProblem,
+  TOOL_DOWNLOAD_ID,
+  trimPath,
+  validateLoadForm,
+  type LoadForm,
+} from '../load'
+import { Alert, Field, Icon, Segmented, Sheet, StateDot, Tip, type IconName } from './ui'
+import { LlmAdvancedFields, LlmJobPart } from './LlmJobPart'
+import { LoadJobPart } from './LoadJobPart'
+import { needsPassword } from './useDeviceCheck'
+
+// 저장소를 쓸 수 없으면(브라우저 설정 등) 저장하지 않는다.
+function browserStore() {
+  try {
+    return window.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+const EMPTY_JOB: JobForm = {
+  modelIds: [],
+  prompts: [''],
+  repeat: '1',
+  maxTokens: '',
+  temperature: '',
+  timeoutSec: '300',
+  allowExternal: false,
+  apiKeys: {},
+}
+
+const KIND_ICON: Record<StartKind, IconName> = { none: 'pc', llm: 'chat', k6: 'load', jmeter: 'load' }
+
+// 연결 상태 점의 색. 색만으로 알리지 않는다: 글자는 STATUS_LABEL이 쓴다.
+function toneOf(status: MapStatus): 'ok' | 'bad' | 'warn' | 'busy' | undefined {
+  if (status === 'connected') {
+    return 'ok'
+  }
+  if (status === 'not_connected') {
+    return 'bad'
+  }
+  if (status === 'needs_setup') {
+    return 'warn'
+  }
+  if (status === 'checking') {
+    return 'busy'
+  }
+  return undefined
+}
+
+// 24단계 안내: 시작하지 못한 시점의 칸 값. 칸이 바뀌면 안내를 지운다.
+type NoticeState = NotStarted & NoticeContext
+
+export function StartSheet({
+  projectId,
+  devices,
+  models,
+  chosenIds,
+  onChosenChange,
+  statuses,
+  open,
+  openedAt,
+  onClose,
+  resetKey,
+}: {
+  projectId: number
+  devices: Device[]
+  models: LlmModel[]
+  chosenIds: number[]
+  onChosenChange: (ids: number[]) => void
+  statuses: Partial<Record<number, MapStatus>> // 맵이 알려 준 연결 상태(점과 글자)
+  open: boolean
+  openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
+  onClose: () => void
+  resetKey: string // 화면 탭이 바뀌면 바뀐다. 바뀌면 비밀번호와 키를 지운다.
+}) {
+  const store = browserStore()
+  const groupName = useId()
+  const [kind, setKind] = useState<'none' | 'llm' | 'load'>('none')
+  const [job, setJob] = useState<JobForm>(EMPTY_JOB)
+  const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
+  const [loadTools, setLoadTools] = useState<LoadTools | null>(null)
+  useEffect(() => {
+    savePrefs(store, load)
+  }, [store, load])
+  const view = pruneForm(job, models)
+  const [name, setName] = useState('')
+  const [nameEdited, setNameEdited] = useState(false)
+  const [timed, setTimed] = useState(false)
+  const [minutes, setMinutes] = useState('10')
+  const [seconds, setSeconds] = useState('0')
+  const [intervalText, setIntervalText] = useState('1')
+  const [passwords, setPasswords] = useState<Record<number, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [topError, setTopError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [activeId, setActiveId] = useState<number | null>(null)
+  const [notStarted, setNotStarted] = useState<NoticeState | null>(null)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [advancedSlot, setAdvancedSlot] = useState<HTMLElement | null>(null) // 부하 칸이 고급 설정에 넣을 자리
+  // 발 바로 위의 알림이 생기면 보이는 곳으로 옮긴다(긴 양식에서 단추를 눌러도 이유를 놓치지 않게)
+  const showAlert = useCallback((element: HTMLDivElement | null) => element?.scrollIntoView({ block: 'nearest' }), [])
+  const [seen, setSeen] = useState({ open, resetKey, openedAt })
+
+  // 닫거나 탭이 바뀌면 비밀번호와 API 키를 지운다. 나머지 값은 남는다. 열 때 이름을 채운다(고치지 않았을 때만).
+  // 보이는 상태가 바뀔 때 화면을 그리면서 맞춘다(효과로 상태를 바꾸지 않는다).
+  if (seen.open !== open || seen.resetKey !== resetKey || seen.openedAt !== openedAt) {
+    setSeen({ open, resetKey, openedAt })
+    if (!open || seen.resetKey !== resetKey) {
+      setPasswords({})
+      setJob((current) => (Object.keys(current.apiKeys).length === 0 ? current : { ...current, apiKeys: {} }))
+    }
+    // 새로 열 때 이름을 채운다(사용자가 고치지 않았을 때만)
+    if (open && !nameEdited) {
+      setName(defaultRunName(new Date(openedAt)))
+    }
+  }
+
+
+  const selected = devices.filter((device) => chosenIds.includes(device.id))
+  const tileValue: StartKind = kind === 'load' ? load.tool : kind === 'llm' ? 'llm' : 'none'
+  // 시나리오 경로와 주소만 넣기 값은 안내가 맞는지 보는 데 쓴다.
+  const scriptNow = kind === 'load' ? trimPath(currentPaths(load).scriptPath) : ''
+  const simpleNow = kind === 'load' ? JSON.stringify([load.useFile, load.simple]) : ''
+  const nowContext: NoticeContext = {
+    job: kind,
+    chosen: chosenIds.join(','),
+    script: scriptNow,
+    simple: simpleNow,
+    passwords,
+  }
+  // 칸의 값이 바뀌면 안내를 지운다. 되돌려도 다시 나오지 않는다.
+  if (notStarted !== null && !sameNoticeContext(notStarted, nowContext)) {
+    setNotStarted(null)
+  }
+  const notice = notStarted !== null && sameNoticeContext(notStarted, nowContext) ? notStarted : null
+
+  function chooseKind(value: StartKind) {
+    setFieldErrors({}) // 다른 종류의 오류를 남기지 않는다
+    setTopError(null)
+    if (value === 'none' || value === 'llm') {
+      setKind(value)
+      return
+    }
+    setKind('load')
+    setLoad((current) => changeTool(current, value === 'jmeter' ? 'jmeter' : 'k6'))
+  }
+
+  // 오류가 있는 칸으로 초점을 옮긴다. 접힌 고급 설정 안이면 펼친 뒤에 옮긴다.
+  function focusField(key: FieldKey) {
+    window.setTimeout(() => {
+      const tool = key === 'tool' ? document.getElementById(TOOL_DOWNLOAD_ID) : null
+      const box = document.querySelector<HTMLElement>(`#start-form [data-field="${key}"]`)
+      const target =
+        tool ??
+        box?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+        box?.querySelector<HTMLElement>('input, textarea, select') ??
+        box?.querySelector<HTMLElement>('button')
+      target?.focus()
+    }, 0)
+  }
+
+  // 오류 문장을 칸에 잇는다. 칸을 정할 수 없으면 위쪽 알림에 둔다.
+  function fail(message: string) {
+    const key = fieldOfError(message)
+    if (key === null) {
+      setTopError(message)
+      return
+    }
+    setFieldErrors({ [key]: message })
+    if (inAdvanced(key)) {
+      setAdvancedOpen(true)
+    }
+    focusField(key)
+  }
+
+  // 측정 시작. allowMissing이면 연결 못 한 장비가 있어도 작업을 시작하라는 뜻이다(사용자가 누른 경우만).
+  async function startRun(allowMissing: boolean) {
+    setTopError(null)
+    setFieldErrors({})
+    setActiveId(null)
+    setNotStarted(null)
+    let jobBody: LlmJobBody | LoadJobBody | undefined
+    if (kind === 'llm') {
+      const jobError = validateJobForm(view, models)
+      if (jobError !== null) {
+        fail(jobError)
+        return
+      }
+      jobBody = buildJobBody(view, models)
+    }
+    if (kind === 'load') {
+      const missingTool = toolProblem(load, loadTools)
+      if (missingTool !== null) {
+        fail(missingTool)
+        return
+      }
+      const loadError = validateLoadForm(load)
+      if (loadError !== null) {
+        fail(loadError)
+        return
+      }
+      jobBody = buildLoadBody(load)
+    }
+    const form: RunFormValues = { name, intervalText, timed, minutes, seconds }
+    const built = buildRunBody(form, selected, passwords, jobBody)
+    if (!built.ok) {
+      fail(built.error)
+      return
+    }
+    const body: RunCreate = built.body
+    if (allowMissing) {
+      body.allow_missing_devices = true
+    }
+    const snapshot: NoticeContext = { job: kind, chosen: chosenIds.join(','), script: scriptNow, simple: simpleNow, passwords }
+    setBusy(true)
+    try {
+      const run = await api.createRun(projectId, body)
+      // 시작에 성공했을 때만 변수 값, 비밀번호, API 키를 비운다. 실패하면 모두 남는다.
+      setLoad((current) => clearValues(current))
+      setPasswords({})
+      setJob((current) => ({ ...current, apiKeys: {} }))
+      onClose()
+      window.location.hash = routeHref({ name: 'run', id: run.id })
+    } catch (caught) {
+      const missing = notStartedOf(caught)
+      if (missing !== null) {
+        setNotStarted({ ...missing, ...snapshot })
+      } else if (caught instanceof ApiError && caught.status === 409) {
+        setTopError(caught.message)
+        if (caught.message.includes('진행 중')) {
+          const active = await api.activeRun().catch(() => null)
+          setActiveId(active ? active.id : null)
+        }
+      } else {
+        setTopError(messageOf(caught)) // 끊겼을 때의 위쪽 안내는 이 칸에 가려지므로 여기에도 보인다
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chosenCount = selected.length
+  const summary = summaryLine(chosenCount, timed, minutes, seconds)
+
+  return (
+    <>
+      {open && (
+        <Sheet
+          title="측정 시작"
+          onClose={onClose}
+          wide
+          helpTopic="measure"
+          footer={
+            <>
+              <span className="summary">
+                {summary}
+                {kind === 'llm' && ` · 요청 ${plannedRequests(view, models) ?? '-'}개`}
+              </span>
+              <button type="button" onClick={onClose}>
+                취소
+              </button>
+              <button type="submit" form="start-form" className="primary" disabled={busy}>
+                {busy ? '연결 중…' : '측정 시작'}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="start-form"
+            className="panel-form"
+            noValidate
+            onChange={(event) => {
+              // 고친 칸의 오류는 바로 지운다
+              const key = (event.target as HTMLElement).closest<HTMLElement>('[data-field]')?.dataset.field as FieldKey | undefined
+              if (key !== undefined && fieldErrors[key] !== undefined) {
+                setFieldErrors({})
+              }
+            }}
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault()
+              void startRun(false)
+            }}
+          >
+            <fieldset className="group">
+              <legend className="sr-only">측정 종류</legend>
+              <div className="tiles" role="radiogroup" aria-label="측정 종류">
+                {START_KINDS.map((item) => (
+                  <label key={item.value} className="tile">
+                    <input
+                      type="radio"
+                      name={groupName}
+                      value={item.value}
+                      data-autofocus={tileValue === item.value ? true : undefined}
+                      checked={tileValue === item.value}
+                      onChange={() => chooseKind(item.value)}
+                    />
+                    <Icon name={KIND_ICON[item.value]} />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            {kind === 'llm' && (
+              <LlmJobPart
+                models={models}
+                value={view}
+                onChange={setJob}
+                onRegister={() => {
+                  onClose()
+                  window.location.hash = routeHref({ name: 'project', id: projectId, tab: 'llm' })
+                }}
+                errors={fieldErrors}
+              />
+            )}
+            {kind === 'load' && (
+              <LoadJobPart
+                value={load}
+                onChange={setLoad}
+                onTools={setLoadTools}
+                errors={fieldErrors}
+                advancedSlot={advancedSlot}
+                onOpenAdvanced={() => setAdvancedOpen(true)}
+              />
+            )}
+
+            <fieldset className="group" data-field="devices">
+              <legend>
+                장비{' '}
+                <Tip label="장비">비밀번호를 비우면 그 장비는 연결하지 않고 건너뜁니다.</Tip>
+              </legend>
+              {devices.length === 0 ? (
+                <div className="device-lines">
+                  <div className="device-line">
+                    <span className="muted">장비가 없습니다</span>
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose()
+                        window.location.hash = routeHref({ name: 'project', id: projectId, tab: 'map' })
+                      }}
+                    >
+                      장비 탭으로
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="device-lines">
+                  {devices.map((device) => {
+                    const on = chosenIds.includes(device.id)
+                    const status = statuses[device.id]
+                    const kindKey = mapKindOf(device)
+                    return (
+                      <div key={device.id} className="device-line">
+                        <label className="check">
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={(event) =>
+                              onChosenChange(
+                                event.target.checked
+                                  ? [...chosenIds.filter((id) => id !== device.id), device.id]
+                                  : chosenIds.filter((id) => id !== device.id),
+                              )
+                            }
+                          />
+                          <span className={`kind-icon ${kindKey}`} aria-hidden="true">
+                            <Icon name={kindKey === 'windows' ? 'pc' : kindKey === 'vm' ? 'vm' : 'server'} />
+                          </span>
+                          <span>
+                            {device.name}
+                            <span className="cell-sub">{device.kind === 'windows' ? KIND_LABEL[kindKey] : `${KIND_LABEL[kindKey]} · ${hostText(device)}`}</span>
+                          </span>
+                        </label>
+                        {status !== undefined && device.kind !== 'windows' && (
+                          <StateDot tone={toneOf(status)}>{STATUS_LABEL[status]}</StateDot>
+                        )}
+                        {on && passwordDevices([device]).length > 0 && (
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            aria-label={`${device.name} 비밀번호`}
+                            placeholder="비밀번호 (저장하지 않음)"
+                            value={passwords[device.id] ?? ''}
+                            onChange={(event) => setPasswords((list) => ({ ...list, [device.id]: event.target.value }))}
+                          />
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              {fieldErrors.devices !== undefined && <p className="field-error" role="alert">{fieldErrors.devices}</p>}
+            </fieldset>
+
+            <div className="fields">
+              <Field label="측정 이름" name="name" error={fieldErrors.name ?? null}>
+                {(control) => (
+                  <input
+                    {...control}
+                    value={name}
+                    onChange={(event) => {
+                      setNameEdited(true)
+                      setName(event.target.value)
+                    }}
+                  />
+                )}
+              </Field>
+              <div className="field">
+                <span className="label" aria-hidden="true">
+                  측정 시간
+                </span>
+                <Segmented
+                  label="측정 시간"
+                  value={timed ? 'timed' : 'direct'}
+                  options={[
+                    { value: 'direct', label: '직접 종료' },
+                    { value: 'timed', label: '시간 지정' },
+                  ]}
+                  onChange={(next) => setTimed(next === 'timed')}
+                />
+              </div>
+            </div>
+            {timed && (
+              <div className="fields" data-field="duration">
+                <Field label="분">
+                  {(control) => <input {...control} type="number" min={0} value={minutes} onChange={(event) => setMinutes(event.target.value)} />}
+                </Field>
+                <Field label="초">
+                  {(control) => (
+                    <input {...control} type="number" min={0} max={59} value={seconds} onChange={(event) => setSeconds(event.target.value)} />
+                  )}
+                </Field>
+                {fieldErrors.duration !== undefined && <p className="field-error wide" role="alert">{fieldErrors.duration}</p>}
+              </div>
+            )}
+
+            <details className="more" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
+              <summary>고급 설정</summary>
+              <div className="stack">
+                {kind === 'load' && <div className="stack" ref={setAdvancedSlot} />}
+                <Field label="측정 간격(초)" name="interval" error={fieldErrors.interval ?? null}>
+                  {(control) => (
+                    <input {...control} type="number" min={1} max={60} value={intervalText} onChange={(event) => setIntervalText(event.target.value)} />
+                  )}
+                </Field>
+                {kind === 'llm' && <LlmAdvancedFields value={view} onChange={setJob} errors={fieldErrors} />}
+              </div>
+            </details>
+
+            {topError !== null && (
+              <div ref={showAlert}>
+                <Alert
+                  tone="bad"
+                  title={topError}
+                  actions={
+                    activeId !== null ? (
+                      <a className="button" href={routeHref({ name: 'run', id: activeId })}>
+                        측정 보기
+                      </a>
+                    ) : undefined
+                  }
+                />
+              </div>
+            )}
+            {notice !== null && (
+              <div ref={showAlert}>
+              <NotStartedAlert
+                notice={notice}
+                devices={devices}
+                passwords={passwords}
+                busy={busy}
+                onRetry={() => void startRun(false)}
+                onRunAnyway={() => void startRun(true)}
+              />
+              </div>
+            )}
+
+            {kind === 'load' && (
+              <div data-field="confirm">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={load.confirmed}
+                    onChange={(event) => setLoad({ ...load, confirmed: event.target.checked })}
+                  />
+                  부하를 줘도 되는 대상입니다
+                </label>
+                {fieldErrors.confirm !== undefined && <p className="field-error" role="alert">{fieldErrors.confirm}</p>}
+              </div>
+            )}
+          </form>
+        </Sheet>
+      )}
+    </>
+  )
+}
+
+// 연결하지 못한 장비가 있어 시작하지 않았을 때의 안내. 장비마다 이유를 한 줄로 보이고, 처음 보는 서버면 지문과 수락 단추를 보인다.
+// 수락해도 측정은 시작하지 않는다. 두 단추는 서로 다른 이름이다.
+function NotStartedAlert({
+  notice,
+  devices,
+  passwords,
+  busy,
+  onRetry,
+  onRunAnyway,
+}: {
+  notice: NotStarted
+  devices: Device[]
+  passwords: Record<number, string>
+  busy: boolean
+  onRetry: () => void
+  onRunAnyway: () => void
+}) {
+  const [acceptNote, setAcceptNote] = useState<Record<number, string>>({})
+  const [accepting, setAccepting] = useState<number | null>(null)
+  const [accepted, setAccepted] = useState<number[]>([]) // 지문을 수락하고 연결까지 확인한 장비
+  const allReady = notice.devices.every((device) => accepted.includes(device.id))
+
+  async function accept(device: NotStartedDevice, fingerprint: string) {
+    const full = devices.find((item) => item.id === device.id)
+    const body: { password?: string; accept_host_key: string } = { accept_host_key: fingerprint }
+    if (full !== undefined && needsPassword(full)) {
+      body.password = passwords[device.id] ?? ''
+    }
+    setAccepting(device.id)
+    try {
+      await api.checkDevice(device.id, body)
+      setAccepted((list) => [...list, device.id])
+    } catch (caught) {
+      setAcceptNote((list) => ({ ...list, [device.id]: isConnectionError(caught) ? '서버에 연결할 수 없습니다.' : messageOf(caught) }))
+    } finally {
+      setAccepting(null)
+    }
+  }
+
+  return (
+    <Alert
+      tone={allReady ? 'info' : 'warn'}
+      title={allReady ? '연결을 확인했습니다. 측정은 아직 시작하지 않았습니다.' : notice.message}
+      actions={
+        <>
+          <button type="button" onClick={onRetry} disabled={busy}>
+            다시 시작
+          </button>
+          {!allReady && (
+            <button type="button" onClick={onRunAnyway} disabled={busy}>
+              서버 값 없이 진행
+            </button>
+          )}
+        </>
+      }
+    >
+      <ul>
+        {notice.devices.map((device) => (
+          <li key={device.id}>
+            {device.name}: {accepted.includes(device.id) ? '연결됨' : deviceReasonText(device)}
+          </li>
+        ))}
+      </ul>
+      {notice.devices
+        .filter((device) => device.fingerprint !== null && !accepted.includes(device.id))
+        .map((device) => {
+          const full = devices.find((item) => item.id === device.id)
+          const pwMissing = full !== undefined && needsPassword(full) && (passwords[device.id] ?? '') === ''
+          return (
+            <div key={device.id} className="stack">
+              <span>
+                {device.name}의 서버 지문: <code>{device.fingerprint}</code>
+              </span>
+              <span>서버 관리자가 알려 준 지문과 같을 때만 수락하세요.</span>
+              {acceptNote[device.id] !== undefined ? (
+                <span role="status">{acceptNote[device.id]}</span>
+              ) : (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => void accept(device, device.fingerprint ?? '')}
+                    disabled={busy || accepting !== null || pwMissing}
+                  >
+                    지문이 같습니다
+                  </button>
+                </div>
+              )}
+              {pwMissing && <span className="field-error">비밀번호 칸에 비밀번호를 입력한 뒤 수락하세요.</span>}
+            </div>
+          )
+        })}
+    </Alert>
+  )
+}

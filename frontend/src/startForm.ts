@@ -1,0 +1,97 @@
+// 28단계 파트 B: 측정 시작 양식의 순수 판단. 오류 문장을 어느 칸에 잇는지, 고급 설정을 펼쳐야 하는지 정한다.
+// 문장은 검사 함수(load.ts, llm.ts, runRequest.ts, startCheck.ts)가 만든 것을 그대로 쓴다. 여기서는 문장으로 칸을 찾는다.
+
+export type FieldKey =
+  | 'name'
+  | 'interval'
+  | 'duration'
+  | 'devices'
+  | 'model'
+  | 'prompt'
+  | 'repeat'
+  | 'maxTokens'
+  | 'temperature'
+  | 'timeout'
+  | 'external'
+  | 'key'
+  | 'tool'
+  | 'toolPath'
+  | 'script'
+  | 'url'
+  | 'users'
+  | 'seconds'
+  | 'think'
+  | 'variables'
+  | 'confirm'
+  | 'target'
+
+export type FieldErrors = Partial<Record<FieldKey, string>>
+
+// 접힌 고급 설정 안에 있는 칸. 오류가 여기 있으면 고급 설정을 펼치고 초점을 옮긴다.
+export const ADVANCED_FIELDS: FieldKey[] = ['interval', 'maxTokens', 'temperature', 'timeout', 'toolPath', 'target']
+
+// 칸 순서대로 맞춘다. 더 구체적인 문장을 먼저 본다(예: "도구 경로"는 "도구"보다 먼저).
+// 사용자가 지은 이름(변수, 모델)이 들어가는 문장은 맨 앞에서 가린다. 이름 때문에 다른 칸으로 가지 않는다.
+const RULES: [string, FieldKey][] = [
+  ['API 키', 'key'],
+  ['변수', 'variables'],
+  ['측정 이름', 'name'],
+  ['측정 시간', 'duration'],
+  ['측정 간격', 'interval'],
+  ['측정할 장비', 'devices'],
+  ['출력 토큰', 'maxTokens'],
+  ['temperature', 'temperature'],
+  ['답변 제한 시간', 'timeout'],
+  ['외부 서버', 'external'],
+  ['도구 경로', 'toolPath'],
+  ['내려받기', 'tool'],
+  ['부하 도구', 'tool'],
+  ['시나리오 파일', 'script'],
+  ['시험할 주소', 'url'],
+  ['주소는', 'url'],
+  ['동시 접속자', 'users'],
+  ['시험 시간', 'seconds'],
+  ['쉬는 시간', 'think'],
+  ['대상 이름', 'target'],
+  ['부하를 줘도', 'confirm'],
+  ['모델을', 'model'],
+  ['질문은', 'prompt'],
+  ['반복 횟수', 'repeat'],
+]
+
+// 오류 문장이 어느 칸의 것인지. 알 수 없으면 null이고, 그때는 양식 위쪽의 알림에 둔다.
+export function fieldOfError(message: string): FieldKey | null {
+  for (const [text, key] of RULES) {
+    if (message.includes(text)) {
+      return key
+    }
+  }
+  return null
+}
+
+export function inAdvanced(key: FieldKey): boolean {
+  return ADVANCED_FIELDS.includes(key)
+}
+
+// 종류 선택지. 값은 화면 상태의 값이다(load는 도구 이름으로 나뉜다).
+export const START_KINDS = [
+  { value: 'none', label: '장비만' },
+  { value: 'llm', label: 'LLM 응답 비교' },
+  { value: 'k6', label: 'k6 부하' },
+  { value: 'jmeter', label: 'JMeter 부하' },
+] as const
+
+export type StartKind = (typeof START_KINDS)[number]['value']
+
+// 요약 한 줄: "장비 2대 · 직접 종료", 시간을 지정했으면 "10분". 장비가 없으면 장비를 뺀다.
+export function summaryLine(deviceCount: number, timed: boolean, minutes: string, seconds: string): string {
+  const parts: string[] = []
+  if (deviceCount > 0) {
+    parts.push(`장비 ${deviceCount}대`)
+  }
+  const minute = Number(minutes) || 0
+  const second = Number(seconds) || 0
+  const time = [minute > 0 ? `${minute}분` : '', second > 0 || minute === 0 ? `${second}초` : ''].filter(Boolean).join(' ')
+  parts.push(timed ? time : '직접 종료')
+  return parts.join(' · ')
+}

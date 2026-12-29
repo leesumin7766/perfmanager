@@ -45,7 +45,7 @@ describe('부하 도구가 없을 때', () => {
     expect(missingItems(remembered, NONE)).toEqual(['jmeter', 'java'])
   })
   it('시작을 누르면 이유를 알린다', () => {
-    expect(toolProblem(JMETER, NONE)).toBe('이 PC에 JMeter와 Java가 없습니다. 부하 도구 설정의 "내려받기"를 누르세요.')
+    expect(toolProblem(JMETER, NONE)).toBe('이 PC에 JMeter와 Java가 없습니다. "내려받기"를 누르세요.')
     const running: LoadTools = { ...NONE, download: { ...NONE.download, state: 'running' } }
     expect(toolProblem(JMETER, running)).toContain('내려받는 중')
     expect(toolProblem(JMETER, having({ java: 'a', jmeter: 'b' }))).toBeNull()

@@ -313,7 +313,7 @@ export function toolProblem(form: LoadForm, tools: LoadTools | null): string | n
   if (tools.download.state === 'running') {
     return '부하 도구를 내려받는 중입니다. 끝난 뒤에 시작하세요.'
   }
-  return `이 PC에 ${itemNames(tools, missing)}가 없습니다. 부하 도구 설정의 "내려받기"를 누르세요.`
+  return `이 PC에 ${itemNames(tools, missing)}가 없습니다. "내려받기"를 누르세요.`
 }
 
 // 진행률은 받을 것 전체의 크기를 기준으로 한다.
