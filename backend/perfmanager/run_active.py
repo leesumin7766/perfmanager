@@ -67,6 +67,7 @@ class Target:
     status: str = "running"
     start_result: str | None = None  # not_connected, start_failed: 시작하지 못한 장비(측정에서 세지 않는다)
     error: str | None = None
+    fingerprint: str | None = None  # 처음 보는 서버의 지문. 저장된 키와 다른 서버에는 없다(수락을 권하지 않는다)
     log_file: str = ""
     missing: list = field(default_factory=list)
     pending: list = field(default_factory=list)  # Linux: 로그를 받았지만 아직 저장하지 않은 값
@@ -81,6 +82,20 @@ def _connection_blocked(device: dict, password: str | None) -> str | None:
         return "접속 정보를 입력하지 않았습니다. 맵에서 주소와 사용자 이름을 입력하세요."
     if device["key_path"] is None and not password:
         return "비밀번호가 없어 연결하지 않았습니다. 비밀번호를 입력하거나 SSH 키를 설정하세요."
+    return None
+
+
+def _mask(text: str, secrets: list[str]) -> str:
+    """비밀 값을 *** 로 가린다. 긴 값부터 바꾼다."""
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, "***")
+    return text
+
+
+def _unknown_fingerprint(error: ConnectStepError) -> str | None:
+    """처음 보는 서버의 지문만 돌려준다. 저장된 키와 다른 서버는 지문을 주지 않는다(수락을 권하지 않는다)."""
+    if isinstance(error, HostKeyError) and error.code == "unknown_host_key":
+        return error.fingerprint
     return None
 
 
@@ -189,10 +204,12 @@ class ActiveRun:
     # ---- 시작 ----
 
     def start(self, devices: list[dict], passwords: dict[int, str], duration_sec: int | None,
-              job: dict | None = None) -> None:
+              job: dict | None = None, allow_missing: bool = False) -> None:
         """장비를 시작한다. 장비 하나가 시작하지 못해도 나머지는 계속한다(그 장비는 start_result로 남는다).
         Linux는 동시에(최대 LINUX_START_WORKERS), 그다음 Windows, 자체 사용량, 작업 순서다.
-        DB 오류처럼 장비와 관계없는 실패는 그대로 올린다(호출한 쪽이 측정 전체를 취소한다)."""
+        작업이 있고 연결하지 못한 장비가 있으면, 작업을 시작하기 전에 RunError(409)로 멈춘다.
+        allow_missing이면 그대로 진행한다. DB 오류처럼 장비와 관계없는 실패는 그대로 올린다
+        (호출한 쪽이 측정 전체를 취소한다)."""
         self.writer.start()
         linux = [d for d in devices if d["kind"] == "linux"]
         if linux:
@@ -203,7 +220,26 @@ class ActiveRun:
             self._start_windows(device)
         self._start_self()
         if job is not None:
+            if not allow_missing:
+                error = self._missing_error(passwords)
+                if error is not None:
+                    raise error  # 작업은 한 번도 시작하지 않는다. 정리는 호출한 쪽이 한다.
             self._start_job(job)  # 장비와 자체 사용량이 모두 시작된 뒤에 작업을 시작한다
+
+    def _missing_error(self, passwords: dict[int, str]) -> RunError | None:
+        """작업을 시작하기 전에 연결하지 못한 장비를 확인한다. 있으면 409 detail(장비마다 이유와 지문)을 돌려준다.
+        이유와 메시지에는 비밀번호가 들어가지 않도록 가린다."""
+        secrets = [value for value in passwords.values() if value]
+        with self._state:
+            missing = [t for t in self.targets.values()
+                       if t.kind in ("linux", "windows") and t.start_result is not None]
+            devices = [{"id": t.device_id, "name": t.name, "reason": _mask(t.error or "", secrets),
+                        "fingerprint": t.fingerprint} for t in missing]
+        if not missing:
+            return None
+        message = (f"연결하지 못한 장비가 {len(missing)}대 있어 작업을 시작하지 않았습니다. "
+                   "장비를 고쳐 다시 시작하거나 '서버 값 없이 진행'을 누르세요.")
+        return RunError(409, {"code": "devices_not_ready", "message": message, "devices": devices})
 
     def _start_job(self, job: dict) -> None:
         """작업을 시작한다. 작업이 대상 이름과 종류(kind)를 정한다. 대상을 먼저 적고 나서 시작한다."""
@@ -259,12 +295,13 @@ class ActiveRun:
                     target.status = "completed"
                     self._persist(name, status="completed")
 
-    def _not_started(self, target: Target, result: str, message: str) -> None:
+    def _not_started(self, target: Target, result: str, message: str, fingerprint: str | None = None) -> None:
         """시작하지 못한 장비. 실패로 세지 않고(start_result로 구분), 값을 저장하지 않는다."""
         with self._state:
             target.start_result = result
             target.status = "failed"
             target.error = message
+            target.fingerprint = fingerprint
             self._persist(target.name, status="failed", error=message, start_result=result)
 
     def started_device_count(self) -> int:
@@ -298,7 +335,7 @@ class ActiveRun:
                 (duration_sec or DEFAULT_DURATION_SEC) + LINUX_EXTRA_SEC)
             collector.start()
         except ConnectStepError as error:
-            self._not_started(target, NOT_CONNECTED, _connect_message(error))
+            self._not_started(target, NOT_CONNECTED, _connect_message(error), _unknown_fingerprint(error))
             return
         except Exception as error:
             self._not_started(target, START_FAILED, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}")

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, ApiError, type CheckResult, type Device } from '../api'
 import { isConnectionError, messageOf } from '../errors'
+import { keepPasswordAfterFailure } from '../checkRules'
 
 type HostKeyInfo = { code: string; fingerprint?: string }
 
@@ -29,8 +30,10 @@ export function useDeviceCheck(device: Device, onChecked: () => void, onFailed?:
   const [changed, setChanged] = useState(false)
 
   // accept가 null이면 처음 확인, 지문이면 그 지문을 수락하고 다시 확인한다.
-  async function run(accept: string | null) {
-    if (needsPassword(device) && password === '') {
+  // target은 방금 저장한 접속 정보다(부모가 다시 읽기 전이어도 그 값으로 확인한다). 없으면 장비 그대로다.
+  // 비밀번호는 성공하면 지운다. 처음 보는 서버라 지문을 물을 때는 남겨 두어 지문을 수락할 때 다시 묻지 않는다.
+  async function run(accept: string | null, target: Device = device) {
+    if (needsPassword(target) && password === '') {
       setError('비밀번호를 입력하세요.')
       return
     }
@@ -38,20 +41,24 @@ export function useDeviceCheck(device: Device, onChecked: () => void, onFailed?:
     setError(null)
     setResult(null)
     const body: { password?: string; accept_host_key?: string } = {}
-    if (needsPassword(device)) {
+    if (needsPassword(target)) {
       body.password = password
     }
     if (accept !== null) {
       body.accept_host_key = accept
     }
+    // 성공하면 지운다. 실패하면 규칙대로 남긴다(저장된 키와 다른 서버만 지운다).
+    let keepPassword = false
     try {
-      const next = await api.checkDevice(device.id, body)
+      const next = await api.checkDevice(target.id, body)
       setResult(next)
       setFingerprint(null)
       setChanged(false)
+      setPassword('')
       onChecked()
     } catch (caught) {
       const info = caught instanceof ApiError ? hostKeyInfo(caught) : null
+      keepPassword = keepPasswordAfterFailure(info?.code ?? null)
       if (info?.code === 'changed_host_key') {
         setChanged(true)
         setFingerprint(null)
@@ -70,7 +77,9 @@ export function useDeviceCheck(device: Device, onChecked: () => void, onFailed?:
         }
       }
     } finally {
-      setPassword('')
+      if (!keepPassword) {
+        setPassword('')
+      }
       setBusy(false)
     }
   }

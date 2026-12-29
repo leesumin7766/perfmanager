@@ -35,7 +35,10 @@ def list_runs(project_id: Id, conn: Conn):
         "SELECT id, name, status, interval_sec, duration_sec, started_at, ended_at,"
         " json_extract(job, '$.type') AS job_type,"
         " EXISTS (SELECT 1 FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ('windows', 'linux'))"
-        " AS has_devices FROM runs WHERE project_id = ? ORDER BY id DESC", (project_id,))
+        " AS has_devices,"
+        " (SELECT COUNT(*) FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ('windows', 'linux')"
+        " AND t.start_result IS NOT NULL) AS not_started_devices"
+        " FROM runs WHERE project_id = ? ORDER BY id DESC", (project_id,))
     return [{**dict(row), "has_devices": bool(row["has_devices"])} for row in rows]
 
 

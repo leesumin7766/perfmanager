@@ -1,8 +1,8 @@
 from fastapi import APIRouter, HTTPException, Request
 
-from ..jobs.load import LoadError, check_tool
+from ..jobs.load import LoadError, check_tool, validate_script_path
 from ..load_tools import ToolError, describe
-from ..schemas import LoadCheckIn, ToolDownloadIn
+from ..schemas import LoadCheckIn, LoadCheckScriptIn, ToolDownloadIn
 
 router = APIRouter(prefix="/api")
 
@@ -14,6 +14,16 @@ def check_load_tool(body: LoadCheckIn):
         return check_tool(body.tool, body.tool_path)
     except LoadError as error:
         raise HTTPException(error.status, error.detail) from None
+
+
+@router.post("/load/check-script")
+def check_load_script(body: LoadCheckScriptIn):
+    """시나리오 파일이 시작할 때와 같은 규칙으로 맞는지 본다. 파일 내용은 읽지도 돌려주지도 않는다."""
+    try:
+        validate_script_path(body.tool, body.script_path)
+    except LoadError as error:
+        raise HTTPException(error.status, error.detail) from None
+    return {"ok": True}
 
 
 @router.get("/load/tools")

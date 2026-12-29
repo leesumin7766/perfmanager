@@ -188,7 +188,10 @@ function DeviceRow({ device, onChanged, active }: { device: Device; onChanged: (
   // 비밀번호가 필요 없으면 한 번 누르면 바로 확인한다. 필요하면 패널을 열어 입력받는다.
   function startCheck() {
     if (needsPassword(device)) {
-      setOpen((value) => !value)
+      if (open) {
+        check.setPassword('') // 패널을 닫으면 입력한 비밀번호를 지운다
+      }
+      setOpen(!open)
       return
     }
     setOpen(true)

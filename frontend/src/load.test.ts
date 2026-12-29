@@ -174,13 +174,17 @@ describe('빈 값과 시작 뒤의 값 비우기', () => {
   it('이름은 있는데 값이 빈 변수를 알린다. 빈 값도 보낼 수 있으므로 검사는 통과한다', () => {
     let form = filled()
     form = addVariable(form)
-    form = updateVariable(form, 1, { name: 'TOKEN', value: '' })
+    // 24단계: 가리기를 켠 변수(새 변수의 기본값)는 비어 있으면 시작을 막는다. 가리지 않는 변수만 안내한다.
+    form = updateVariable(form, 1, { name: 'TOKEN', value: '', hide: false })
     form = addVariable(form)
     form = updateVariable(form, 2, { name: 'BASE', value: 'http://a' })
     expect(emptyValueNames(form.variables)).toEqual(['TOKEN'])
     expect(emptyValueNote(form.variables)).toBe('값이 빈 변수: TOKEN. 빈 값도 보낼 수 있습니다.')
     expect(validateLoadForm(form)).toBeNull()
     expect(emptyValueNote([])).toBeNull()
+    expect(validateLoadForm(updateVariable(form, 1, { hide: true }))).toBe(
+      "변수 'TOKEN'의 값이 비어 있습니다. 비워 두려면 '결과에서 가리기'를 끄세요.",
+    )
   })
 
   it('시작에 성공했을 때만 값을 비운다. 이름과 가리기 여부는 남는다', () => {

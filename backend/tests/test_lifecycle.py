@@ -179,9 +179,10 @@ def test_real_working_set_is_positive():
 
 def _run_cli(data_dir: Path, timeout=60):
     import os
-    env = {**os.environ, "PERFMANAGER_DATA_DIR": str(data_dir)}
+    # 자식은 UTF-8로 쓰고, 부모도 UTF-8로 읽는다(로케일 기본 인코딩인 cp949로 읽으면 글자가 깨진다).
+    env = {**os.environ, "PERFMANAGER_DATA_DIR": str(data_dir), "PYTHONIOENCODING": "utf-8"}
     return subprocess.run([sys.executable, "-m", "perfmanager"], cwd=BACKEND, env=env,
-                          capture_output=True, text=True, timeout=timeout)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def test_second_instance_exits_with_code_1_and_does_not_touch_db(tmp_path):

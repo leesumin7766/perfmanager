@@ -222,6 +222,11 @@ class LoadJobIn(InputModel):
         for name in self.visible_variables:
             if name not in self.variables:
                 raise ValueError(f"보이기로 한 변수 '{name}'이(가) 변수 목록에 없습니다.")
+        visible = set(self.visible_variables)
+        for name, value in self.variables.items():
+            # 가리는 변수(결과에서 가리기를 켠 변수)는 비어 있으면 시작하지 않는다. 이름만 보이고 값은 보이지 않는다.
+            if name not in visible and value.strip() == "":
+                raise ValueError(f"변수 '{name}'의 값이 비어 있습니다. 비워 두려면 '결과에서 가리기'를 끄세요.")
         return self
 
     @field_validator("tool_path", "script_path")
@@ -251,6 +256,11 @@ class LoadCheckIn(InputModel):
     tool_path: str = Field(min_length=1, max_length=1000)
 
 
+class LoadCheckScriptIn(InputModel):
+    tool: Literal["k6", "jmeter"]
+    script_path: str = Field(min_length=1, max_length=1000)
+
+
 class RunCreate(InputModel):
     name: Name
     device_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(default_factory=list)
@@ -258,6 +268,7 @@ class RunCreate(InputModel):
     duration_sec: Annotated[StrictInt, Field(ge=1, le=86400)] | None = None
     passwords: dict[str, str] | None = None
     job: Annotated[LlmJobIn | LoadJobIn, Field(discriminator="type")] | None = None
+    allow_missing_devices: StrictBool = False  # 작업이 있을 때 연결 안 된 장비가 있어도 진행한다(사용자가 고른 경우)
 
     @model_validator(mode="after")
     def check_run(self):

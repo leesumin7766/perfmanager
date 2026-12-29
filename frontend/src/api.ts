@@ -234,6 +234,7 @@ export type RunSummary = {
   duration_sec: number | null
   job_type?: string | null // 목록에서만 온다. 작업이 없으면 null
   has_devices: boolean // 장비 지표(windows나 linux 대상)가 있으면 true. 목록에서만 온다
+  not_started_devices?: number // 시작하지 못한 장비 수(자체 사용량과 작업은 세지 않는다). 목록과 측정 정보에서 온다
 }
 
 export type RunTarget = {
@@ -338,6 +339,7 @@ export type RunCreate = {
   duration_sec?: number
   passwords?: Record<string, string>
   job?: LlmJobBody | LoadJobBody
+  allow_missing_devices?: boolean // 작업이 있을 때 연결 안 된 장비가 있어도 진행한다. 사용자가 '서버 값 없이 진행'을 누른 경우만 true다
 }
 
 export type LlmApi = 'ollama' | 'openai'
@@ -469,6 +471,9 @@ export const api = {
   // 도구 확인: k6는 버전, JMeter는 폴더 파일과 java 버전. 실패하면 서버의 한국어 이유로 ApiError가 된다.
   checkLoadTool: (body: { tool: 'k6' | 'jmeter'; tool_path: string }, signal?: AbortSignal) =>
     request<{ tool: string; version: string }>('POST', '/api/load/check', body, signal),
+  // 시나리오 파일이 시작할 때와 같은 규칙으로 맞는지만 본다. 파일 내용은 읽지 않는다.
+  checkLoadScript: (body: { tool: 'k6' | 'jmeter'; script_path: string }, signal?: AbortSignal) =>
+    request<{ ok: boolean }>('POST', '/api/load/check-script', body, signal),
   // 부하 도구가 이 PC에 있는지와 내려받기 진행 상태
   loadTools: (signal?: AbortSignal) => request<LoadTools>('GET', '/api/load/tools', undefined, signal),
   downloadTools: (items: ToolItem[]) => request<LoadTools>('POST', '/api/load/tools/download', { items }),

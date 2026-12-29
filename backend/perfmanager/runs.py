@@ -97,7 +97,8 @@ class RunManager:
         try:
             try:
                 ordered = sorted(devices, key=lambda d: d["kind"] != "linux")  # Linux를 먼저 시작한다
-                run.start(ordered, passwords, body.duration_sec, job=job)
+                run.start(ordered, passwords, body.duration_sec, job=job,
+                          allow_missing=body.allow_missing_devices)
                 if job is None and run.started_device_count() == 0:
                     # 잴 것이 없으면 측정을 만들지 않는다. 장비마다의 이유를 함께 알린다.
                     raise RunError(502, "측정을 시작하지 못했습니다. 연결된 장비가 없습니다.\n" + run.not_started_message())
@@ -261,6 +262,9 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
             "SELECT name, device_id, kind, status, error, log_file, missing_metrics, clock_offset_sec, start_result"
             " FROM run_targets WHERE run_id = ? ORDER BY rowid", (run_id,))]
     info = dict(row)
+    # 시작하지 못한 장비 수. 자체 사용량과 작업은 세지 않는다.
+    info["not_started_devices"] = sum(1 for t in targets
+                                      if t["kind"] in ("windows", "linux") and t["start_result"] is not None)
     info["job"] = json.loads(info["job"]) if info.get("job") else None  # 작업 설정(객체). API 키는 없다
     info["job_result"] = json.loads(info["job_result"]) if info.get("job_result") else None  # 부하 전체 결과
     info["stopping"] = False

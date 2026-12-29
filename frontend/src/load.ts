@@ -127,6 +127,10 @@ export function variableProblem(variables: LoadVariable[]): string | null {
       return `같은 변수 이름이 두 번 있습니다: ${name}`
     }
     seen.add(name)
+    // 가리는 변수의 값이 비어 있으면 시작하지 않는다. 비워 둘 변수라면 가리기를 끄라고 알린다. 값은 문장에 넣지 않는다.
+    if (row.hide && row.value.trim() === '') {
+      return `변수 '${name}'의 값이 비어 있습니다. 비워 두려면 '결과에서 가리기'를 끄세요.`
+    }
     if (row.value.length > MAX_LOAD_VALUE_CHARS) {
       return `변수 값은 ${MAX_LOAD_VALUE_CHARS}자까지 입력할 수 있습니다.`
     }

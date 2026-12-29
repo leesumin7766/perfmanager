@@ -3,17 +3,21 @@ import { type Device } from '../api'
 import { formatBytes, metricLabel } from '../format'
 import { ErrorText } from './common'
 import { needsPassword, type DeviceCheck } from './useDeviceCheck'
+import { fingerprintPasswordField } from '../checkRules'
 
 // 연결 확인 패널의 화면. 상태는 useDeviceCheck가 가진다.
-export function CheckPanel({ device, check }: { device: Device; check: DeviceCheck }) {
+// showRun이 거짓이면(맵) "연결 확인 실행" 단추를 보이지 않는다. 맵에서는 접속 정보 양식의 "저장하고 연결 확인"을 쓴다.
+// 지문 수락은 항상 보인다. 지문 단계의 비밀번호 칸은 장비 탭에만 있고, 맵에서는 위 양식의 칸을 쓴다.
+export function CheckPanel({ device, check, showRun = true }: { device: Device; check: DeviceCheck; showRun?: boolean }) {
   const passwordId = useId()
   const againId = useId()
   const askPassword = needsPassword(device)
   const { password, setPassword, busy, result, error, fingerprint, changed, run } = check
+  const fingerprintField = fingerprintPasswordField(askPassword, showRun, password)
 
   return (
     <div className="check-panel">
-      {fingerprint === null && !changed && (
+      {showRun && fingerprint === null && !changed && (
         <form
           onSubmit={(event: FormEvent) => {
             event.preventDefault()
@@ -63,9 +67,9 @@ export function CheckPanel({ device, check }: { device: Device; check: DeviceChe
             }}
             className="inline-form"
           >
-            {askPassword && (
+            {fingerprintField === 'input' && (
               <>
-                <label htmlFor={againId}>지문 확인 뒤 비밀번호를 다시 입력하세요</label>
+                <label htmlFor={againId}>비밀번호를 입력하세요</label>
                 <input
                   id={againId}
                   type="password"
@@ -74,6 +78,9 @@ export function CheckPanel({ device, check }: { device: Device; check: DeviceChe
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </>
+            )}
+            {fingerprintField === 'hint' && (
+              <p className="note">비밀번호가 없습니다. 위의 "로그인 비밀번호" 칸에 입력한 뒤 수락하세요.</p>
             )}
             <button type="submit" disabled={busy}>
               지문이 같습니다

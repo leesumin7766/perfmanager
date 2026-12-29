@@ -423,13 +423,19 @@ def test_all_unconnected_without_a_job_is_502_and_leaves_nothing(client, project
     assert not runs_dir.exists() or not any(runs_dir.iterdir())
 
 
-def test_all_unconnected_with_a_job_continues(client, project, tmp_path):
+def test_all_unconnected_with_a_job_stops_unless_allowed(client, project, tmp_path):
+    """24단계: 연결 안 된 장비가 있으면 작업 전에 멈추고, 사용자가 진행을 고르면 전과 같이 시작한다."""
     client.post(f"/api/projects/{project}/llm-models", json={
         "name": "모델", "api": "ollama", "base_url": "http://127.0.0.1:9", "model": "m"})
     model_id = client.get(f"/api/projects/{project}/llm-models").json()[0]["id"]
     linux = _device(client, project, {"name": "웹", "kind": "linux", "host": "192.0.2.10", "username": "t"})
     body = _run_body("작업", [linux["id"]], job={"type": "llm", "model_ids": [model_id], "prompts": ["안녕"]})
-    response = client.post(f"/api/projects/{project}/runs", json=body)
+    refused = client.post(f"/api/projects/{project}/runs", json=body)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "devices_not_ready"
+    assert [d["name"] for d in refused.json()["detail"]["devices"]] == ["웹"]
+    assert client.get(f"/api/projects/{project}/runs").json() == []
+    response = client.post(f"/api/projects/{project}/runs", json={**body, "allow_missing_devices": True})
     assert response.status_code == 201, response.text
     assert _targets(response.json())["웹"]["start_result"] == "not_connected"
     assert _targets(response.json())["모델"]["status"] == "running"

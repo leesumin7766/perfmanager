@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type LlmAnswer, type RunInfo, type RunTarget } from '../api'
 import { availableDeviceMetrics, availableLoadMetrics, overlayPlan } from '../load'
+import { notStartedNote } from '../startCheck'
 import { deviceSummaryItems, llmSummaryItems, loadSummaryItems, targetSummary, type SummaryItem } from '../ui'
 import { routeHref } from '../route'
 import { LineChart, type ChartLine } from '../components/Chart'
@@ -145,7 +146,9 @@ function LiveView({
       <div>
       <h1>{info.name}</h1>
       <p>
-        상태: {info.stopping || stopBusy ? '종료 중' : statusLabel(info.status)} · 시작 {dashIfEmpty(info.started_at)}
+        상태: {info.stopping || stopBusy ? '종료 중' : statusLabel(info.status)}
+        {notStartedNote(info.not_started_devices) !== null && ` · ${notStartedNote(info.not_started_devices)}`} · 시작{' '}
+        {dashIfEmpty(info.started_at)}
         {info.stopping || stopBusy
           ? null
           : <> · 경과 {durationOf(info, now)}{remaining !== null ? ` · 자동 종료까지 ${remaining}` : ' · 직접 종료'} · 간격 {info.interval_sec}초</>}
@@ -300,7 +303,11 @@ function ResultView({ info }: { info: RunInfo }) {
         <div>
           <h1>{info.name}</h1>
           <p>
-            상태: <span className={`status status-${info.status}`}>{statusLabel(info.status)}</span> · 시작 {dashIfEmpty(info.started_at)} · 종료 {dashIfEmpty(info.ended_at)} ·
+            상태: <span className={`status status-${info.status}`}>{statusLabel(info.status)}</span>
+            {notStartedNote(info.not_started_devices) !== null && (
+              <span className="badge">{notStartedNote(info.not_started_devices)}</span>
+            )}{' '}
+            · 시작 {dashIfEmpty(info.started_at)} · 종료 {dashIfEmpty(info.ended_at)} ·
             걸린 시간 {durationOf(info, now)} · 간격 {info.interval_sec}초
           </p>
         </div>

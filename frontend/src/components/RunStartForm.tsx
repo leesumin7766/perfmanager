@@ -5,9 +5,12 @@ import { messageOf, isConnectionError } from '../errors'
 import { buildJobBody, pruneForm, validateJobForm, type JobForm } from '../llm'
 import { routeHref } from '../route'
 import { buildRunBody, EMPTY_PASSWORD_NOTE, passwordDevices, type RunFormValues } from '../runRequest'
+import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
 import { LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
-import { applyPrefs, buildLoadBody, changeTool, clearValues, EMPTY_LOAD_FORM, emptyValueNote, isSimple, loadPrefs, savePrefs, TOOL_DOWNLOAD_ID, toolProblem, validateLoadForm, type LoadForm } from '../load'
+import { needsPassword } from './useDeviceCheck'
+import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
+import { applyPrefs, buildLoadBody, changeTool, clearValues, currentPaths, EMPTY_LOAD_FORM, emptyValueNote, isSimple, loadPrefs, savePrefs, TOOL_DOWNLOAD_ID, toolProblem, trimPath, validateLoadForm, type LoadForm } from '../load'
 
 // 저장소를 쓸 수 없으면(브라우저 설정 등) 저장하지 않는다.
 function browserStore() {
@@ -36,6 +39,9 @@ const JOB_CHOICES: { kind: 'none' | 'llm' | 'k6' | 'jmeter'; label: string; note
   { kind: 'k6', label: '부하 테스트(k6)', note: '준비된 k6 시나리오를 실행하고 요청 수와 응답 시간을 봅니다.' },
   { kind: 'jmeter', label: '부하 테스트(JMeter)', note: '주소와 동시 접속자 수만 넣거나 준비된 시나리오를 실행하고, 요청 수와 응답 시간을 봅니다.' },
 ]
+
+// 시작하지 못한 이유와, 그때의 장비, 작업, 시나리오, 비밀번호 칸 값. 칸이 바뀌면 이 안내를 지운다.
+type NoticeState = NotStarted & NoticeContext
 
 export function RunStartForm({
   projectId,
@@ -75,6 +81,7 @@ export function RunStartForm({
   const [error, setError] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<number | null>(null)
   const [busyNotice, setBusyNotice] = useState(false)
+  const [notStarted, setNotStarted] = useState<NoticeState | null>(null)
   const ids = { name: useId(), interval: useId(), minutes: useId(), seconds: useId() }
   const nameRef = useRef<HTMLInputElement>(null)
   // 양식이 열리면 측정 이름 칸에 초점을 둔다
@@ -98,11 +105,22 @@ export function RunStartForm({
 
   const selected = devices.filter((device) => chosenIds.includes(device.id))
   const askPasswords = passwordDevices(selected)
+  // 지금 칸의 시나리오 경로(부하 작업이고 파일을 쓸 때만). 안내가 맞는지 보는 데 쓴다.
+  const scriptNow = jobKind === 'load' ? trimPath(currentPaths(load).scriptPath) : ''
+  // 주소만 넣기의 값과 방식. 부하 작업일 때만 본다.
+  const simpleNow = jobKind === 'load' ? JSON.stringify([load.useFile, load.simple]) : ''
+  const nowContext: NoticeContext = { job: jobKind, chosen: chosenIds.join(','), script: scriptNow, simple: simpleNow, passwords }
+  // 값이 바뀐 순간 안내를 지운다. 되돌려도 다시 나오지 않는다(화면을 그리면서 맞춘다).
+  if (notStarted !== null && !sameNoticeContext(notStarted, nowContext)) {
+    setNotStarted(null)
+  }
+  const notice = notStarted !== null && sameNoticeContext(notStarted, nowContext) ? notStarted : null
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
+  // 측정 시작. allowMissing이면 연결하지 못한 장비가 있어도 작업을 시작하라는 뜻이다(사용자가 누른 경우만).
+  async function startRun(allowMissing: boolean) {
     setError(null)
     setActiveId(null)
+    setNotStarted(null)
     const useLlm = jobKind === 'llm'
     const useLoad = jobKind === 'load'
     let jobBody: LlmJobBody | LoadJobBody | undefined
@@ -129,7 +147,7 @@ export function RunStartForm({
       }
       jobBody = buildLoadBody(load)
     }
-    // 장비가 연결되지 않아도 막지 않는다. 연결하지 못한 장비는 측정 기록에 '연결 안 됨'으로 남는다.
+    // 장비가 연결되지 않아도 막지 않는다. 작업이 있으면 서버가 작업 전에 멈추고 이유를 알려 준다.
     const form: RunFormValues = { name, intervalText, timed, minutes, seconds }
     const built = buildRunBody(form, selected, passwords, jobBody)
     if (!built.ok) {
@@ -137,15 +155,24 @@ export function RunStartForm({
       return
     }
     const body: RunCreate = built.body
+    if (allowMissing) {
+      body.allow_missing_devices = true
+    }
+    const snapshot: NoticeContext = { job: jobKind, chosen: chosenIds.join(','), script: scriptNow, simple: simpleNow, passwords }
     setBusy(true)
     setBusyNotice(true)
     try {
       const run = await api.createRun(projectId, body)
-      // 시작에 성공했을 때만 변수 값을 비운다. 실패하면 값은 그대로 남는다.
+      // 시작에 성공했을 때만 변수 값, 비밀번호, API 키를 비운다. 실패하면 값은 그대로 남는다.
       setLoad((current) => clearValues(current))
+      setPasswords({})
+      setJob((current) => ({ ...current, apiKeys: {} }))
       window.location.hash = routeHref({ name: 'run', id: run.id })
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 409) {
+      const missing = notStartedOf(caught)
+      if (missing !== null) {
+        setNotStarted({ ...missing, ...snapshot })
+      } else if (caught instanceof ApiError && caught.status === 409) {
         setError(caught.message)
         if (caught.message.includes('진행 중')) {
           const active = await api.activeRun().catch(() => null)
@@ -155,8 +182,6 @@ export function RunStartForm({
         setError(messageOf(caught))
       }
     } finally {
-      setPasswords({})
-      setJob((current) => ({ ...current, apiKeys: {} })) // 키는 비운다. 질문은 남는다.
       setBusy(false)
       setBusyNotice(false)
     }
@@ -164,7 +189,13 @@ export function RunStartForm({
 
   return (
     <div hidden={!open}>
-      <form onSubmit={submit} className="start-form">
+      <form
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault()
+          void startRun(false)
+        }}
+        className="start-form"
+      >
         <ErrorText message={error} />
         {activeId !== null && (
           <p>
@@ -290,18 +321,118 @@ export function RunStartForm({
           />
         ))}
 
+        {notice !== null && (
+          <NotStartedNotice
+            notice={notice}
+            devices={devices}
+            passwords={passwords}
+            busy={busy}
+            onRetry={() => void startRun(false)}
+            onRunAnyway={() => void startRun(true)}
+          />
+        )}
+
         <div className="section-gap form-row">
           <button type="submit" className="primary" disabled={busy}>
             측정 시작
           </button>
-          {jobKind === 'load' && !isSimple(load) && emptyValueNote(load.variables) !== null && (
+          {jobKind === 'load' && !isSimple(load) && emptyValueNote(load.variables.filter((variable) => !variable.hide)) !== null && (
             <p role="status" className="note">
-              {emptyValueNote(load.variables)}
+              {emptyValueNote(load.variables.filter((variable) => !variable.hide))}
             </p>
           )}
           {busyNotice && <span role="status"> 장비에 연결하는 중입니다. 최대 1분쯤 걸릴 수 있습니다.</span>}
         </div>
       </form>
+    </div>
+  )
+}
+
+// 연결하지 못한 장비가 있어 시작하지 않았을 때의 안내. 장비마다 이유를 보이고, 두 단추를 둔다.
+// 처음 보는 서버면 지문을 보이고, 사용자가 누를 때만 수락한다. 수락해도 측정은 시작하지 않는다.
+function NotStartedNotice({
+  notice,
+  devices,
+  passwords,
+  busy,
+  onRetry,
+  onRunAnyway,
+}: {
+  notice: NotStarted
+  devices: Device[]
+  passwords: Record<number, string>
+  busy: boolean
+  onRetry: () => void
+  onRunAnyway: () => void
+}) {
+  const [acceptNote, setAcceptNote] = useState<Record<number, string>>({})
+  const [accepting, setAccepting] = useState<number | null>(null)
+
+  async function accept(device: NotStartedDevice, fingerprint: string) {
+    const full = devices.find((item) => item.id === device.id)
+    const body: { password?: string; accept_host_key: string } = { accept_host_key: fingerprint }
+    if (full !== undefined && needsPassword(full)) {
+      body.password = passwords[device.id] ?? ''
+    }
+    setAccepting(device.id)
+    try {
+      await api.checkDevice(device.id, body)
+      setAcceptNote((list) => ({ ...list, [device.id]: '서버 지문을 수락하고 연결을 확인했습니다. 측정은 아직 시작하지 않았습니다.' }))
+    } catch (caught) {
+      setAcceptNote((list) => ({ ...list, [device.id]: isConnectionError(caught) ? '서버에 연결할 수 없습니다.' : messageOf(caught) }))
+    } finally {
+      setAccepting(null)
+    }
+  }
+
+  return (
+    <div className="warning section-gap" role="alert">
+      <p>{notice.message}</p>
+      <ul>
+        {notice.devices.map((device) => (
+          <li key={device.id}>
+            {device.name}: {deviceReasonText(device)}
+          </li>
+        ))}
+      </ul>
+      {notice.devices
+        .filter((device) => device.fingerprint !== null)
+        .map((device) => {
+          const full = devices.find((item) => item.id === device.id)
+          const needsPw = full !== undefined && needsPassword(full)
+          const pwMissing = needsPw && (passwords[device.id] ?? '') === ''
+          return (
+            <div key={device.id}>
+              <p>
+                장비 '{device.name}': 처음 접속하는 서버입니다. 서버 지문: <code>{device.fingerprint}</code>
+              </p>
+              <p>서버 관리자에게 받은 지문과 같은지 확인하세요. 같을 때만 아래 버튼을 누르세요.</p>
+              {acceptNote[device.id] !== undefined ? (
+                <p role="status">{acceptNote[device.id]}</p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void accept(device, device.fingerprint ?? '')}
+                  disabled={busy || accepting !== null || pwMissing}
+                >
+                  지문이 같습니다
+                </button>
+              )}
+              {pwMissing && <p className="note">비밀번호 칸에 비밀번호를 입력한 뒤 지문을 수락하세요.</p>}
+            </div>
+          )
+        })}
+      <p className="note">
+        "서버 값 없이 진행"을 누르면 연결하지 못한 장비는 값 없이 측정하고, 측정 기록에 측정하지 못한 장비로 남습니다. 작업은 그대로 시작합니다.
+      </p>
+      <div className="form-row">
+        <button type="button" onClick={onRetry} disabled={busy}>
+          다시 시작
+        </button>
+        <button type="button" onClick={onRunAnyway} disabled={busy}>
+          서버 값 없이 진행
+        </button>
+      </div>
     </div>
   )
 }

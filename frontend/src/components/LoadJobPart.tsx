@@ -1,7 +1,8 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api, type LoadTools } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import { addVariable, changeScript, changeSimple, changeToolPath, changeUseFile, checkFor, currentPaths, fillToolPaths, isSimple, missingItems, removeVariable, trimPath, updateVariable, type LoadCheck, type LoadForm } from '../load'
+import { scriptCheckKey } from '../startCheck'
 import { ErrorText } from './common'
 import { ToolDownload } from './ToolDownload'
 import { useLoadTools } from './useLoadTools'
@@ -28,6 +29,13 @@ export function LoadJobPart({
   const [checkError, setCheckError] = useState<string | null>(null)
   const [checkKey, setCheckKey] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
+  // 시나리오 파일 확인(24단계): 경로 칸을 벗어날 때, 도구를 바꿀 때, 양식을 열 때 확인한다. 비어 있으면 확인하지 않는다.
+  const [scriptCheck, setScriptCheck] = useState<{ key: string; ok: boolean; error: string | null } | null>(null)
+  const scriptRequest = useRef<string | null>(null) // 마지막으로 보낸 확인. 늦게 온 다른 경로의 답은 버린다
+  const latest = useRef(value)
+  useEffect(() => {
+    latest.current = value
+  })
   const paths = currentPaths(value)
   const version = checkFor(value, check)
   const currentKey = `${value.tool}|${trimPath(paths.toolPath)}`
@@ -52,6 +60,43 @@ export function LoadJobPart({
     },
   )
   const missing = missingItems(value, tools)
+
+  // 시나리오 파일이 시작할 때와 같은 규칙으로 맞는지 본다. 파일 내용은 읽지 않는다.
+  async function runScriptCheck(form: LoadForm) {
+    const path = trimPath(currentPaths(form).scriptPath)
+    if (isSimple(form) || path === '') {
+      return
+    }
+    const key = scriptCheckKey(form.tool, path)
+    scriptRequest.current = key
+    try {
+      await api.checkLoadScript({ tool: form.tool, script_path: path })
+      if (scriptRequest.current === key) {
+        setScriptCheck({ key, ok: true, error: null })
+      }
+    } catch (caught) {
+      if (scriptRequest.current !== key) {
+        return
+      }
+      if (isConnectionError(caught)) {
+        setScriptCheck(null)
+      } else {
+        setScriptCheck({ key, ok: false, error: messageOf(caught) })
+      }
+    }
+  }
+
+  // 도구를 바꾸거나 양식을 열 때 확인한다. 시작 뒤 값은 최신 값을 쓴다(효과는 도구가 바뀔 때만 다시 건다).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (!isSimple(latest.current)) {
+        void runScriptCheck(latest.current)
+      }
+    }, 0)
+    return () => window.clearTimeout(timer)
+    // 도구와 방식이 바뀔 때만 다시 확인한다. 경로 칸은 벗어날 때 확인한다.
+  }, [value.tool, simple])
+  const shownScript = scriptCheck !== null && scriptCheck.key === scriptCheckKey(value.tool, trimPath(paths.scriptPath)) ? scriptCheck : null
 
   async function runCheck(form: LoadForm) {
     const tool = form.tool
@@ -131,17 +176,22 @@ export function LoadJobPart({
         ) : (
           <>
             <label htmlFor={ids.scriptPath}>시나리오 파일 경로</label>
-            <input
-              id={ids.scriptPath}
-              value={paths.scriptPath}
-              onChange={(event) => onChange(changeScript(value, event.target.value))}
-              placeholder={isK6 ? 'D:\\scenario\\main.js' : 'D:\\scenario\\plan.jmx'}
-              autoComplete="off"
-              spellCheck={false}
-            />
+            <div className="inline-form">
+              <input
+                id={ids.scriptPath}
+                value={paths.scriptPath}
+                onChange={(event) => onChange(changeScript(value, event.target.value))}
+                onBlur={() => void runScriptCheck(value)}
+                placeholder={isK6 ? 'D:\\scenario\\main.js' : 'D:\\scenario\\plan.jmx'}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
             <p className="note">
               {isK6 ? '.js, .ts, .mjs 파일입니다.' : '.jmx 파일입니다.'} 브라우저는 파일의 전체 경로를 알려 주지 않아 직접 입력합니다.
             </p>
+            {shownScript !== null && shownScript.ok && <p role="status">시나리오 파일을 확인했습니다.</p>}
+            <ErrorText message={shownScript !== null && !shownScript.ok ? shownScript.error : null} />
           </>
         )}
 
@@ -158,8 +208,8 @@ export function LoadJobPart({
         <fieldset className="section-gap group">
           <legend>변수</legend>
           <p className="note">
-            값은 저장하지 않습니다. 변수 값 칸은 보이게 두었습니다. 비밀번호나 토큰은 "결과에서 가리기"를 두세요. 주소나 사용자 수처럼
-            비밀이 아닌 값은 풀어야 요청 이름이 그대로 보입니다.
+            값은 저장하지 않습니다. "결과에서 가리기"를 켠 변수의 값 칸은 글자를 가립니다. 비밀번호나 토큰은 이 기능을 켜세요. 가리는
+            변수의 값이 비어 있으면 시작하지 않습니다. 주소나 사용자 수처럼 비밀이 아닌 값은 끄세요. 그래야 요청 이름이 그대로 보입니다.
           </p>
           <p className="note">
             도구가 쓴 원본 결과 파일(result.csv)은 가리지 않으므로, 시나리오가 주소에 비밀 값을 넣으면 그 파일에 남습니다.
@@ -192,9 +242,10 @@ export function LoadJobPart({
                       <td>
                         <input
                           aria-label={`변수 ${index + 1} 값`}
+                          type={variable.hide ? 'password' : 'text'}
                           value={variable.value}
                           onChange={(event) => onChange(updateVariable(value, variable.id, { value: event.target.value }))}
-                          autoComplete="off"
+                          autoComplete={variable.hide ? 'new-password' : 'off'}
                           spellCheck={false}
                         />
                       </td>

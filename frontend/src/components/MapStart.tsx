@@ -45,13 +45,13 @@ export function MapStart({
     const form: RunFormValues = { name, intervalText: '1', timed, minutes, seconds }
     const built = buildRunBody(form, chosen, passwords)
     if (!built.ok) {
-      setError(built.error)
-      setPasswords({})
+      setError(built.error) // 시작하지 못했으므로 비밀번호는 남긴다
       return
     }
     setBusy(true)
     try {
       const run = await api.createRun(projectId, built.body)
+      setPasswords({}) // 시작에 성공했을 때만 비밀번호를 지운다
       window.location.hash = routeHref({ name: 'run', id: run.id })
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409 && caught.message.includes('진행 중')) {
@@ -62,7 +62,6 @@ export function MapStart({
         setError(messageOf(caught))
       }
     } finally {
-      setPasswords({})
       setBusy(false)
     }
   }

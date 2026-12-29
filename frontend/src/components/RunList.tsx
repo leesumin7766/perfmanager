@@ -3,6 +3,7 @@ import { api, type RunSummary } from '../api'
 import { ErrorRetry, ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
 import { formatDuration, parseLocalTime, statusLabel } from '../format'
+import { notStartedNote } from '../startCheck'
 import { useOnReconnect } from '../hooks'
 import { routeHref } from '../route'
 import { pickBase } from '../series'
@@ -143,6 +144,9 @@ export function RunList({ projectId }: { projectId: number }) {
                 </td>
                 <td>
                   <span className={`status status-${run.status}`}>{statusLabel(run.status)}</span>
+                  {notStartedNote(run.not_started_devices) !== null && (
+                    <span className="badge">{notStartedNote(run.not_started_devices)}</span>
+                  )}
                 </td>
                 <td>{run.started_at ?? '-'}</td>
                 <td>{elapsed(run, now)}</td>

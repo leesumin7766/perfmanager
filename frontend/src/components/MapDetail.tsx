@@ -142,8 +142,8 @@ function LinuxDetail({
   const [saving, setSaving] = useState(false)
   const [formOpen, setFormOpen] = useState(needsSetup(device))
   const [formError, setFormError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
-  const ids = { name: useId(), host: useId(), port: useId(), username: useId(), key: useId(), measure: useId() }
+  const [savedNote, setSavedNote] = useState<string | null>(null)
+  const ids = { name: useId(), host: useId(), port: useId(), username: useId(), key: useId(), password: useId(), measure: useId() }
   const kind = mapKindOf(device)
 
   // 탭을 옮기면 비밀번호를 지운다(연결 확인 패널의 입력). 효과는 active가 바뀔 때만 본다.
@@ -175,10 +175,11 @@ function LinuxDetail({
     }
   }
 
+  // "저장하고 연결 확인": 저장한 뒤 방금 저장한 값으로 바로 확인한다. 비밀번호를 비우면 저장만 한다.
   async function saveConnection(event: FormEvent) {
     event.preventDefault()
     setFormError(null)
-    setSaved(false)
+    setSavedNote(null)
     const portNumber = Number(port)
     if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
       setFormError('포트는 1부터 65535까지 입력하세요.')
@@ -194,11 +195,15 @@ function LinuxDetail({
     try {
       await api.updateDevice(device.id, body)
       onConnectionChanged(device.id)
-      setSaved(true)
       onChanged()
-      // 키 파일을 쓰는 장비는 바로 확인한다. 비밀번호 장비는 아래 패널에서 비밀번호를 넣고 확인한다.
-      if (body.key_path !== null && body.host !== null && body.username !== null) {
-        void check.run(null)
+      const next: Device = { ...device, ...body }
+      if (body.host === null || body.username === null) {
+        setSavedNote('저장했습니다. 주소와 사용자 이름을 입력하면 연결을 확인합니다.')
+      } else if (body.key_path === null && check.password === '') {
+        setSavedNote('저장했습니다. 비밀번호를 입력하면 연결을 확인합니다.')
+      } else {
+        setSavedNote('저장했습니다.')
+        void check.run(null, next)
       }
     } catch (caught) {
       setFormError(isConnectionError(caught) ? null : messageOf(caught))
@@ -255,7 +260,7 @@ function LinuxDetail({
             </button>
           </li>
           <li>주소와 계정을 입력하세요. SSH 키 파일의 경로를 넣거나, 비밀번호는 확인할 때만 입력합니다.</li>
-          <li>연결 확인을 누르고, 서버 지문이 맞으면 수락하세요.</li>
+          <li>저장하고 연결 확인을 누르고, 서버 지문이 맞으면 수락하세요.</li>
         </ol>
         <p className="note">
           이 프로그램은 상대 장비에 아무것도 설치하지 않습니다. SSH 서버는 직접 켜야 합니다. 측정할 때만 vmstat을 읽습니다.
@@ -270,17 +275,29 @@ function LinuxDetail({
             <input id={ids.username} value={username} onChange={(event) => setUsername(event.target.value)} />
             <label htmlFor={ids.key}>SSH 키 파일 경로(비우면 비밀번호)</label>
             <input id={ids.key} value={keyPath} onChange={(event) => setKeyPath(event.target.value)} />
+            {keyPath.trim() === '' && (
+              <>
+                <label htmlFor={ids.password}>로그인 비밀번호(저장하지 않습니다)</label>
+                <input
+                  id={ids.password}
+                  type="password"
+                  autoComplete="new-password"
+                  value={check.password}
+                  onChange={(event) => check.setPassword(event.target.value)}
+                />
+              </>
+            )}
           </div>
           {formError && <p className="error" role="alert">{formError}</p>}
           <button type="submit" disabled={saving}>
             저장하고 연결 확인
           </button>
-          {saved && <span role="status"> 저장했습니다.</span>}
+          {savedNote !== null && <span role="status"> {savedNote}</span>}
         </form>
       </details>
 
-      {/* 연결 확인 단추는 이 패널의 하나뿐이다(장비 탭과 같은 패널). */}
-      <CheckPanel device={device} check={check} />
+      {/* 맵에서는 "연결 확인 실행"을 두지 않는다. 확인은 위의 "저장하고 연결 확인"으로 하고, 지문 수락과 결과만 여기 보인다. */}
+      <CheckPanel device={device} check={check} showRun={false} />
     </div>
   )
 }
