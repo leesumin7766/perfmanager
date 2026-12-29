@@ -10,6 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import FRONTEND_DIST
 from .db import init_db
 from .guard import OriginGuard
+from .load_tools import ToolInstaller
 from .routers import devices, llm, load, projects, runs
 from .runs import RunManager, recover_interrupted
 from .schemas import korean_errors
@@ -26,6 +27,7 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
 async def lifespan(app: FastAPI):
     recover_interrupted()  # 비정상 종료로 남은 측정을 failed로 바꾼다
     yield
+    app.state.tools.shutdown()  # 받다 만 파일을 지운다
     app.state.runs.shutdown()  # 정상 종료: 진행 중인 측정을 끝낸다
 
 
@@ -37,6 +39,7 @@ def create_app(factories=None, run_options=None) -> FastAPI:
     app.add_middleware(OriginGuard)
     app.add_exception_handler(RequestValidationError, validation_error)
     app.state.runs = RunManager(factories, **(run_options or {}))
+    app.state.tools = ToolInstaller()
 
     @app.get("/api/health")
     def health():

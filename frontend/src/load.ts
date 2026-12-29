@@ -1,7 +1,7 @@
 // 부하 측정(k6·JMeter) 화면의 계산. 화면 코드는 여기 있는 함수를 부르고, 계산은 하지 않는다.
 // 서버의 검사와 같은 규칙을 먼저 보여 주되, 최종 판단은 서버가 한다.
 import type uPlot from 'uplot'
-import type { LoadJobBody, LoadName, LoadResult, LoadSummary, RunStats } from './api'
+import type { LoadJobBody, LoadName, LoadResult, LoadSummary, LoadTools, RunStats, SimplePlan, ToolItem } from './api'
 
 export type LoadTool = 'k6' | 'jmeter'
 
@@ -13,9 +13,14 @@ export type LoadPaths = { toolPath: string; scriptPath: string }
 // 도구 확인 결과. 도구나 경로가 바뀌면 이 결과는 더 이상 맞지 않는다.
 export type LoadCheck = { tool: LoadTool; toolPath: string; version: string }
 
+// 주소만 넣고 하는 시험(JMeter)의 입력. 칸에 적은 그대로의 글자다.
+export type SimpleForm = { url: string; users: string; seconds: string; think: string }
+
 export type LoadForm = {
   tool: LoadTool
   paths: Record<LoadTool, LoadPaths>
+  useFile: boolean // JMeter에서 시나리오 파일을 쓰는지. 아니면 주소만 넣는다
+  simple: SimpleForm
   targetName: string
   variables: LoadVariable[]
   confirmed: boolean // 부하를 줘도 되는 대상인지 확인했다. 도구나 시나리오가 바뀌면 풀린다.
@@ -36,6 +41,8 @@ const EMPTY_PATHS: LoadPaths = { toolPath: '', scriptPath: '' }
 export const EMPTY_LOAD_FORM: LoadForm = {
   tool: 'k6',
   paths: { k6: EMPTY_PATHS, jmeter: EMPTY_PATHS },
+  useFile: false,
+  simple: { url: '', users: '10', seconds: '60', think: '1' },
   targetName: '',
   variables: [],
   confirmed: false,
@@ -53,6 +60,47 @@ export function trimPath(text: string): string {
 
 export function currentPaths(form: LoadForm): LoadPaths {
   return form.paths[form.tool]
+}
+
+// 주소만 넣는 방식인지. k6는 항상 시나리오 파일을 쓴다.
+export function isSimple(form: LoadForm): boolean {
+  return form.tool === 'jmeter' && !form.useFile
+}
+
+export function simpleProblem(simple: SimpleForm): string | null {
+  const url = simple.url.trim()
+  if (url === '') {
+    return '시험할 주소를 입력하세요.'
+  }
+  if (!/^https?:\/\/[^\s/]/i.test(url) || /\s/.test(url)) {
+    return '주소는 http:// 또는 https://로 시작해야 하고 공백이 없어야 합니다.'
+  }
+  const whole = (text: string, max: number) => /^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= max
+  if (!whole(simple.users, 1000)) {
+    return '동시 접속자 수는 1부터 1000까지의 정수로 입력하세요.'
+  }
+  if (!whole(simple.seconds, 86400)) {
+    return '시험 시간은 1초부터 86400초까지의 정수로 입력하세요.'
+  }
+  const think = Number(simple.think)
+  if (simple.think.trim() === '' || !(think >= 0 && think <= 60)) {
+    return '쉬는 시간은 0초부터 60초까지 입력하세요.'
+  }
+  return null
+}
+
+export function simpleBody(simple: SimpleForm): SimplePlan {
+  return {
+    url: simple.url.trim(),
+    users: Number(simple.users),
+    duration_sec: Number(simple.seconds),
+    think_sec: Number(simple.think),
+  }
+}
+
+// 측정 결과에 보일 시험 조건
+export function simpleText(plan: SimplePlan): string {
+  return `${plan.url} · 동시 접속자 ${plan.users}명 · ${plan.duration_sec}초 · 요청 사이 ${plan.think_sec}초 쉼`
 }
 
 // 이름과 값이 모두 빈 행은 없는 것으로 본다.
@@ -106,6 +154,9 @@ export function validateLoadForm(form: LoadForm): string | null {
   if (trimPath(paths.toolPath) === '') {
     return form.tool === 'k6' ? '도구 경로(k6.exe 파일)를 입력하세요.' : '도구 경로(JMeter 폴더)를 입력하세요.'
   }
+  if (isSimple(form)) {
+    return simpleProblem(form.simple) ?? (form.confirmed ? null : '부하를 줘도 되는 대상인지 확인하세요.')
+  }
   if (trimPath(paths.scriptPath) === '') {
     return '시나리오 파일 경로를 입력하세요.'
   }
@@ -122,7 +173,8 @@ export function validateLoadForm(form: LoadForm): string | null {
 // 보낼 본문. 지금 화면에 있는 행만 보낸다. 가리지 않을 이름은 지금의 변수 가운데서만 고른다.
 export function buildLoadBody(form: LoadForm): LoadJobBody {
   const paths = currentPaths(form)
-  const rows = form.variables.filter((variable) => !isBlankRow(variable))
+  const simple = isSimple(form)
+  const rows = simple ? [] : form.variables.filter((variable) => !isBlankRow(variable))
   const variables: Record<string, string> = {}
   for (const row of rows) {
     variables[row.name.trim()] = row.value
@@ -132,7 +184,7 @@ export function buildLoadBody(form: LoadForm): LoadJobBody {
     type: 'load',
     tool: form.tool,
     tool_path: trimPath(paths.toolPath),
-    script_path: trimPath(paths.scriptPath),
+    ...(simple ? { simple: simpleBody(form.simple) } : { script_path: trimPath(paths.scriptPath) }),
     variables,
     visible_variables: visible,
   }
@@ -178,6 +230,16 @@ export function changeScript(form: LoadForm, text: string): LoadForm {
   }
 }
 
+// 간단 시나리오 입력. 주소가 바뀌거나 방식을 바꾸면 대상이 달라지므로 확인란을 푼다.
+export function changeSimple(form: LoadForm, patch: Partial<SimpleForm>): LoadForm {
+  const simple = { ...form.simple, ...patch }
+  return { ...form, simple, confirmed: simple.url.trim() === form.simple.url.trim() ? form.confirmed : false }
+}
+
+export function changeUseFile(form: LoadForm, useFile: boolean): LoadForm {
+  return useFile === form.useFile ? form : { ...form, useFile, confirmed: false }
+}
+
 // 도구를 바꾸면 시나리오도 바뀌므로 확인란을 푼다. 각 도구의 경로는 그대로 기억한다.
 export function changeTool(form: LoadForm, tool: LoadTool): LoadForm {
   if (tool === form.tool) {
@@ -194,12 +256,84 @@ export function checkFor(form: LoadForm, check: LoadCheck | null): string | null
   return check.version
 }
 
+// ---- 도구가 없을 때: 무엇을 받아야 하는지와 진행률 ----
+
+export const TOOL_DOWNLOAD_ID = 'load-tool-download' // 시작을 눌렀는데 도구가 없으면 이 단추로 옮긴다
+
+// 받아야 할 것. 경로를 직접 적었으면 도구는 있는 것으로 보고 Java만 확인한다. 아직 읽지 못했으면 없다고 하지 않는다.
+export function missingItems(form: LoadForm, tools: LoadTools | null): ToolItem[] {
+  if (tools === null) {
+    return []
+  }
+  const missing: ToolItem[] = []
+  const tool = tools.items[form.tool]
+  const typed = trimPath(currentPaths(form).toolPath)
+  // 기억해 둔 경로가 내려받은 폴더인데 그 폴더를 지웠다면 다시 받아야 한다
+  const deleted = typed.toLowerCase().startsWith(tool.home.toLowerCase())
+  if (tool.path === null && (typed === '' || deleted)) {
+    missing.push(form.tool)
+  }
+  if (form.tool === 'jmeter' && tools.items.java.path === null) {
+    missing.push('java')
+  }
+  return missing
+}
+
+// 찾은 도구의 경로를 빈 칸에만 채운다. 사용자가 적은 경로는 바꾸지 않는다.
+export function fillToolPaths(form: LoadForm, tools: LoadTools): LoadForm {
+  let paths = form.paths
+  for (const tool of ['k6', 'jmeter'] as const) {
+    const found = tools.items[tool].path
+    if (found !== null && trimPath(paths[tool].toolPath) === '') {
+      paths = { ...paths, [tool]: { ...paths[tool], toolPath: found } }
+    }
+  }
+  return paths === form.paths ? form : { ...form, paths }
+}
+
+export function itemNames(tools: LoadTools, items: ToolItem[]): string {
+  // "JMeter와 Java": 조사가 맞도록 이름은 화면에서 부르는 짧은 말을 쓴다
+  return items.map((item) => (item === 'java' ? 'Java' : tools.items[item].name)).join('와 ')
+}
+
+export function megabytes(bytes: number): string {
+  return `${Math.round(bytes / 1024 / 1024)}MB`
+}
+
+// 도구 없이 시작을 눌렀을 때의 문장. 문제가 없으면 null.
+export function toolProblem(form: LoadForm, tools: LoadTools | null): string | null {
+  const missing = missingItems(form, tools)
+  if (tools === null || missing.length === 0) {
+    return null
+  }
+  if (tools.download.state === 'running') {
+    return '부하 도구를 내려받는 중입니다. 끝난 뒤에 시작하세요.'
+  }
+  return `이 PC에 ${itemNames(tools, missing)}가 없습니다. 부하 도구 설정의 "내려받기"를 누르세요.`
+}
+
+// 진행률은 받을 것 전체의 크기를 기준으로 한다.
+export function downloadView(tools: LoadTools): { title: string; percent: number; detail: string } {
+  const { items, item, step, received } = tools.download
+  const total = items.reduce((sum, name) => sum + tools.items[name].size, 0)
+  const before = item === null ? 0 : items.slice(0, items.indexOf(item)).reduce((sum, name) => sum + tools.items[name].size, 0)
+  const got = before + received
+  const name = item === null ? '' : itemNames(tools, [item])
+  return {
+    title: item === null ? '내려받을 준비를 하는 중' : step === 'extract' ? `${name} 압축을 푸는 중` : `${name} 내려받는 중`,
+    percent: total === 0 ? 0 : Math.min(100, Math.floor((got / total) * 100)),
+    detail: `${megabytes(got)} / ${megabytes(total)}`,
+  }
+}
+
 // ---- 저장과 불러오기: 값은 저장하지 않는다. 경로는 따옴표와 공백을 뗀 값을 도구별로 저장한다 ----
 
 export type LoadPrefs = {
   v: 2
   tool: LoadTool
   paths: Record<LoadTool, LoadPaths>
+  useFile: boolean
+  simple: SimpleForm
   variables: { name: string; hide: boolean }[]
 }
 
@@ -212,6 +346,8 @@ export function prefsOf(form: LoadForm): LoadPrefs {
     v: 2,
     tool: form.tool,
     paths,
+    useFile: form.useFile,
+    simple: { ...form.simple, url: form.simple.url.trim() },
     variables: form.variables
       .filter((variable) => variable.name.trim() !== '')
       .map((variable) => ({ name: variable.name.trim(), hide: variable.hide })),
@@ -256,7 +392,19 @@ export function restorePrefs(raw: string | null): LoadPrefs | null {
         }
       }
     }
-    return { v: 2, tool: record.tool === 'jmeter' ? 'jmeter' : 'k6', paths, variables }
+    // 간단 시나리오가 없던 때에 저장한 값이면, 쓰던 .jmx가 있는 사람은 파일 방식으로 시작한다
+    const useFile = typeof record.useFile === 'boolean' ? record.useFile : paths.jmeter.scriptPath !== ''
+    const simple = { ...EMPTY_LOAD_FORM.simple }
+    if (typeof record.simple === 'object' && record.simple !== null) {
+      const item = record.simple as Record<string, unknown>
+      for (const key of ['url', 'users', 'seconds', 'think'] as const) {
+        const text = item[key]
+        if (typeof text === 'string') {
+          simple[key] = text
+        }
+      }
+    }
+    return { v: 2, tool: record.tool === 'jmeter' ? 'jmeter' : 'k6', paths, useFile, simple, variables }
   } catch {
     return null
   }
@@ -286,7 +434,7 @@ export function applyPrefs(form: LoadForm, prefs: LoadPrefs | null): LoadForm {
   if (prefs === null) {
     return form
   }
-  let next: LoadForm = { ...form, tool: prefs.tool, paths: prefs.paths, confirmed: false }
+  let next: LoadForm = { ...form, tool: prefs.tool, paths: prefs.paths, useFile: prefs.useFile, simple: prefs.simple, confirmed: false }
   for (const entry of prefs.variables) {
     next = addVariable(next)
     next = updateVariable(next, next.nextId - 1, { name: entry.name, hide: entry.hide })

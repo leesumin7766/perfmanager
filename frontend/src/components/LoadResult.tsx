@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { type LoadName, type LoadResult as LoadResultData, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { ErrorText } from './common'
 import { formatLoadField } from '../format'
-import { ariaSort, limitNames, nextSort, sortRows, type SortState } from '../load'
+import { ariaSort, limitNames, nextSort, simpleText, sortRows, type SortState } from '../load'
 import type { FetchState } from '../hooks'
 import { LoadOverlay } from './LoadOverlay'
 
@@ -66,7 +66,8 @@ export function LoadResult({
     <>
     <section className="section">
       <h2>부하 결과</h2>
-      {tool === 'jmeter' && <p className="note">Transaction Controller를 쓰면 묶음도 요청으로 셉니다.</p>}
+      {info.job?.simple && <p>시험 조건: {simpleText(info.job.simple)}</p>}
+      {tool === 'jmeter' && !info.job?.simple && <p className="note">Transaction Controller를 쓰면 묶음도 요청으로 셉니다.</p>}
       {result?.threshold_failed && (
         <div className="notice">k6의 설정한 기준(thresholds)을 만족하지 못했습니다. 측정은 실패가 아닙니다.</div>
       )}

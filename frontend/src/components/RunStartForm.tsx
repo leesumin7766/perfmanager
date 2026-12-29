@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type RunCreate } from '../api'
+import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type LoadTools, type RunCreate } from '../api'
 import { ErrorText } from './common'
 import { messageOf, isConnectionError } from '../errors'
 import { buildJobBody, pruneForm, validateJobForm, type JobForm } from '../llm'
@@ -7,7 +7,7 @@ import { routeHref } from '../route'
 import { buildRunBody, EMPTY_PASSWORD_NOTE, passwordDevices, type RunFormValues } from '../runRequest'
 import { LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
-import { applyPrefs, buildLoadBody, changeTool, clearValues, EMPTY_LOAD_FORM, emptyValueNote, loadPrefs, savePrefs, validateLoadForm, type LoadForm } from '../load'
+import { applyPrefs, buildLoadBody, changeTool, clearValues, EMPTY_LOAD_FORM, emptyValueNote, isSimple, loadPrefs, savePrefs, TOOL_DOWNLOAD_ID, toolProblem, validateLoadForm, type LoadForm } from '../load'
 
 // 저장소를 쓸 수 없으면(브라우저 설정 등) 저장하지 않는다.
 function browserStore() {
@@ -34,7 +34,7 @@ const JOB_CHOICES: { kind: 'none' | 'llm' | 'k6' | 'jmeter'; label: string; note
   { kind: 'none', label: '없음', note: '장비만 측정합니다.' },
   { kind: 'llm', label: 'LLM 응답 비교', note: '여러 모델에 같은 질문을 보내 답변과 응답 시간을 비교합니다.' },
   { kind: 'k6', label: '부하 테스트(k6)', note: '준비된 k6 시나리오를 실행하고 요청 수와 응답 시간을 봅니다.' },
-  { kind: 'jmeter', label: '부하 테스트(JMeter)', note: '준비된 JMeter 시나리오를 실행하고 요청 수와 응답 시간을 봅니다.' },
+  { kind: 'jmeter', label: '부하 테스트(JMeter)', note: '주소와 동시 접속자 수만 넣거나 준비된 시나리오를 실행하고, 요청 수와 응답 시간을 봅니다.' },
 ]
 
 export function RunStartForm({
@@ -60,6 +60,7 @@ export function RunStartForm({
   const [job, setJob] = useState<JobForm>(EMPTY_JOB)
   // 부하 입력은 저장된 경로와 변수 이름을 먼저 채운다. 변수 값은 저장하지 않으므로 비어 있다.
   const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
+  const [loadTools, setLoadTools] = useState<LoadTools | null>(null)
   useEffect(() => {
     savePrefs(store, load)
   }, [store, load])
@@ -114,6 +115,13 @@ export function RunStartForm({
       jobBody = buildJobBody(view, models)
     }
     if (useLoad) {
+      // 도구가 없는 줄 모르고 시작해도 바로 받을 수 있게 내려받기 단추로 옮긴다
+      const missingTool = toolProblem(load, loadTools)
+      if (missingTool !== null) {
+        setError(missingTool)
+        document.getElementById(TOOL_DOWNLOAD_ID)?.focus()
+        return
+      }
       const loadError = validateLoadForm(load)
       if (loadError !== null) {
         setError(loadError)
@@ -267,7 +275,7 @@ export function RunStartForm({
           </div>
 
           {jobKind === 'llm' && <LlmJobPart models={models} value={view} onChange={setJob} />}
-          {jobKind === 'load' && <LoadJobPart value={load} onChange={setLoad} />}
+          {jobKind === 'load' && <LoadJobPart value={load} onChange={setLoad} onTools={setLoadTools} />}
           {(jobKind === 'llm' || jobKind === 'load') && (
             <p className="note">작업이 끝나면 자동으로 끝납니다. 시간을 지정하면 그때 중단합니다.</p>
           )}
@@ -286,7 +294,7 @@ export function RunStartForm({
           <button type="submit" className="primary" disabled={busy}>
             측정 시작
           </button>
-          {jobKind === 'load' && emptyValueNote(load.variables) !== null && (
+          {jobKind === 'load' && !isSimple(load) && emptyValueNote(load.variables) !== null && (
             <p role="status" className="note">
               {emptyValueNote(load.variables)}
             </p>

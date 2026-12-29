@@ -266,6 +266,7 @@ export type JobInfo = {
   target_name?: string
   variables?: string[]
   visible_variables?: string[]
+  simple?: SimplePlan // 주소만 넣고 시작한 시험의 조건
 }
 
 // 부하 결과(job_result). 값은 서버가 계산한 것이고 화면은 고르기와 표시만 한다.
@@ -313,12 +314,16 @@ export type LlmJobBody = {
   api_keys?: Record<string, string>
 }
 
+// 시나리오 파일 대신 쓰는 간단한 조건(JMeter)
+export type SimplePlan = { url: string; users: number; duration_sec: number; think_sec: number }
+
 // 부하 작업 본문. 변수 값은 보내지만 서버는 이름만 저장한다. visible_variables는 가리지 않을 이름이다.
 export type LoadJobBody = {
   type: 'load'
   tool: 'k6' | 'jmeter'
   tool_path: string
-  script_path: string
+  script_path?: string // simple과 둘 중 하나만 보낸다
+  simple?: SimplePlan
   target_name?: string
   variables: Record<string, string>
   visible_variables: string[]
@@ -376,6 +381,24 @@ export type MetricSummary = { count: number; avg: number; max: number; p95: numb
 export type RunStats = {
   run_id: number
   targets: { name: string; metrics: Record<string, MetricSummary>; gaps: { start: string; end: string; seconds: number }[] }[]
+}
+
+export type ToolItem = 'java' | 'jmeter' | 'k6'
+
+export type LoadTools = {
+  // path는 이 PC에서 찾은 경로(없으면 null), home은 내려받으면 놓일 폴더다
+  items: Record<
+    ToolItem,
+    { name: string; version: string; size: number; source: string; license: string; path: string | null; home: string }
+  >
+  download: {
+    state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'
+    items: ToolItem[]
+    item: ToolItem | null
+    step: 'download' | 'extract' | null
+    received: number
+    error: string | null
+  }
 }
 
 export const api = {
@@ -444,4 +467,8 @@ export const api = {
   // 도구 확인: k6는 버전, JMeter는 폴더 파일과 java 버전. 실패하면 서버의 한국어 이유로 ApiError가 된다.
   checkLoadTool: (body: { tool: 'k6' | 'jmeter'; tool_path: string }, signal?: AbortSignal) =>
     request<{ tool: string; version: string }>('POST', '/api/load/check', body, signal),
+  // 부하 도구가 이 PC에 있는지와 내려받기 진행 상태
+  loadTools: (signal?: AbortSignal) => request<LoadTools>('GET', '/api/load/tools', undefined, signal),
+  downloadTools: (items: ToolItem[]) => request<LoadTools>('POST', '/api/load/tools/download', { items }),
+  cancelToolDownload: () => request<LoadTools>('POST', '/api/load/tools/cancel'),
 }

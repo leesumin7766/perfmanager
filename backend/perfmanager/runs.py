@@ -120,7 +120,8 @@ class RunManager:
             try:
                 spec, job_json = load_job.prepare(job_in.tool, job_in.tool_path, job_in.script_path,
                                                   job_in.variables, job_in.target_name, run_dir, device_names,
-                                                  visible=job_in.visible_variables)
+                                                  visible=job_in.visible_variables,
+                                                  simple=job_in.simple.model_dump() if job_in.simple else None)
             except load_job.LoadError as error:
                 raise RunError(error.status, error.detail) from None
             return {"type": "load", "spec": spec}, job_json, [(spec.target, "load")]

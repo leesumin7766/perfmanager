@@ -12,7 +12,6 @@ import json
 import locale
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -24,7 +23,9 @@ from ..collectors.base import Sample
 from ..collectors.windows import CREATE_NO_WINDOW, _assign_to_job, _close_handle, _create_kill_on_close_job
 from ..load_results import (Aggregator, CsvTail, JMeterEvents, K6Events, LoadFormatError, RequestEvent,
                             UsersEvent, local_time_text)
+from ..load_tools import find_java
 from .base import Job
+from .simple_plan import split_url, write_plan
 
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CTRL_BREAK_EVENT = 1
@@ -109,16 +110,6 @@ def validate_variables(variables: dict[str, str]) -> None:
             raise LoadError(422, "변수 값에는 줄바꿈이나 NUL 문자를 넣을 수 없습니다.")
 
 
-def find_java() -> str | None:
-    """JAVA_HOME의 java를 먼저 쓰고, 없으면 PATH에서 찾는다."""
-    home = os.environ.get("JAVA_HOME")
-    if home:
-        candidate = Path(home) / "bin" / "java.exe"
-        if candidate.is_file():
-            return str(candidate)
-    return shutil.which("java")
-
-
 # ---- 명령 ----
 
 def k6_args(script: str, out_csv: str, variables: dict[str, str]) -> list[str]:
@@ -165,17 +156,24 @@ def secret_forms(value: str) -> set[str]:
     return {form for form in forms if form}
 
 
-def prepare(tool: str, tool_path: str, script_path: str, variables: dict[str, str], target_name: str | None,
-            run_dir: Path, device_names: list[str], visible: list[str] | tuple = ()) -> tuple[LoadSpec, str]:
+def prepare(tool: str, tool_path: str, script_path: str | None, variables: dict[str, str], target_name: str | None,
+            run_dir: Path, device_names: list[str], visible: list[str] | tuple = (),
+            simple: dict | None = None) -> tuple[LoadSpec, str]:
     """검사하고 실행 명령을 만든다. 돌려주는 JSON은 DB에 남기는 작업 설정이다(변수 값 없음).
+    simple이 있으면 시나리오 파일 대신 그 조건으로 측정 폴더에 시나리오를 만든다.
     visible은 가리지 않을 변수 이름이다. 나머지 변수 값은 콘솔, 오류, 요청 이름에서 가린다."""
     validate_variables(variables)
     unknown = [name for name in visible if name not in variables]
     if unknown:
         raise LoadError(422, f"보이기로 한 변수 '{unknown[0]}'이(가) 변수 목록에 없습니다.")
     tool_file = validate_tool_path(tool, tool_path)
-    script = validate_script_path(tool, script_path)
-    target = (target_name or "").strip() or PureWindowsPath(script_path).name
+    if simple is not None:
+        script = run_dir / "scenario.jmx"
+        default_target = split_url(simple["url"])[1]
+    else:
+        script = validate_script_path(tool, script_path)
+        default_target = PureWindowsPath(script_path).name
+    target = (target_name or "").strip() or default_target
     if target.casefold() == "perfmanager":
         raise LoadError(422, "이 이름은 자체 사용량 기록에 쓰이므로 사용할 수 없습니다.")
     if target in device_names:
@@ -188,10 +186,12 @@ def prepare(tool: str, tool_path: str, script_path: str, variables: dict[str, st
     else:
         java = find_java()
         if java is None:
-            raise LoadError(422, "Java를 찾지 못했습니다. JAVA_HOME이나 PATH에 java가 있어야 합니다.")
+            raise LoadError(422, "이 PC에 Java가 없습니다. 부하 도구 설정에서 내려받으세요.")
         argv = [java, *jmeter_args(str(tool_file / "bin" / "ApacheJMeter.jar"), str(script), result,
                                    str(run_dir / "jmeter.log"), variables)]
         env = dict(os.environ)
+    if simple is not None:
+        write_plan(script, **simple)
     secrets: set[str] = set()
     for name, value in variables.items():
         if name not in visible and value:
@@ -203,6 +203,7 @@ def prepare(tool: str, tool_path: str, script_path: str, variables: dict[str, st
         "type": "load", "tool": tool, "tool_path": tool_path, "script_path": script_path,
         "target_name": target, "variables": sorted(variables),  # 이름만 남긴다
         "visible_variables": sorted(visible),
+        **({"simple": simple} if simple is not None else {}),
     }, ensure_ascii=False)
     return spec, job_json
 
@@ -216,7 +217,7 @@ def check_tool(tool: str, tool_path: str) -> dict:
     validate_tool_path("jmeter", tool_path)
     java = find_java()
     if java is None:
-        raise LoadError(422, "Java를 찾지 못했습니다. JAVA_HOME이나 PATH에 java가 있어야 합니다.")
+        raise LoadError(422, "이 PC에 Java가 없습니다. 부하 도구 설정에서 내려받으세요.")
     line = _first_line(_run_for_check([java, "-version"], "Java 버전을 확인하지 못했습니다"))
     return {"tool": "jmeter", "version": f"JMeter 폴더 확인됨 · {line}"}
 

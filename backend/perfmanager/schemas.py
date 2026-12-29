@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 from fastapi import Path
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
+from .jobs.simple_plan import split_url
+
 # SQLite INTEGER 범위를 넘는 값은 조회 전에 거른다.
 Id = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
@@ -182,17 +184,39 @@ class LlmJobIn(InputModel):
         return value
 
 
+class SimplePlanIn(InputModel):
+    """시나리오 파일 대신 쓰는 간단한 조건(JMeter)."""
+    url: str = Field(min_length=1, max_length=2000)
+    users: Annotated[StrictInt, Field(ge=1, le=1000)]
+    duration_sec: Annotated[StrictInt, Field(ge=1, le=86400)]
+    think_sec: float = Field(ge=0, le=60, allow_inf_nan=False)
+
+    @field_validator("url")
+    @classmethod
+    def check_url(cls, value: str) -> str:
+        value = value.strip()
+        split_url(value)
+        return value
+
+
 class LoadJobIn(InputModel):
     type: Literal["load"]
     tool: Literal["k6", "jmeter"]
     tool_path: str = Field(min_length=1, max_length=1000)
-    script_path: str = Field(min_length=1, max_length=1000)
+    script_path: str | None = Field(default=None, min_length=1, max_length=1000)
+    simple: SimplePlanIn | None = None  # 시나리오 파일이 없을 때(JMeter만)
     target_name: OptionalText = None
     variables: dict[str, str] = Field(default_factory=dict)
     visible_variables: list[str] = Field(default_factory=list)  # 가리지 않을 변수 이름(값은 그대로 보인다)
 
     @model_validator(mode="after")
     def check_visible(self):
+        if (self.script_path is None) == (self.simple is None):
+            raise ValueError("시나리오 파일 경로나 간단 시나리오 가운데 하나를 입력하세요.")
+        if self.simple is not None and self.tool != "jmeter":
+            raise ValueError("간단 시나리오는 JMeter에서만 쓸 수 있습니다.")
+        if self.simple is not None and self.variables:
+            raise ValueError("간단 시나리오에는 변수를 넣을 수 없습니다.")
         if len(set(self.visible_variables)) != len(self.visible_variables):
             raise ValueError("보이기로 한 변수 이름이 두 번 들어 있습니다.")
         for name in self.visible_variables:
@@ -202,7 +226,9 @@ class LoadJobIn(InputModel):
 
     @field_validator("tool_path", "script_path")
     @classmethod
-    def strip_path(cls, value: str) -> str:
+    def strip_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip()
         if not value or "\0" in value or "\n" in value:
             raise ValueError("경로를 입력하세요.")
@@ -214,6 +240,10 @@ class LoadJobIn(InputModel):
         if len(value) > 50:
             raise ValueError("변수는 50개까지 넣을 수 있습니다.")
         return value
+
+
+class ToolDownloadIn(InputModel):
+    items: list[Literal["java", "jmeter", "k6"]] = Field(min_length=1, max_length=3)
 
 
 class LoadCheckIn(InputModel):

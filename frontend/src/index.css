@@ -1267,3 +1267,26 @@ a:visited {
 .map-start {
   margin-top: var(--space-6);
 }
+
+.tool-download {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  background: var(--warn-bg);
+  border-radius: var(--radius);
+}
+
+.tool-download p,
+.tool-download ul {
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.tool-download p:last-child {
+  margin: var(--space-2) 0 0;
+}
+
+.tool-download progress {
+  display: block;
+  width: 100%;
+}
