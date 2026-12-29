@@ -15,6 +15,7 @@ from .jobs import load as load_job
 from .jobs.llm import ModelConfig
 from .llm_client import ModelSpec, is_external
 from .schemas import LoadJobIn
+from .rules import CONNECTED_KINDS, DEVICE_KINDS
 from .run_active import (DEFAULT_DURATION_SEC, ActiveRun, Factories, FinishPending, RunError,
                          RunStarting)
 from .run_store import SELF_TARGET
@@ -96,7 +97,7 @@ class RunManager:
             self._active[run_id] = run
         try:
             try:
-                ordered = sorted(devices, key=lambda d: d["kind"] != "linux")  # Linux를 먼저 시작한다
+                ordered = sorted(devices, key=lambda d: d["kind"] not in CONNECTED_KINDS)  # 접속하는 장비를 먼저 시작한다
                 run.start(ordered, passwords, body.duration_sec, job=job,
                           allow_missing=body.allow_missing_devices)
                 if job is None and run.started_device_count() == 0:
@@ -243,8 +244,8 @@ class RunManager:
             if DIGITS.fullmatch(key) is None or int(key) not in body.device_ids:
                 raise RunError(422, "선택하지 않은 장비의 비밀번호는 보낼 수 없습니다.")
             device = rows[int(key)]
-            if device["kind"] != "linux":
-                raise RunError(422, "Windows 장비에는 비밀번호를 보낼 수 없습니다.")
+            if device["kind"] not in CONNECTED_KINDS:
+                raise RunError(422, "이 PC에는 비밀번호를 보낼 수 없습니다.")
             passwords[int(key)] = value
         # 비밀번호가 필요한 장비에 비밀번호가 없어도 막지 않는다. 그 장비는 '연결 안 됨'으로 측정한다.
         if body.passwords is not None:
@@ -264,7 +265,7 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
     info = dict(row)
     # 시작하지 못한 장비 수. 자체 사용량과 작업은 세지 않는다.
     info["not_started_devices"] = sum(1 for t in targets
-                                      if t["kind"] in ("windows", "linux") and t["start_result"] is not None)
+                                      if t["kind"] in DEVICE_KINDS and t["start_result"] is not None)
     info["job"] = json.loads(info["job"]) if info.get("job") else None  # 작업 설정(객체). API 키는 없다
     info["job_result"] = json.loads(info["job_result"]) if info.get("job_result") else None  # 부하 전체 결과
     info["stopping"] = False

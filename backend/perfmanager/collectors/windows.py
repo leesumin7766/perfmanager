@@ -342,6 +342,11 @@ class TypeperfParser:
         # 다시 실행한 typeperf의 줄을 읽기 전에, 이전 실행의 판정을 지운다.
         self._header_broken = False
 
+    @property
+    def valid_rows(self) -> int:
+        """칸 수와 시각이 맞는 값 줄의 수."""
+        return self._valid_rows
+
     def missing_metrics(self) -> list[str]:
         return [spec.metric for spec in SPECS if spec.metric not in self._seen]
 

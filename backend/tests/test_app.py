@@ -106,7 +106,7 @@ def test_device_crud(client, project_id):
     "body",
     [
         {**LINUX, "name": " "},
-        {**LINUX, "kind": "mac"},
+        {**LINUX, "kind": "solaris"},  # 29단계: mac은 이제 맞는 종류다
         {**LINUX, "port": 0},
         {**LINUX, "port": 65536},
         {**LINUX, "key_path": "-----BEGIN OPENSSH PRIVATE KEY-----"},

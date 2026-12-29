@@ -94,7 +94,7 @@ def test_v2_database_moves_to_v3_keeping_rows_and_leaves_a_backup(temp_data_dir)
     before = _snapshot(path)
     init_db()
     after = _snapshot(path)
-    assert after["version"] == db.SCHEMA_VERSION == 4
+    assert after["version"] == db.SCHEMA_VERSION == 5
     assert after["projects"] == before["projects"]
     assert after["samples"] == before["samples"]
     assert [row[:10] for row in after["devices"]] == before["devices"]
@@ -108,7 +108,7 @@ def test_v1_database_goes_through_v2_to_v3(temp_data_dir):
     _make_old_db(path, 1)
     init_db()
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5  # 29단계: 체인은 5판까지 간다
         assert {"is_vm", "map_x", "map_y"} <= {row[1] for row in conn.execute("PRAGMA table_info(devices)")}
         assert conn.execute("SELECT COUNT(*) FROM device_links").fetchone()[0] == 0
     assert path.with_name("perfmanager.v1.bak").exists()

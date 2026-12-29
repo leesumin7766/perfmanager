@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from .. import export
 from ..db import Conn, connect
 from ..run_active import FinishPending, RunError, RunStarting
+from ..rules import DEVICE_KINDS, placeholders
 from ..runs import RunManager, get_run_info
 from ..schemas import Id, RunCreate, RunStop
 from ..stats import build_stats, parse_time
@@ -30,15 +31,18 @@ def create_run(project_id: Id, body: RunCreate, runs: RunManager = Depends(get_m
 def list_runs(project_id: Id, conn: Conn):
     if conn.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
         raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
-    # has_devices: 장비 지표(windows, linux)가 있는 측정인지. 비교 가능 여부는 이 값으로만 정한다.
+    # has_devices: 장비 지표(장비 종류)가 있는 측정인지. 비교 가능 여부는 이 값으로만 정한다.
+    # 종류 목록은 rules.DEVICE_KINDS를 쓴다. 값은 ? 매개변수로 넣는다.
+    marks = placeholders(DEVICE_KINDS)
     rows = conn.execute(
         "SELECT id, name, status, interval_sec, duration_sec, started_at, ended_at,"
         " json_extract(job, '$.type') AS job_type,"
-        " EXISTS (SELECT 1 FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ('windows', 'linux'))"
+        f" EXISTS (SELECT 1 FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ({marks}))"
         " AS has_devices,"
-        " (SELECT COUNT(*) FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ('windows', 'linux')"
+        f" (SELECT COUNT(*) FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ({marks})"
         " AND t.start_result IS NOT NULL) AS not_started_devices"
-        " FROM runs WHERE project_id = ? ORDER BY id DESC", (project_id,))
+        " FROM runs WHERE project_id = ? ORDER BY id DESC",
+        (*DEVICE_KINDS, *DEVICE_KINDS, project_id))
     return [{**dict(row), "has_devices": bool(row["has_devices"])} for row in rows]
 
 

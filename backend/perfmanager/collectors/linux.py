@@ -479,6 +479,9 @@ def check_linux(ssh_target: SshTarget, known_hosts: Path | None = None) -> Check
     deadline = _deadline(CHECK_BUDGET_SEC)
     session = open_session(ssh_target, deadline, known_hosts)
     try:
+        status, out = session.run("uname -s", deadline)
+        if status != 0 or out.strip() != b"Linux":
+            raise CollectError("Linux로 접속되지 않았습니다. 장비의 OS를 확인하세요.")
         offset = measure_clock_offset(session, deadline)
         total_kib = read_mem_total_kib(session, deadline)
         status, out = session.run(

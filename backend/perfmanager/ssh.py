@@ -8,6 +8,7 @@ import base64
 import hashlib
 import shlex
 import socket
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,6 +18,10 @@ import paramiko
 
 from .collectors.base import CollectError
 from .config import data_dir
+
+KEEPALIVE_SEC = 15  # 측정 중 연결을 확인하는 간격(초)
+FOLLOW_OPEN_SEC = 60  # 측정 명령의 채널을 여는 제한 시간
+FOLLOW_SILENCE_SEC = 60.0  # 이 시간 동안 데이터가 없으면 끊긴 것으로 본다(측정 간격에 더해 쓴다)
 
 
 class ConnectStepError(CollectError):
@@ -100,6 +105,10 @@ def _pump(channel) -> tuple[bytes, bool]:
     return data, moved
 
 
+def _wrap(command: str, raw: bool) -> str:
+    return command if raw else "sh -c " + shlex.quote(command)
+
+
 class Session:
     """인증된 SSH 연결. 명령마다 제한 시간을 둔다.
 
@@ -115,23 +124,83 @@ class Session:
         status = self.stream(command, deadline, chunks.append)
         return status, b"".join(chunks)
 
-    def stream(self, command: str, deadline: float, write: Callable[[bytes], None]) -> int:
-        remaining(deadline)
+    def run_raw(self, command: str, deadline: float) -> tuple[int, bytes]:
+        """sh로 감싸지 않고 명령을 그대로 실행한다(Windows의 cmd나 PowerShell용). (종료 코드, 표준 출력)."""
+        chunks: list[bytes] = []
+        status = self.stream(command, deadline, chunks.append, raw=True)
+        return status, b"".join(chunks)
+
+    def follow(self, command: str, on_data: Callable[[bytes], None], stop_event: threading.Event,
+               raw: bool = False, silence_sec: float = FOLLOW_SILENCE_SEC) -> int:
+        """명령이 끝날 때까지 표준 출력을 받는 대로 on_data에 넘긴다. 전체 제한 시간은 없다.
+        stop_event가 서면 채널을 닫고 -1을 돌려준다. 연결이 끊기거나 silence_sec 동안 아무 데이터도 없으면 ConnectionLost다.
+        raw가 아니면 sh -c로 감싼다."""
         try:
-            channel = self._transport.open_session(timeout=remaining(deadline))
+            channel = self._transport.open_session(timeout=FOLLOW_OPEN_SEC)
         except _NET_ERRORS:
-            raise _lost(deadline) from None
+            raise _lost() from None
         try:
-            return self._read(channel, command, deadline, write)
+            try:
+                channel.exec_command(_wrap(command, raw))
+            except _NET_ERRORS:
+                raise _lost() from None
+            last_data = time.monotonic()
+            while True:
+                if stop_event.is_set():
+                    return -1
+                try:
+                    data, moved = _pump(channel)
+                    finished = not moved and channel.exit_status_ready() and (channel.eof_received or channel.closed)
+                    alive = self._transport.is_active()
+                except _NET_ERRORS:
+                    raise _lost() from None
+                if not alive:
+                    raise _lost()
+                if data:
+                    last_data = time.monotonic()
+                    on_data(data)
+                if finished:
+                    break
+                if time.monotonic() - last_data > silence_sec:
+                    raise ConnectionLost("서버가 응답하지 않아 연결이 끊긴 것으로 봅니다.")
+                if not moved:
+                    time.sleep(0.01)
+            while True:  # 종료 신호 뒤에 남은 데이터
+                try:
+                    data, moved = _pump(channel)
+                except _NET_ERRORS:
+                    raise _lost() from None
+                if not moved:
+                    break
+                if data:
+                    on_data(data)
+            try:
+                return channel.recv_exit_status()
+            except _NET_ERRORS:
+                raise _lost() from None
         finally:
             try:
                 channel.close()
             except _NET_ERRORS:
                 pass
 
-    def _read(self, channel, command, deadline, write) -> int:
+    def stream(self, command: str, deadline: float, write: Callable[[bytes], None], raw: bool = False) -> int:
+        remaining(deadline)
         try:
-            channel.exec_command("sh -c " + shlex.quote(command))
+            channel = self._transport.open_session(timeout=remaining(deadline))
+        except _NET_ERRORS:
+            raise _lost(deadline) from None
+        try:
+            return self._read(channel, command, deadline, write, raw)
+        finally:
+            try:
+                channel.close()
+            except _NET_ERRORS:
+                pass
+
+    def _read(self, channel, command, deadline, write, raw) -> int:
+        try:
+            channel.exec_command(_wrap(command, raw))
         except _NET_ERRORS:
             raise _lost(deadline) from None
         while True:
@@ -176,6 +245,7 @@ def open_session(target: SshTarget, deadline: float, known_hosts: Path | None = 
     except OSError:
         raise ConnectStepError("서버에 연결하지 못했습니다.") from None
     transport = paramiko.Transport(sock)
+    transport.set_keepalive(KEEPALIVE_SEC)  # 측정 중 연결이 끊겼는지 빨리 알아채려고 켠다
     try:
         transport.start_client(timeout=remaining(deadline))
         # 서버 키를 확인하기 전에는 아무 인증도 하지 않는다.

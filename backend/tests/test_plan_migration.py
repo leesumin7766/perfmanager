@@ -1,4 +1,4 @@
-"""4판(준비된 측정 표)으로 가는 이주. 0·1·2·3판에서 모두 4판이 되고, 행은 그대로 남아야 한다."""
+"""4판(준비된 측정 표)으로 가는 이주. 0·1·2·3판에서 모두 4판이 된다. 29단계 이후에는 5판까지 간다(판 번호만 달라졌다)."""
 
 import sqlite3
 from contextlib import closing
@@ -36,7 +36,7 @@ def _downgrade_to(path, version):
 
 def test_new_database_is_version_4_with_run_plans(temp_data_dir):
     init_db()
-    assert _version(db_path()) == 4
+    assert _version(db_path()) == 5
     assert "run_plans" in _tables(db_path())
 
 
@@ -46,7 +46,7 @@ def test_database_from_version_2_or_3_gets_run_plans_and_keeps_rows(temp_data_di
     rows = _rows(db_path())
     _downgrade_to(db_path(), version)
     init_db()
-    assert _version(db_path()) == 4
+    assert _version(db_path()) == 5
     assert "run_plans" in _tables(db_path())
     assert _rows(db_path()) == rows
     assert (temp_data_dir / f"perfmanager.v{version}.bak").exists()
@@ -57,14 +57,14 @@ def test_version_1_database_goes_through_to_4(temp_data_dir):
     rows = _rows(db_path())
     _downgrade_to(db_path(), 1)
     init_db()
-    assert _version(db_path()) == 4
+    assert _version(db_path()) == 5
     assert _rows(db_path()) == rows
 
 
 def test_version_0_database_is_migrated_to_4(temp_data_dir):
     _make_v0(db_path())
     init_db()
-    assert _version(db_path()) == 4
+    assert _version(db_path()) == 5
     assert "run_plans" in _tables(db_path())
     assert (temp_data_dir / "perfmanager.v0.bak").exists()
 
@@ -73,5 +73,5 @@ def test_second_start_at_4_changes_nothing(temp_data_dir):
     init_db()
     before = db_path().read_bytes()
     init_db()
-    assert _version(db_path()) == 4
+    assert _version(db_path()) == 5
     assert db_path().read_bytes() == before

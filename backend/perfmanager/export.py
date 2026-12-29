@@ -17,6 +17,7 @@ from urllib.parse import quote
 import xlsxwriter
 
 from .db import connect
+from .rules import DEVICE_KINDS, STREAMING_KINDS
 from .load_results import MIXED_NOTE, code_label, is_mixed_old_result
 from .stats import build_stats, parse_time
 
@@ -74,8 +75,11 @@ LINUX_METRICS = ["cpu_percent", "mem_percent", "disk_read_bytes_per_sec", "disk_
 SELF_METRICS = ["cpu_percent", "mem_percent"]
 STATUS_LABELS = {"running": "측정 중", "completed": "완료", "failed": "실패"}
 ANSWER_STATUS_LABELS = {"completed": "완료", "failed": "실패", "cancelled": "중단"}
-KIND_LABELS = {"windows": "Windows", "linux": "Linux", "self": "perfmanager 자체 사용량", "llm": "LLM 모델",
-               "load": "부하 도구"}
+KIND_LABELS = {"windows": "Windows", "linux": "Linux", "windows_remote": "Windows", "mac": "Mac",
+               "self": "perfmanager 자체 사용량", "llm": "LLM 모델", "load": "부하 도구"}
+# 메모리 계산 기준. 같은 기준이면 한 가지로 본다(이 PC와 원격 Windows는 같다).
+MEMORY_BASIS = {"windows": "windows", "windows_remote": "windows", "linux": "linux", "mac": "mac"}
+MEMORY_BASIS_LABELS = {"windows": "Windows", "linux": "Linux", "mac": "Mac"}
 STATS_KEYS = ("avg", "max", "p95", "count")
 
 _FORBIDDEN_FILE_CHARS = set('<>:"/\\|?*')
@@ -92,7 +96,7 @@ class ExportError(Exception):
 
 
 def metrics_for(kind: str) -> list[str]:
-    if kind == "windows":
+    if kind in STREAMING_KINDS:
         return WINDOWS_METRICS
     if kind == "llm":
         return LLM_METRICS
@@ -384,7 +388,7 @@ def split_parts(targets: list[dict]) -> list[_Part]:
     순서는 장비 순서를 따르고, 자체 사용량은 맨 뒤다."""
     parts: list[_Part] = []
     for target in targets:
-        if target["kind"] in ("windows", "linux"):
+        if target["kind"] in DEVICE_KINDS:
             parts.append(_Part([target], None, target["name"]))
     loads = [target for target in targets if target["kind"] == "load"]
     if loads:
@@ -495,7 +499,7 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     gaps_row = 1
     gap_count = 0
 
-    memory_by_kind = {"windows": False, "linux": False}
+    memory_bases: set[str] = set()
     for target in targets:
         name, kind = target["name"], target["kind"]
         if target.get("start_result") is not None:
@@ -509,8 +513,9 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
         interval_for = 1 if kind == "load" else interval
         result = build_stats(run_id, interval_for, started, ended, False, [name], rows,
                              no_gap_targets=no_gap)["targets"][0]
-        if kind in memory_by_kind and "mem_percent" in result["metrics"]:
-            memory_by_kind[kind] = True
+        basis = MEMORY_BASIS.get(kind)
+        if basis is not None and "mem_percent" in result["metrics"]:
+            memory_bases.add(basis)
 
         label = target_label(name, kind)
         metrics = metrics_for(kind)
@@ -554,7 +559,7 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     if llm_sheet is not None:
         _write_llm_answers(llm_sheet, formats, run_id, run)
 
-    _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind, set(value_sheets))
+    _write_info(info, formats, run, project_name, targets, sheet_names, memory_bases, set(value_sheets))
 
 
 def _cell(text) -> str:
@@ -647,7 +652,7 @@ def _write_llm_answers(sheet, formats, run_id: int, run) -> None:
 NOT_STARTED_LABELS = {"not_connected": "연결 안 됨", "start_failed": "시작하지 못함"}
 
 
-def _write_info(info, formats, run, project_name, targets, sheet_names, memory_by_kind, with_sheet) -> None:
+def _write_info(info, formats, run, project_name, targets, sheet_names, memory_bases, with_sheet) -> None:
     info.write_string(0, 0, "측정 정보", formats["title"])
     info.set_column(0, 0, 18)
     info.set_column(1, 1, 30)
@@ -709,8 +714,11 @@ def _write_info(info, formats, run, project_name, targets, sheet_names, memory_b
     notes = []
     if "self" in kinds:
         notes.append("perfmanager 자체 사용량은 perfmanager 프로세스만 센 값입니다. typeperf의 사용량은 포함하지 않습니다.")
-    if memory_by_kind["windows"] and memory_by_kind["linux"]:
-        notes.append("메모리는 Windows와 Linux의 계산 기준이 달라 직접 비교할 때 주의하세요.")
+    labels = [label for basis, label in MEMORY_BASIS_LABELS.items() if basis in memory_bases]
+    if len(labels) == 2:  # 계산 기준이 다른 장비가 둘 이상일 때만 주의 문장을 쓴다
+        notes.append(f"메모리는 {labels[0]}와 {labels[1]}의 계산 기준이 달라 직접 비교할 때 주의하세요.")
+    elif len(labels) > 2:
+        notes.append(f"메모리는 {' · '.join(labels)}의 계산 기준이 달라 직접 비교할 때 주의하세요.")
     if "linux" in kinds:
         notes.append("Linux는 네트워크를 측정하지 않습니다.")
     for note in notes:

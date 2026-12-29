@@ -43,7 +43,7 @@ class ProjectOut(BaseModel):
 
 class DeviceCreate(InputModel):
     name: Name
-    kind: Literal["windows", "linux"]
+    kind: Literal["windows", "linux", "windows_remote", "mac"]
 
     @field_validator("name")
     @classmethod
@@ -56,7 +56,7 @@ class DeviceCreate(InputModel):
     username: OptionalText = None
     key_path: OptionalText = None
     # 맵에 먼저 그리고 접속 정보는 나중에 넣을 수 있다. Linux의 host와 username은 비워도 된다.
-    is_vm: StrictBool | None = None  # Linux만 받는다. Windows는 422
+    is_vm: StrictBool | None = None  # 접속하는 장비(linux, windows_remote, mac)만 받는다. 이 PC는 422
     map_x: MapRatio = None
     map_y: MapRatio = None
 
@@ -64,9 +64,9 @@ class DeviceCreate(InputModel):
     def check_kind(self):
         if self.kind == "windows":
             if any(v is not None for v in (self.host, self.port, self.username, self.key_path)):
-                raise ValueError("Windows 장비에는 접속 정보를 입력할 수 없습니다.")
+                raise ValueError("이 PC에는 접속 정보를 입력할 수 없습니다.")
             if self.is_vm is not None:
-                raise ValueError("Windows 장비는 VM으로 등록할 수 없습니다.")
+                raise ValueError("이 PC는 VM으로 등록할 수 없습니다.")
             return self
         if self.key_path and ("\n" in self.key_path or "-----BEGIN" in self.key_path):
             raise ValueError("SSH 키의 내용이 아니라 파일 경로를 입력하세요.")
@@ -94,7 +94,9 @@ class DeviceOut(BaseModel):
 
 
 class DevicePatch(InputModel):
-    """보낸 항목만 바꾼다. kind와 is_vm은 바꿀 수 없어서 보내면 422다(extra=forbid)."""
+    """보낸 항목만 바꾼다. is_vm은 바꿀 수 없어서 보내면 422다(extra=forbid).
+    kind는 접속하는 장비끼리만 바꿀 수 있다(이 PC가 끼면 라우터가 422)."""
+    kind: Literal["windows", "linux", "windows_remote", "mac"] | None = None
     name: Name | None = None
     host: OptionalText = None
     port: Annotated[int, Field(ge=1, le=65535)] | None = None

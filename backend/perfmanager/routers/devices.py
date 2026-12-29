@@ -5,14 +5,19 @@ from fastapi import APIRouter, HTTPException
 from ..db import Conn, now_text
 from ..collectors.base import CollectError
 from ..collectors.linux import check_linux
+from ..collectors.mac import check_mac
 from ..collectors.windows import CHECK_TIMEOUT_SEC, read_once
-from ..rules import device_names, involves_windows, model_names, name_taken
+from ..collectors.windows_remote import check_windows_remote
+from ..rules import CONNECTED_KINDS, device_names, involves_windows, model_names, name_taken
 from ..schemas import (DeviceCheckIn, DeviceCheckOut, DeviceCreate, DeviceOut, DevicePatch, Id, LinkCreate,
                        LinkOut)
 from ..ssh import HostKeyError, SshTarget, known_hosts_path
 from .projects import get_project_or_404
 
 router = APIRouter(prefix="/api")
+
+# 접속하는 장비의 연결 확인. 종류마다 확인하는 명령이 다르다.
+CHECKERS = {"linux": check_linux, "windows_remote": check_windows_remote, "mac": check_mac}
 
 
 @router.get("/projects/{project_id}/devices", response_model=list[DeviceOut])
@@ -40,7 +45,7 @@ def create_device(project_id: Id, body: DeviceCreate, conn: Conn):
             raise
         if "devices.name" in str(error):
             raise HTTPException(409, "같은 이름의 장비가 이미 있습니다.") from None
-        raise HTTPException(409, "Windows 장비는 프로젝트마다 1대만 등록할 수 있습니다.") from None
+        raise HTTPException(409, "이 PC는 프로젝트마다 1대만 등록할 수 있습니다.") from None
     row = conn.execute("SELECT * FROM devices WHERE id = ?", (cursor.lastrowid,)).fetchone()
     return dict(row)
 
@@ -62,10 +67,16 @@ def update_device(device_id: Id, body: DevicePatch, conn: Conn):
     sent = body.model_fields_set
     connection = {"host", "port", "username", "key_path"} & sent
     if row["kind"] == "windows" and connection:
-        raise HTTPException(422, "Windows 장비에는 접속 정보를 입력할 수 없습니다.")
-    if connection and device_busy(conn, device_id):
+        raise HTTPException(422, "이 PC에는 접속 정보를 입력할 수 없습니다.")
+    # 종류는 접속하는 장비끼리만 바꾼다. 이 PC가 끼면 422다.
+    kind_change = "kind" in sent and body.kind is not None and body.kind != row["kind"]
+    if kind_change and (row["kind"] not in CONNECTED_KINDS or body.kind not in CONNECTED_KINDS):
+        raise HTTPException(422, "이 PC는 종류를 바꿀 수 없습니다. 접속하는 장비끼리만 바꿀 수 있습니다.")
+    if (connection or kind_change) and device_busy(conn, device_id):
         raise HTTPException(409, "측정이 진행 중이라 접속 정보를 바꿀 수 없습니다.")
     values: dict = {}
+    if kind_change:
+        values["kind"] = body.kind
     if "name" in sent and body.name is not None:
         if row["kind"] != "windows" or body.name != row["name"]:
             if name_taken(body.name, model_names(conn, row["project_id"])):
@@ -79,8 +90,8 @@ def update_device(device_id: Id, body: DevicePatch, conn: Conn):
     for key in ("map_x", "map_y"):
         if key in sent:
             values[key] = getattr(body, key)
-    # 접속 주소나 계정이 바뀌면 전에 잰 메모리 전체 값이 맞지 않으므로 지운다
-    if any(key in values and values[key] != row[key] for key in ("host", "port", "username")):
+    # 접속 주소나 계정, 종류가 바뀌면 전에 잰 메모리 전체 값이 맞지 않으므로 지운다
+    if kind_change or any(key in values and values[key] != row[key] for key in ("host", "port", "username")):
         values["mem_total_bytes"] = None
     if not values:
         return dict(row)
@@ -175,7 +186,7 @@ def check_device(device_id: Id, conn: Conn, body: DeviceCheckIn | None = None):
         accept_host_key=body.accept_host_key,
     )
     try:
-        result = check_linux(target, known_hosts_path())
+        result = CHECKERS[row["kind"]](target, known_hosts_path())
     except HostKeyError as error:
         detail = {"code": error.code, "message": str(error)}
         if error.fingerprint:

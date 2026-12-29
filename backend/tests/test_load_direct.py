@@ -381,10 +381,10 @@ def test_v0_database_moves_to_latest_and_gets_job_result(temp_data_dir):
 
 
 def test_new_database_is_latest_version_with_job_result(temp_data_dir):
-    # 18단계: 새 DB는 최신 판(4판)이다. 11단계의 열(job_result)은 그대로 있다.
+    # 29단계: 새 DB는 최신 판(5판)이다. 11단계의 열(job_result)은 그대로 있다.
     init_db()
     with closing(sqlite3.connect(db_path())) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
         assert "job_result" in [row[1] for row in conn.execute("PRAGMA table_info(runs)")]
 
 

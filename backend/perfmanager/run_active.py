@@ -8,8 +8,11 @@ from pathlib import Path
 from . import run_store
 from .collectors.base import CollectError  # noqa: F401  (수집기 오류는 Exception으로 다룬다)
 from .collectors.linux import LinuxCollector
+from .collectors.mac import MacCollector
 from .collectors.windows import WindowsCollector
+from .collectors.windows_remote import WindowsRemoteCollector
 from .db import now_text
+from .rules import CONNECTED_KINDS, DEVICE_KINDS, STREAMING_KINDS
 from .jobs.llm import LlmJob
 from .jobs.load import LoadJob
 from .selfusage import SELF_NAME, SelfSampler
@@ -46,6 +49,11 @@ class Factories:
 
     def linux(self, name, ssh_target, log_path, on_sample, interval_sec, duration_sec):
         return LinuxCollector(name, ssh_target, log_path, on_sample, interval_sec, duration_sec)
+
+    def remote(self, kind, name, ssh_target, log_path, on_sample, interval_sec, duration_sec):
+        """원격 Windows(windows_remote)와 Mac(mac): 연결을 유지하고 값을 바로 받는다."""
+        cls = WindowsRemoteCollector if kind == "windows_remote" else MacCollector
+        return cls(name, ssh_target, log_path, on_sample, interval_sec, duration_sec)
 
     def self_usage(self, on_sample, interval_sec):
         return SelfSampler(on_sample, interval_sec)
@@ -211,11 +219,12 @@ class ActiveRun:
         allow_missing이면 그대로 진행한다. DB 오류처럼 장비와 관계없는 실패는 그대로 올린다
         (호출한 쪽이 측정 전체를 취소한다)."""
         self.writer.start()
-        linux = [d for d in devices if d["kind"] == "linux"]
-        if linux:
-            workers = min(LINUX_START_WORKERS, len(linux))
+        connected = [d for d in devices if d["kind"] in CONNECTED_KINDS]
+        if connected:
+            # 접속하는 장비는 종류가 섞여도 모두 동시에 시작한다(최대 LINUX_START_WORKERS)
+            workers = min(LINUX_START_WORKERS, len(connected))
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                list(pool.map(lambda d: self._start_linux(d, passwords.get(d["id"]), duration_sec), linux))
+                list(pool.map(lambda d: self._start_connected(d, passwords.get(d["id"]), duration_sec), connected))
         for device in (d for d in devices if d["kind"] == "windows"):
             self._start_windows(device)
         self._start_self()
@@ -232,7 +241,7 @@ class ActiveRun:
         secrets = [value for value in passwords.values() if value]
         with self._state:
             missing = [t for t in self.targets.values()
-                       if t.kind in ("linux", "windows") and t.start_result is not None]
+                       if t.kind in DEVICE_KINDS and t.start_result is not None]
             devices = [{"id": t.device_id, "name": t.name, "reason": _mask(t.error or "", secrets),
                         "fingerprint": t.fingerprint} for t in missing]
         if not missing:
@@ -308,7 +317,7 @@ class ActiveRun:
         """시작한 장비 수(Linux와 Windows). 자체 사용량과 작업은 셈에 넣지 않는다."""
         with self._state:
             return sum(1 for t in self.targets.values()
-                       if t.kind in ("linux", "windows") and t.start_result is None)
+                       if t.kind in DEVICE_KINDS and t.start_result is None)
 
     def not_started_message(self) -> str:
         """시작하지 못한 장비마다 한 줄씩의 이유."""
@@ -333,6 +342,40 @@ class ActiveRun:
                 name, ssh_target, self.run_dir / f"{device['id']}-linux.log",
                 lambda sample, t=target: t.pending.append(sample), self.interval_sec,
                 (duration_sec or DEFAULT_DURATION_SEC) + LINUX_EXTRA_SEC)
+            collector.start()
+        except ConnectStepError as error:
+            self._not_started(target, NOT_CONNECTED, _connect_message(error), _unknown_fingerprint(error))
+            return
+        except Exception as error:
+            self._not_started(target, START_FAILED, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}")
+            return
+        target.collector = collector
+        run_store.set_remote_info(self.run_id, name, collector.remote_info or {}, collector.clock_offset_sec)
+
+    def _start_connected(self, device: dict, password: str | None, duration_sec: int | None) -> None:
+        if device["kind"] == "linux":
+            self._start_linux(device, password, duration_sec)
+        else:
+            self._start_remote(device, password, duration_sec)
+
+    def _start_remote(self, device: dict, password: str | None, duration_sec: int | None) -> None:
+        """원격 Windows와 Mac. 이 PC와 같이 값을 바로 저장한다(writer). 상대에 파일을 남기지 않는다."""
+        name, kind = device["name"], device["kind"]
+        target = Target(name=name, device_id=device["id"], kind=kind)
+        self._add_target(target)
+        target.log_file = f"runs/{self.run_id}/{device['id']}-{kind}.log"
+        run_store.update_target(self.run_id, name, log_file=target.log_file)
+        blocked = _connection_blocked(device, password)
+        if blocked is not None:
+            self._not_started(target, NOT_CONNECTED, blocked)
+            return
+        try:
+            ssh_target = SshTarget(device["host"], device["port"], device["username"],
+                                   key_path=device["key_path"], password=password)
+            collector = self._factories.remote(
+                kind, name, ssh_target, self.run_dir / f"{device['id']}-{kind}.log",
+                lambda sample, n=name: self.writer.put(n, sample), self.interval_sec,
+                duration_sec or DEFAULT_DURATION_SEC)
             collector.start()
         except ConnectStepError as error:
             self._not_started(target, NOT_CONNECTED, _connect_message(error), _unknown_fingerprint(error))
@@ -393,7 +436,7 @@ class ActiveRun:
         to_stop: list[Target] = []
         with self._state:
             for target in self.targets.values():
-                if target.kind == "windows" and target.collector is not None:
+                if target.kind in STREAMING_KINDS and target.collector is not None:
                     if target.status == "running" and target.collector.status == "failed":
                         self._fail(target, target.collector.error or "수집이 실패했습니다.")
                     if target.status == "failed" and not target.stopped and target.collector is not None:
@@ -402,7 +445,7 @@ class ActiveRun:
                     self._fail(target, self._sampler.error or "자체 사용량 기록이 실패했습니다.")
             # 시작한 장비만 본다. 시작하지 못한 장비는 측정을 끝내는 판단에 넣지 않는다.
             devices = [t for t in self.targets.values()
-                       if t.kind in ("windows", "linux") and t.start_result is None]
+                       if t.kind in DEVICE_KINDS and t.start_result is None]
             job_done = self._job is None or self._job.finished
             # 장비가 모두 실패해도 작업이 진행 중이면 측정을 계속한다
             all_failed = bool(devices) and all(t.status == "failed" for t in devices) and job_done
@@ -493,7 +536,7 @@ class ActiveRun:
                     self._fail(target, "작업을 제때 멈추지 못했습니다.")
 
     def _stop_windows(self) -> None:
-        for target in [t for t in self.targets.values() if t.kind == "windows"]:
+        for target in [t for t in self.targets.values() if t.kind in STREAMING_KINDS]:
             if target.stopped or target.collector is None:
                 continue
             try:

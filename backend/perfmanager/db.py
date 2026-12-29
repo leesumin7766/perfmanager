@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS devices (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux')),
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'windows_remote', 'mac')),
     host TEXT,
     port INTEGER,
     username TEXT,
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS run_targets (
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'self', 'llm', 'load')),
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'windows_remote', 'mac', 'self', 'llm', 'load')),
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     error TEXT,
     log_file TEXT,
@@ -127,9 +127,9 @@ LLM_TABLES = [
 ]
 
 # 이 값은 PRAGMA user_version에 적는다. 0은 9단계 이전 DB, 1은 9단계 이후 DB, 2는 11단계 이후 DB,
-# 3은 15단계(장비 맵) 이후 DB, 4는 18단계(준비된 측정) 이후 DB다.
+# 3은 15단계(장비 맵) 이후 DB, 4는 18단계(준비된 측정) 이후 DB, 5는 29단계(원격 Windows와 Mac) 이후 DB다.
 # 19단계에서 준비된 측정 기능을 뺐다. 기존 DB를 다시 바꾸지 않으려고 4판과 run_plans 표는 그대로 둔다(읽거나 쓰지 않는다).
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # 이제 쓰지 않는 표(위 설명). 4판의 모양을 맞추려고 만들기만 한다.
 PLAN_TABLE = """CREATE TABLE IF NOT EXISTS run_plans (
@@ -179,6 +179,9 @@ def init_db() -> None:
         version = 3
     if version == 3:
         migrate_v3_to_v4(db_path())
+        version = 4
+    if version == 4:
+        migrate_v4_to_v5(db_path())
 
 
 def _statements(text: str) -> list[str]:
@@ -241,29 +244,76 @@ def backup_database(path: Path, label: str = "v0") -> Path:
     return target
 
 
-def _rebuild_run_targets(conn) -> None:
-    """run_targets를 새 CHECK로 다시 만든다. rowid를 그대로 옮겨 행의 순서를 지킨다.
-    이 함수는 트랜잭션 안에서 불린다."""
-    conn.execute("DROP TABLE IF EXISTS run_targets_v1")
-    conn.execute("""CREATE TABLE run_targets_v1 (
+# 5판의 devices와 run_targets 정의. 접속 종류(windows_remote, mac)가 CHECK에 들어 있다.
+# 이 표를 다시 만드는 것은 CHECK를 바꾸려는 것이다. 열은 옛 표에 있는 것만 옮긴다.
+DEVICES_DDL = """CREATE TABLE {name} (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'windows_remote', 'mac')),
+    host TEXT,
+    port INTEGER,
+    username TEXT,
+    key_path TEXT,
+    mem_total_bytes INTEGER,
+    created_at TEXT NOT NULL,
+    is_vm INTEGER NOT NULL DEFAULT 0 CHECK (is_vm IN (0, 1)),
+    map_x REAL,
+    map_y REAL,
+    UNIQUE (project_id, name)
+)"""
+
+RUN_TARGETS_DDL = """CREATE TABLE {name} (
     run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'self', 'llm', 'load')),
+    kind TEXT NOT NULL CHECK (kind IN ('windows', 'linux', 'windows_remote', 'mac', 'self', 'llm', 'load')),
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     error TEXT,
     log_file TEXT,
     missing_metrics TEXT NOT NULL DEFAULT '[]',
     clock_offset_sec REAL,
     remote_info TEXT,
+    start_result TEXT CHECK (start_result IN ('not_connected', 'start_failed')),
     PRIMARY KEY (run_id, name)
-)""")
-    conn.execute("""INSERT INTO run_targets_v1 (rowid, run_id, device_id, name, kind, status, error, log_file,
-    missing_metrics, clock_offset_sec, remote_info)
-    SELECT rowid, run_id, device_id, name, kind, status, error, log_file,
-    missing_metrics, clock_offset_sec, remote_info FROM run_targets""")
-    conn.execute("DROP TABLE run_targets")
-    conn.execute("ALTER TABLE run_targets_v1 RENAME TO run_targets")
+)"""
+
+KIND_TABLES = (("devices", DEVICES_DDL), ("run_targets", RUN_TARGETS_DDL))
+
+
+def _kind_tables_current(conn) -> bool:
+    """두 표의 CHECK에 mac이 들어 있으면 5판 모양이다."""
+    for table, _ddl in KIND_TABLES:
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+        if row is None or "'mac'" not in row[0]:
+            return False
+    return True
+
+
+def _rebuild_kind_tables(conn) -> None:
+    """devices와 run_targets를 5판의 CHECK로 다시 만든다. 옛 표에 있는 열만 옮기고 rowid를 지킨다.
+    이 함수는 외래 키 검사를 끈 뒤 트랜잭션 안에서 부른다. 끝에 외래 키 검사를 하는 것은 부르는 쪽이다."""
+    for table, ddl in KIND_TABLES:
+        new_name = f"{table}_v5"
+        conn.execute(f"DROP TABLE IF EXISTS {new_name}")
+        conn.execute(ddl.format(name=new_name))
+        old_columns = _existing_columns(conn, table) if _has_table(conn, table) else set()
+        if old_columns:
+            new_columns = [row[1] for row in conn.execute(f"PRAGMA table_info({new_name})")]
+            common = [column for column in new_columns if column in old_columns]
+            if table == "run_targets":
+                common = ["rowid"] + common  # 행의 순서를 지킨다
+            names = ", ".join(common)
+            conn.execute(f"INSERT INTO {new_name} ({names}) SELECT {names} FROM {table}")
+            conn.execute(f"DROP TABLE {table}")
+        conn.execute(f"ALTER TABLE {new_name} RENAME TO {table}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_one_windows ON devices (project_id) WHERE kind = 'windows'")
+
+
+def _check_foreign_keys(conn) -> None:
+    problems = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if problems:
+        raise RuntimeError(f"외래 키 검사에서 {len(problems)}건이 맞지 않아 바꾸지 않았습니다")
 
 
 def migrate_v0_to_latest(path: Path) -> None:
@@ -277,19 +327,15 @@ def migrate_v0_to_latest(path: Path) -> None:
     try:
         conn.execute("PRAGMA foreign_keys = OFF")
         conn.execute("BEGIN IMMEDIATE")
-        run_targets_sql = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'run_targets'").fetchone()
-        if run_targets_sql is None or "'llm'" not in run_targets_sql[0]:
-            _rebuild_run_targets(conn)
+        if not _kind_tables_current(conn):
+            _rebuild_kind_tables(conn)
         _add_run_columns(conn)
         for statement in LLM_TABLES:
             conn.execute(statement)
         _add_map_columns(conn)
         _create_device_links(conn)
         conn.execute(PLAN_TABLE)
-        problems = conn.execute("PRAGMA foreign_key_check").fetchall()
-        if problems:
-            raise RuntimeError(f"외래 키 검사에서 {len(problems)}건이 맞지 않아 바꾸지 않았습니다")
+        _check_foreign_keys(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
     except BaseException:
@@ -363,6 +409,28 @@ def migrate_v3_to_v4(path: Path) -> None:
             conn.execute("ROLLBACK")
         raise
     finally:
+        conn.close()
+
+
+def migrate_v4_to_v5(path: Path) -> None:
+    """4판 → 5판: devices와 run_targets의 CHECK에 windows_remote와 mac을 더한다. 표를 다시 만든다.
+    외래 키 검사는 트랜잭션 전에 끄고(SQLite 문서의 절차), 끝나면 다시 켠다. 백업 뒤 한 트랜잭션이다.
+    실패하면 아무것도 바뀌지 않고 행과 선이 그대로 남는다."""
+    backup_database(path, "v4")
+    conn = sqlite3.connect(path, isolation_level=None)  # 트랜잭션은 아래에서 직접 연다
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("BEGIN IMMEDIATE")
+        _rebuild_kind_tables(conn)
+        _check_foreign_keys(conn)
+        conn.execute("PRAGMA user_version = 5")
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
         conn.close()
 
 

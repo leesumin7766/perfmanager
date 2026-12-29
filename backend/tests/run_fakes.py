@@ -67,6 +67,16 @@ class FakeWindows:
         return []
 
 
+class FakeRemote(FakeWindows):
+    """원격 Windows와 Mac의 가짜: 이 PC와 같이 값을 바로 내되, CPU와 메모리를 함께 낸다(메모리 기준 안내를 시험하려고)."""
+
+    def _emit(self):
+        while not self._halt.wait(0.02):
+            self.emitted += 1
+            self._on_sample(Sample(now_text(), self.name, "cpu_percent", float(self.emitted)))
+            self._on_sample(Sample(now_text(), self.name, "mem_percent", 50.0))
+
+
 class FakeLinux:
     def __init__(self, name, ssh_target, log_path, on_sample, interval_sec, duration_sec, owner):
         self.name = name
@@ -165,6 +175,15 @@ class FakeFactories(Factories):
 
     def linux(self, name, ssh_target, log_path, on_sample, interval_sec, duration_sec):
         collector = FakeLinux(name, ssh_target, log_path, on_sample, interval_sec, duration_sec, self)
+        self.created.append(collector)
+        return collector
+
+    def remote(self, kind, name, ssh_target, log_path, on_sample, interval_sec, duration_sec):
+        """원격 Windows와 Mac의 가짜. 이 PC와 같이 값을 바로 낸다."""
+        collector = FakeRemote(name, log_path, on_sample, interval_sec, self)
+        collector.kind = kind
+        collector.remote_info = {"os": kind}  # 실제 수집기처럼 상대 정보와 시계 차이를 가진다
+        collector.clock_offset_sec = 0.0
         self.created.append(collector)
         return collector
 
