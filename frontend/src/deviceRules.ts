@@ -1,14 +1,33 @@
 // 28단계 파트 C: 장비와 모델 화면의 순수 판단. 화면은 이 결과대로 보이기만 한다(테스트한다).
 import type { Device, DeviceLink } from './api'
 import type { MapStatus } from './map'
+import { isConnected } from './kinds'
 
-type AddKind = 'linux' | 'vm' | 'windows'
+// "장비 추가" 메뉴의 항목. pc는 이 PC다. VM은 접속하는 장비(Linux로 만든 뒤 OS는 장비 시트에서 고른다).
+export type AddKind = 'pc' | 'windows' | 'linux' | 'mac' | 'vm'
 
-export const ADD_LABEL: Record<AddKind, string> = { linux: 'Linux 서버', vm: 'VM', windows: '이 PC' }
+export const ADD_LABEL: Record<AddKind, string> = { pc: '이 PC', windows: 'Windows', linux: 'Linux', mac: 'Mac', vm: 'VM' }
 
-// "장비 추가" 메뉴의 항목. 이 PC는 이미 있으면 뺀다.
+// 메뉴 항목. 이 PC는 이미 있으면 뺀다.
 export function addMenuKinds(hasWindows: boolean): AddKind[] {
-  return hasWindows ? ['linux', 'vm'] : ['linux', 'vm', 'windows']
+  const rest: AddKind[] = ['windows', 'linux', 'mac', 'vm']
+  return hasWindows ? rest : ['pc', ...rest]
+}
+
+// 접속하는 장비가 연결 못 했을 때 보이는 SSH 안내. OS마다 다르다. command가 없으면 복사 단추도 없다.
+export type SshHelp = { lead: string; command?: string }
+
+export function sshHelpOf(kind: string): SshHelp {
+  if (kind === 'windows_remote') {
+    return {
+      lead: '관리자 PowerShell에서 실행하세요(Windows에서 SSH 서버 켜기):',
+      command: 'Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Set-Service sshd -StartupType Automatic; Start-Service sshd',
+    }
+  }
+  if (kind === 'mac') {
+    return { lead: '시스템 설정 > 일반 > 공유 > 원격 로그인을 켜세요.' }
+  }
+  return { lead: '서버에서 SSH를 켜는 명령(Ubuntu):', command: 'sudo apt install openssh-server' }
 }
 
 const LEGEND_ORDER: MapStatus[] = ['connected', 'not_connected', 'unchecked', 'needs_setup', 'checking']
@@ -60,9 +79,10 @@ export function afterSaveStep(input: { host: string | null; username: string | n
   return 'saved'
 }
 
-// SSH 서버 켜는 법을 보일지. 서버에 닿지 못했을 때만 맞는 안내다(비밀번호, 키, 지문 문제에는 보이지 않는다).
+// SSH 서버 켜는 법을 보일지. 서버에 닿지 못했을 때만 맞는 안내다
+// (비밀번호, 키, 지문 문제나, 접속은 됐는데 OS, 권한, 명령이 맞지 않는 때에는 보이지 않는다).
 export function showSshHelp(reason: string): boolean {
-  return !/비밀번호|인증|키|지문/.test(reason)
+  return !/비밀번호|인증|키|지문|OS를 확인|성능 카운터|perl|vmstat|메모리를 읽지|값을 하나도/.test(reason)
 }
 
 // 목록 아래의 선. 한쪽 장비가 없으면(지워졌으면) 그 선은 보이지 않는다.
@@ -81,7 +101,7 @@ export function linkRows(links: DeviceLink[], devices: Device[]): { id: number; 
 
 // 목록 칸을 보일지: 선이 있거나 이을 장비가 둘 이상일 때만 선의 카드를 보인다.
 export function showLinkCard(links: DeviceLink[], devices: Device[]): boolean {
-  return linkRows(links, devices).length > 0 || devices.filter((device) => device.kind === 'linux').length >= 2
+  return linkRows(links, devices).length > 0 || devices.filter((device) => isConnected(device.kind)).length >= 2
 }
 
 // 모델 줄의 상태: 확인 전, 연결됨, 실패. 확인 결과가 없으면 확인 전이다.

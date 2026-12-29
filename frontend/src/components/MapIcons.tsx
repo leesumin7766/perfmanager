@@ -3,6 +3,7 @@
 
 import type { MapKind, MapStatus } from '../map'
 
+
 export function KindIcon({ kind }: { kind: MapKind }) {
   if (kind === 'windows') {
     // 네모 네 칸
@@ -21,6 +22,15 @@ export function KindIcon({ kind }: { kind: MapKind }) {
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <rect x="6" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2" />
         <rect x="3" y="9" width="13" height="10" rx="1.5" />
+      </svg>
+    )
+  }
+  if (kind === 'mac') {
+    // 노트북: 화면과 받침
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect x="5" y="4" width="14" height="11" rx="1.2" fill="none" stroke="currentColor" strokeWidth="2" />
+        <path d="M2.5 17.5 H21.5 L20 20 H4 Z" />
       </svg>
     )
   }

@@ -374,7 +374,7 @@ class ActiveRun:
                                    key_path=device["key_path"], password=password)
             collector = self._factories.remote(
                 kind, name, ssh_target, self.run_dir / f"{device['id']}-{kind}.log",
-                lambda sample, n=name: self.writer.put(n, sample), self.interval_sec,
+                lambda sample, t=target: self._put_live(t, sample), self.interval_sec,
                 duration_sec or DEFAULT_DURATION_SEC)
             collector.start()
         except ConnectStepError as error:
@@ -385,6 +385,17 @@ class ActiveRun:
             return
         target.collector = collector
         run_store.set_remote_info(self.run_id, name, collector.remote_info or {}, collector.clock_offset_sec)
+
+    def _put_live(self, target: Target, sample) -> None:
+        """원격 Windows와 Mac의 값. 다른 장비가 시작하기를 기다리는 동안에도 값이 오므로,
+        Linux와 같이 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함)."""
+        with self._state:
+            if self.started_at is None:
+                target.pending.append(sample)  # 시작 시각이 정해지면 begin이 고른다
+                return
+            if sample.time < self.started_at or (self.ended_at is not None and sample.time > self.ended_at):
+                return
+        self.writer.put(target.name, sample)
 
     def _start_windows(self, device: dict) -> None:
         name = device["name"]
@@ -419,6 +430,12 @@ class ActiveRun:
             self.started_at = started_at
             self.end_epoch = end_epoch
             self.begun = True
+            waiting = [(t, t.pending) for t in self.targets.values() if t.kind in STREAMING_KINDS and t.pending]
+            for target, _samples in waiting:
+                target.pending = []
+        for target, samples in waiting:
+            for sample in samples:
+                self._put_live(target, sample)
         threading.Thread(target=self._watch, name="run-watch", daemon=True).start()
 
     # ---- 감시 ----

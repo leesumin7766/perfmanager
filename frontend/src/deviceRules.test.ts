@@ -9,8 +9,8 @@ function device(id: number, name: string, kind: Device['kind'] = 'linux'): Devic
 
 describe('장비 추가 메뉴', () => {
   it('이 PC가 이미 있으면 메뉴에서 뺀다', () => {
-    expect(addMenuKinds(false)).toEqual(['linux', 'vm', 'windows'])
-    expect(addMenuKinds(true)).toEqual(['linux', 'vm'])
+    expect(addMenuKinds(false)).toEqual(['pc', 'windows', 'linux', 'mac', 'vm'])
+    expect(addMenuKinds(true)).toEqual(['windows', 'linux', 'mac', 'vm'])
   })
 })
 
@@ -41,6 +41,10 @@ describe('SSH 켜는 법 안내', () => {
     expect(showSshHelp('인증에 실패했습니다. 사용자 이름, 비밀번호 또는 키를 확인하세요.')).toBe(false)
     expect(showSshHelp('비밀번호를 입력하세요.')).toBe(false)
     expect(showSshHelp('키 파일을 읽지 못했습니다.')).toBe(false)
+    expect(showSshHelp('Linux로 접속되지 않았습니다. 장비의 OS를 확인하세요.')).toBe(false)
+    expect(showSshHelp('성능 카운터를 읽지 못했습니다. 계정이 관리자이거나 Performance Monitor Users 그룹에 있어야 합니다.')).toBe(false)
+    expect(showSshHelp('Mac에 perl이 없어 측정할 수 없습니다.')).toBe(false)
+    expect(showSshHelp('서버에 vmstat이 없습니다.')).toBe(false)
   })
 })
 

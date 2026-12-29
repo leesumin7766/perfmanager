@@ -2,6 +2,7 @@
 나머지는 값을 낸 뒤 종료한다. 목록의 장비 수, 저장된 값, 엑셀 두 방식을 확인한다. 가짜 수집기를 쓴다."""
 
 import io
+import threading
 import time
 import zipfile
 from contextlib import closing
@@ -105,3 +106,27 @@ def test_mixed_run_starts_all_kinds_and_remote_failure_is_only_that_device(env):
     names = zipfile.ZipFile(io.BytesIO(split.content)).namelist()
     assert any("맥" in name for name in names)
     assert any("원격" in name for name in names)  # 시작하지 못한 장비도 이유가 적힌 파일을 받는다
+
+
+def test_values_before_the_run_starts_are_not_stored(env):
+    """먼저 시작한 Mac은 다른 장비를 기다리는 동안에도 값을 낸다. 그 값은 이 측정의 값이 아니다."""
+    app, client, fakes = env
+    project = client.post("/api/projects", json={"name": "기다림"}).json()["id"]
+    url = f"/api/projects/{project}/devices"
+    ids = [client.post(url, json={"name": name, "kind": kind, "host": "10.0.0.8", "username": "me",
+                                  "key_path": "/unused/key"}).json()["id"]
+           for name, kind in (("맥", "mac"), ("느린 서버", "linux"))]
+    fakes.block_start = threading.Event()  # Linux의 시작을 붙잡는다
+    threading.Timer(2.2, fakes.block_start.set).start()
+    response = client.post(f"/api/projects/{project}/runs", json={
+        "name": "기다림", "device_ids": ids, "interval_sec": 1})
+    assert response.status_code == 201, response.text
+    run_id = response.json()["id"]
+    assert _wait_for(lambda: _count(run_id, "맥") > 0)
+    app.state.runs.stop(run_id, False)
+    with closing(connect()) as conn:
+        run = conn.execute("SELECT started_at, ended_at FROM runs WHERE id = ?", (run_id,)).fetchone()
+        first, last = conn.execute("SELECT MIN(time), MAX(time) FROM samples WHERE run_id = ? AND target = '맥'",
+                                   (run_id,)).fetchone()
+    assert run["started_at"] <= first
+    assert last <= run["ended_at"]

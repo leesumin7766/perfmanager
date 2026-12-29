@@ -7,6 +7,7 @@ import { isMixedOldResult } from '../load'
 import { Crumbs, ErrorText } from '../components/common'
 import { dashIfEmpty, formatDuration, parseLocalTime, statusLabel } from '../format'
 import { useFetch } from '../hooks'
+import { isDevice, KIND_NAME } from '../kinds'
 import { routeHref } from '../route'
 import { compareGraphKeys, compareScope } from '../load'
 import { compareProblem, compareRows, hasMixedMemory, orderTargets, type CompareSide } from '../series'
@@ -18,7 +19,6 @@ type Loaded =
   | { problem: string }
   | { base: RunInfo; other: RunInfo; baseStats: RunStats; otherStats: RunStats; devices: Device[] }
 
-const KIND_NAME: Record<string, string> = { windows: 'Windows', linux: 'Linux', self: 'perfmanager' }
 const PICK_HINT = '비교할 측정 두 개를 찾을 수 없습니다. 프로젝트 화면의 측정 목록에서 끝난 측정 두 개를 고른 뒤 비교를 누르세요.'
 
 // 측정 상태의 색. 글자는 statusLabel이 쓴다(색만으로 알리지 않는다).
@@ -129,8 +129,8 @@ export function ComparePage({ id, base, other, view }: { id: number; base: numbe
   const baseSides = sidesOf(data.base, data.baseStats, deviceNames)
   const otherSides = sidesOf(data.other, data.otherStats, deviceNames)
   const rows = compareRows(baseSides, otherSides)
-  // 장비 지표가 있는지는 Windows나 Linux 장비가 있는지로 본다(perfmanager 자체 사용량은 모든 측정에 있다).
-  const hasDevices = (run: RunInfo) => run.targets.some((target) => target.kind === 'windows' || target.kind === 'linux')
+  // 장비 지표가 있는지는 장비가 있는지로 본다(perfmanager 자체 사용량은 모든 측정에 있다).
+  const hasDevices = (run: RunInfo) => run.targets.some((target) => isDevice(target.kind))
   const scope = compareScope(
     { has_devices: hasDevices(data.base), job_type: data.base.job?.type },
     { has_devices: hasDevices(data.other), job_type: data.other.job?.type },

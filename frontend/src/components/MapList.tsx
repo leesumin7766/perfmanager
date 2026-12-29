@@ -2,9 +2,10 @@
 // 삭제는 확인 대화 상자로 묻는다(MapView가 연다). 선은 표 아래 작은 카드에 둔다.
 import { useState } from 'react'
 import type { Device, DeviceLink } from '../api'
-import { checkedText, hostText, KIND_LABEL, mapKindOf, STATUS_LABEL, statusOf, type CheckStates, type MapStatus } from '../map'
+import { checkedText, hostText, kindText, mapKindOf, STATUS_LABEL, statusOf, type CheckStates, type MapStatus } from '../map'
 import { linkRows, showLinkCard } from '../deviceRules'
 import { Icon, Menu, StateDot } from './ui'
+import { iconNameOf } from './kindIcons'
 
 function toneOf(status: MapStatus): 'ok' | 'bad' | 'warn' | 'busy' | undefined {
   if (status === 'connected') {
@@ -100,7 +101,7 @@ export function MapList({
                       {windowsDevice?.name ?? '이 PC'}
                     </button>
                   </span>
-                  <span className="cell-sub">{KIND_LABEL.windows}</span>
+                  <span className="cell-sub">Windows</span>
                 </td>
                 <td>-</td>
                 <td>
@@ -137,13 +138,13 @@ export function MapList({
                     <td className="long">
                       <span className="cell-main">
                         <span className={`kind-icon ${kind}`}>
-                          <Icon name={kind === 'vm' ? 'vm' : 'server'} />
+                          <Icon name={iconNameOf(kind)} />
                         </span>{' '}
                         <button type="button" className="link" aria-label={`${device.name} 설정`} onClick={() => onSettings(device)}>
                           {device.name}
                         </button>
                       </span>
-                      <span className="cell-sub">{KIND_LABEL[kind]}</span>
+                      <span className="cell-sub">{kindText(device)}</span>
                     </td>
                     <td className="long">{hostText(device)}</td>
                     <td>

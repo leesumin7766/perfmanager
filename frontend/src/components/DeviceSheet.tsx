@@ -4,13 +4,13 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, type Device, type DevicePatch } from '../api'
 import { messageOf } from '../errors'
 import { formatBytes } from '../format'
-import { KIND_LABEL, usesPassword, type CheckState } from '../map'
-import { afterSaveStep, connectionProblem, showSshHelp } from '../deviceRules'
+import { usesPassword, type CheckState } from '../map'
+import { afterSaveStep, connectionProblem, showSshHelp, sshHelpOf } from '../deviceRules'
 import { toast } from './toastStore'
 import { Alert, Badge, Field, Icon, Segmented, Sheet } from './ui'
 import { useDeviceCheck } from './useDeviceCheck'
 
-const INSTALL_COMMAND = 'sudo apt install openssh-server'
+type OsKind = 'windows_remote' | 'linux' | 'mac'
 
 export function DeviceSheet({
   device,
@@ -48,6 +48,7 @@ export function DeviceSheet({
   const [username, setUsername] = useState(device.username ?? '')
   const [keyPath, setKeyPath] = useState(device.key_path ?? '')
   const [auth, setAuth] = useState<'password' | 'key'>(device.key_path ? 'key' : 'password')
+  const [osKind, setOsKind] = useState<OsKind>(device.kind === 'windows' ? 'windows_remote' : (device.kind as OsKind))
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<{ field: 'name' | 'port' | 'key' | null; text: string } | null>(null)
 
@@ -87,6 +88,7 @@ export function DeviceSheet({
       return
     }
     const body: DevicePatch = {
+      kind: osKind,
       name: name.trim(),
       port: portNumber,
       host: host.trim() === '' ? null : host.trim(),
@@ -118,9 +120,9 @@ export function DeviceSheet({
     }
   }
 
-  async function copyCommand() {
+  async function copyCommand(command: string) {
     try {
-      await navigator.clipboard.writeText(INSTALL_COMMAND)
+      await navigator.clipboard.writeText(command)
       toast('명령을 복사했습니다.')
     } catch {
       toast('복사하지 못했습니다. 명령을 직접 선택해서 복사하세요.', 'bad')
@@ -128,6 +130,7 @@ export function DeviceSheet({
   }
 
   const outcome = state?.outcome ?? null
+  const help = sshHelpOf(osKind)
   const passwordNeeded = auth === 'password'
   // 실패한 이유는 하나만 보인다: 방금 누른 확인의 이유, 없으면 자동 확인의 이유
   const failure =
@@ -139,6 +142,7 @@ export function DeviceSheet({
   return (
     <Sheet
       title={device.name}
+      tag={device.is_vm ? <Badge>VM</Badge> : undefined}
       helpTopic="ssh"
       onClose={onClose}
       footer={
@@ -188,14 +192,17 @@ export function DeviceSheet({
             <Alert tone="bad" title={failure}>
               {showSshHelp(failure) && (
                 <>
-                  <span>
-                    서버에서 SSH를 켜는 명령(Ubuntu): <code>{INSTALL_COMMAND}</code>
-                  </span>
-                  <div>
-                    <button type="button" onClick={() => void copyCommand()}>
-                      명령 복사
-                    </button>
-                  </div>
+                  <span>{help.lead}</span>
+                  {help.command !== undefined && (
+                    <>
+                      <code>{help.command}</code>
+                      <div>
+                        <button type="button" aria-label={`${device.name} SSH 명령 복사`} onClick={() => void copyCommand(help.command ?? '')}>
+                          명령 복사
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </>
               )}
             </Alert>
@@ -207,9 +214,20 @@ export function DeviceSheet({
               <Field label="이름" error={formError?.field === 'name' ? formError.text : null} name="name">
                 {(control) => <input {...control} value={name} onChange={(event) => setName(event.target.value)} />}
               </Field>
-              <div className="field">
-                <span className="label">종류</span>
-                <span>{KIND_LABEL[device.is_vm ? 'vm' : 'linux']}</span>
+              <div className="field os-field">
+                <span className="label" aria-hidden="true">
+                  OS
+                </span>
+                <Segmented<OsKind>
+                  label="OS"
+                  value={osKind}
+                  options={[
+                    { value: 'windows_remote', label: 'Windows' },
+                    { value: 'linux', label: 'Linux' },
+                    { value: 'mac', label: 'Mac' },
+                  ]}
+                  onChange={setOsKind}
+                />
               </div>
               <Field label="주소" name="host">
                 {(control) => (

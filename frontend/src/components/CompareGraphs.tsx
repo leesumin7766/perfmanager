@@ -51,7 +51,9 @@ function CompareGraph({
   other,
   range,
   labels,
+  linux,
 }: {
+  linux: boolean // 이 줄이 Linux 장비이면 네트워크를 재지 않는다는 안내를 붙인다
   metric: string
   label: string
   index: number
@@ -102,7 +104,7 @@ function CompareGraph({
   return (
     <section className="card card-pad">
       <h2>
-        {metricLabel(metric)} · {label} {metric.startsWith('net_') && <Tip label={metricLabel(metric)}>Linux는 측정하지 않습니다.</Tip>}
+        {metricLabel(metric)} · {label} {metric.startsWith('net_') && linux && <Tip label={metricLabel(metric)}>Linux는 측정하지 않습니다.</Tip>}
       </h2>
       {graph.loading && <Skeleton lines={4} />}
       {!graph.loading && graph.data === null && (
@@ -166,6 +168,7 @@ export function CompareGraphs({
               other={hasOther && inOther ? { run: other.run, name: inOther.name, gaps: inOther.gaps, intervalSec: intervalOf(other.run, key) } : null}
               range={range}
               labels={labels}
+              linux={key.kind === 'linux'}
             />
           )
         }),

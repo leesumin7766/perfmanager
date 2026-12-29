@@ -11,7 +11,7 @@ import { nextTabIndex } from '../ui'
 export type IconName =
   | 'close' | 'help' | 'more' | 'alert' | 'info' | 'check' | 'trash' | 'plus' | 'copy'
   | 'search' | 'chevron' | 'server' | 'pc' | 'vm' | 'link' | 'refresh' | 'play' | 'stop'
-  | 'arrow-left' | 'arrow-right' | 'logo' | 'chat' | 'load' | 'swap'
+  | 'arrow-left' | 'arrow-right' | 'logo' | 'chat' | 'load' | 'swap' | 'laptop'
 
 // 24×24 선 아이콘. 경로는 이 파일에서만 쓴다.
 const ICON_PATHS: Record<IconName, string[]> = {
@@ -28,6 +28,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   chevron: ['M6 9l6 6 6-6'],
   server: ['M4 5h16v6H4z', 'M4 13h16v6H4z', 'M8 8h0', 'M8 16h0'],
   pc: ['M4 5h16v11H4z', 'M9 20h6', 'M12 16v4'],
+  laptop: ['M6 6h12v9H6z', 'M3 18h18'],
   vm: ['M3 6h18v12H3z', 'M7 10h4', 'M7 14h10'],
   link: ['M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1', 'M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1'],
   refresh: ['M20 11a8 8 0 10-2.3 5.7', 'M20 4v7h-7'],
@@ -56,6 +57,7 @@ export function Icon({ name }: { name: IconName }) {
 
 type ModalProps = {
   title: string
+  tag?: ReactNode // 제목 옆의 이름표(예: VM)
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
@@ -66,7 +68,7 @@ type ModalProps = {
 
 // Dialog와 Sheet의 공통 골격. 열면 초점은 열었던 단추로 돌아간다. Esc는 닫는다.
 // 대화 상자 안에서 data-autofocus가 붙은 칸이 처음 초점을 받는다.
-function Modal({ title, onClose, children, footer, className, backdropClose, helpTopic }: ModalProps) {
+function Modal({ title, tag, onClose, children, footer, className, backdropClose, helpTopic }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const { open: openHelp } = useHelp()
@@ -114,7 +116,10 @@ function Modal({ title, onClose, children, footer, className, backdropClose, hel
     >
       <div className="panel">
         <header className="panel-head">
-          <h2 id={titleId}>{title}</h2>
+          <h2 id={titleId}>
+            {title}{' '}
+            {tag !== undefined && <span className="title-tag">{tag}</span>}
+          </h2>
           <div className="row">
             {helpTopic !== undefined && (
               <button type="button" className="icon-only ghost" aria-label="도움말" title="도움말" onClick={() => openHelp(helpTopic)}>
@@ -146,6 +151,7 @@ export function Dialog({ title, onClose, children, footer }: { title: string; on
 // helpTopic을 주면 머리에 도움말 단추를 둔다.
 export function Sheet({
   title,
+  tag,
   onClose,
   children,
   footer,
@@ -153,6 +159,7 @@ export function Sheet({
   helpTopic,
 }: {
   title: string
+  tag?: ReactNode
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
@@ -160,7 +167,7 @@ export function Sheet({
   helpTopic?: string
 }) {
   return (
-    <Modal title={title} onClose={onClose} footer={footer} className={wide ? 'sheet wide' : 'sheet'} backdropClose={false} helpTopic={helpTopic}>
+    <Modal title={title} tag={tag} onClose={onClose} footer={footer} className={wide ? 'sheet wide' : 'sheet'} backdropClose={false} helpTopic={helpTopic}>
       {children}
     </Modal>
   )

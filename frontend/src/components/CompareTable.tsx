@@ -14,7 +14,7 @@ export function CompareTable({ rows, mixedMemory }: { rows: CompareRow[]; mixedM
           <tr>
             <th scope="col">장비</th>
             <th scope="col">
-              지표 {mixedMemory && <Tip label="메모리 기준">Windows와 Linux는 메모리를 세는 기준이 달라 그대로 견주기 어렵습니다.</Tip>}
+              지표 {mixedMemory && <Tip label="메모리 기준">메모리를 세는 기준이 장비마다 달라 그대로 견주기 어렵습니다.</Tip>}
             </th>
             <th scope="col" className="num">기준</th>
             <th scope="col" className="num">비교</th>

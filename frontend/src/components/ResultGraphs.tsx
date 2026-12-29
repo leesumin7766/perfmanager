@@ -3,6 +3,7 @@ import { LineChart, type BandLegendItem } from './Chart'
 import { ErrorText } from './common'
 import { Alert, Skeleton, Tip } from './ui'
 import { metricLabel, parseLocalTime } from '../format'
+import { isDevice } from '../kinds'
 import { useFetch, type FetchState } from '../hooks'
 import { buildGraphData, hasMixedMemory, lineStyle, WINDOWS_METRICS, type Band, type Gap, type GraphData, type GraphInput } from '../series'
 import { requestSpans, withAlpha } from '../llm'
@@ -103,7 +104,8 @@ export function ResultGraphs({
   const range: [number, number] | undefined =
     started !== null && ended !== null && ended > started ? [started, ended] : undefined
   // 장비 선이 먼저 쓰는 색 다음부터 LLM 모델 색을 쓴다. 같은 색이 겹쳐 보이지 않게 장비 수만큼 건너뛴다.
-  const deviceCount = targets.filter((target) => target.kind === 'windows' || target.kind === 'linux').length
+  const deviceCount = targets.filter((target) => isDevice(target.kind)).length
+  const hasLinux = targets.some((target) => target.kind === 'linux')
   const colorOf = (name: string) => lineStyle(deviceCount + Math.max(0, models.indexOf(name))).stroke
   const llmBands: Band[] = requestSpans(answers ?? []).map((span) => ({
     start: span.start,
@@ -130,8 +132,8 @@ export function ResultGraphs({
           <section key={metric} className="card card-pad">
             <h2>
               {metricLabel(metric)}{' '}
-              {metric.startsWith('net_') && <Tip label={metricLabel(metric)}>Linux는 측정하지 않습니다.</Tip>}
-              {metric === 'mem_percent' && mixedMemory && <Tip label="메모리">Windows와 Linux는 메모리를 세는 기준이 달라 그대로 견주기 어렵습니다.</Tip>}
+              {metric.startsWith('net_') && hasLinux && <Tip label={metricLabel(metric)}>Linux는 측정하지 않습니다.</Tip>}
+              {metric === 'mem_percent' && mixedMemory && <Tip label="메모리">메모리를 세는 기준이 장비마다 달라 그대로 견주기 어렵습니다.</Tip>}
             </h2>
             <MetricGraph
               runId={info.id}

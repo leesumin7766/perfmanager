@@ -83,3 +83,84 @@
 결과: 695개 모두 첫 실행에서 통과. 건너뛴 것 0개(시험용 Linux 컨테이너의 포트가 막혀 있어 다시 시작했다). 시험 뒤 `typeperf`가 남지 않았다. 실제로 쓰던 DB의 사본을 4판에서 5판으로 옮겨 모든 표의 행이 같고 외래 키와 무결성 검사를 통과했다.
 
 여전히 확인하지 못한 것: 실제 원격 Windows의 OpenSSH 서버, 카운터 이름이 한글인 Windows, 실제 Mac.
+
+## 파트 B: 화면과 도움말
+
+지시서 "파트 B"를 했다. 파트 A는 건드리지 않았다. commit과 push는 하지 않았다. `frontend/dist`에는 빌드하지 않았다(확인용 빌드는 `scratchpad\dist-29b`에 했다). 8000번 서버와 `data` 폴더는 건드리지 않았다.
+
+### 바꾼 파일
+
+새 파일:
+
+- `frontend/src/kinds.ts`: 두 판단을 한 번만 정의한다. `isConnected`(접속하는 장비: linux, windows_remote, mac), `isStreaming`(측정 중 값이 바로 나오는 장비: windows, windows_remote, mac), `isDevice`, 화면 이름 `KIND_NAME`(원격 Windows도 Windows), `memoryBasis`와 `mixedMemoryBasis`(메모리 계산 기준이 다른 장비가 둘 이상일 때만 안내).
+- `frontend/src/components/kindIcons.ts`: 종류별 아이콘 이름(`iconNameOf`). 아이콘 그림을 그리는 `MapIcons.tsx`에서 옮겼다. 컴포넌트가 아닌 함수가 있으면 린트가 경고하기 때문이다.
+- `frontend/src/kinds.test.ts`: 위 판단, 메모리 기준, VM 표시, OS별 SSH 안내를 확인한다.
+
+바꾼 파일:
+
+- `frontend/src/map.ts`: `mapKindOf`(VM은 OS와 관계없이 VM), `KIND_LABEL`(`Windows`, `Linux`, `Mac`, `VM`), 접속 정보 판단과 자동 확인을 `isConnected`로, `nextName`의 종류 이름.
+- `frontend/src/deviceRules.ts`: 장비 추가 메뉴(`이 PC`는 없을 때만, `Windows`, `Linux`, `Mac`, `VM`), 선 카드 판단, OS별 SSH 안내(`sshHelpOf`: Linux와 Windows는 명령과 복사 단추, Mac은 한 줄).
+- `frontend/src/deviceRules.test.ts`: 메뉴 항목 기대값.
+- `frontend/src/api.ts`: 종류 타입에 `windows_remote`, `mac`을 더했다. `DevicePatch`에 `kind`를 더했다.
+- `frontend/src/components/MapView.tsx`: 장비 추가 메뉴를 한 곳에 두고, 도구 줄과 빈 맵에서 같이 쓴다. 빈 맵의 단추 이름은 "장비 추가"다(옛 "Linux 서버 추가"는 없다). 메뉴 항목은 종류에 맞게 만든다(원격 Windows는 `windows_remote`, VM은 Linux로 만들고 OS는 장비 칸에서 고른다). 이름은 `Windows 1`, `Linux 1`, `Mac 1`, `VM 1`.
+- `frontend/src/components/DeviceSheet.tsx`: "종류" 글자 대신 OS 고르기(`Segmented`, 이름 "OS": Windows, Linux, Mac). 접속하는 장비는 모두 바꿀 수 있고, 저장하면 `kind`를 PATCH로 보낸다. VM이면 제목 옆에 VM 이름표. 연결하지 못했을 때의 안내는 OS마다 다르다. 설명 문장은 늘리지 않았다.
+- `frontend/src/components/ui.tsx`: `Sheet`에 `tag`(제목 옆 이름표)를 더했다. `laptop` 아이콘을 더했다.
+- `frontend/src/components/MapList.tsx`: 아이콘을 `iconNameOf`로 고른다.
+- `frontend/src/components/StartSheet.tsx`: 장비 아이콘을 `iconNameOf`로 고른다.
+- `frontend/src/components/useDeviceCheck.ts`, `useLiveRun.ts`: 접속 판단과 측정 중 실시간 판단을 `kinds.ts`로.
+- `frontend/src/components/ResultGraphs.tsx`, `CompareGraphs.tsx`: 장비 수는 `isDevice`. "Linux는 측정하지 않습니다"는 Linux 장비가 있을 때만(그래프에서는 Linux 줄에만) 보인다.
+- `frontend/src/components/CompareTable.tsx`, `ResultStats.tsx`: 메모리 안내 문장을 종류에 맞게 바꿨다(`Windows와 Linux는…` → `메모리를 세는 기준이 장비마다 달라…`).
+- `frontend/src/components/LoadOverlay.tsx`, `pages/RunPage.tsx`, `pages/ComparePage.tsx`: 장비 판단과 종류 이름을 `kinds.ts`로. 측정 중 실시간 그래프와 칸은 `isStreaming`(원격 Windows와 Mac 포함).
+- `frontend/src/format.ts`: 대상 이름에 `(Mac)`, 원격 Windows는 `(Windows)`.
+- `frontend/src/series.ts`: 지표 고르기는 `isStreaming`, 메모리 안내는 `mixedMemoryBasis`.
+- `frontend/src/index.css`: Mac 색(회색 계열), `.title-tag`.
+- `frontend/src/help/topics.ts`: 시작하기, 전체 사용 순서, 장비 맵(아이콘 색과 추가), SSH(OS별 설정), 측정, 결과, 비교, 용어 중 장비 설명(CPU, 메모리, 디스크, 네트워크, SSH, 연결 확인, VM)을 새 설명에 맞췄다. 도움말의 단추 이름은 모두 화면 글자와 같다(내용 시험이 확인한다).
+- `README.md`: 시작 순서, 장비 등록, 측정 중 값, 측정 대상. 실제 원격 Windows와 Mac에서 시험하지 못했다는 한 줄.
+- `build/files/사용 방법.txt`: 1-1(장비 추가 메뉴 이름과 OS 고르기, Windows와 Mac의 SSH 설정), 10(접속하는 장비, 측정 중 값, 끊김, 시험하지 못한 것).
+- `docs/design.md`: 지원 구성(이 PC, 접속하는 장비, VM 표시), 측정 항목 표(Mac 열 추가), 메모리 기준 문장, 시작 순서와 측정 중 값 규칙, 다이어그램에 원격 Windows와 Mac.
+
+### 확인한 것: 종류를 나눈 곳
+
+`frontend/src`에서 `'linux'`, `'windows'`, `Linux`, `Windows`를 찾아 종류로 나눈 곳을 모두 봤다. 남긴 것은 두 종류다. (1) 이 PC만 뜻하는 곳(`kind === 'windows'`: 맵 가운데 단추, 이 PC 메뉴 없음, 이 PC 시트, 장비 목록에서 이 PC를 뺌). (2) Linux만의 일(Linux 값은 측정이 끝나야 나온다, `metricsFor`의 Linux 지표, Linux 줄의 네트워크 안내). 나머지는 모두 `kinds.ts`의 판단을 쓴다.
+
+### 다르게 한 것과 이유
+
+1. **VM 이름과 OS.** 지시서의 팝업과 목록 표기 `VM (Windows)`는 쓰지 않았다. 검수의 지시대로 VM은 이름 "VM"이고, OS는 장비 칸에서 고른다. 아이콘과 메뉴는 VM 표시만 보인다. 목록에서 OS를 따로 보려면 파트 C에서 정한다.
+2. **빈 맵의 단추.** "장비 추가" 단추는 도구 줄의 메뉴와 같은 항목을 연다(지시서: 같은 메뉴를 연다).
+3. **이름 `Windows`.** 원격 Windows의 대상 이름 뒤 괄호는 `(Windows)`, 이 PC는 `이 PC`다(장비 이름으로 구분한다).
+4. **메모리 안내 문장.** 기존 문장의 `Windows와 Linux는…`은 종류가 늘어나 맞지 않아, 종류 이름을 뺀 `메모리를 세는 기준이 장비마다 달라…`로 바꿨다. 안내를 늘리지 않았다(같은 자리에 같은 안내).
+5. **SSH 안내의 명령 복사.** Mac은 명령이 없으므로 복사 단추가 없다. 단추 이름은 `명령 복사`이고, 장비 이름을 붙인 `aria-label`(`<장비> SSH 명령 복사`)을 더했다.
+6. **OS 고르기의 이름.** 시트의 OS 고르기는 `Segmented`(라디오 묶음, 이름 "OS")이다. 옛 "종류" 글자를 뺐다.
+
+### 테스트 결과
+
+- `npx tsc -b --noEmit`: 종료 코드 0.
+- `npm run lint`: 경고 0(린트 종료 코드 0). 처음에 `MapIcons.tsx`의 경고가 있어 `kindIcons.ts`로 옮겨 해결했다.
+- `npx vitest run --config vitest.config.mjs`: 23개 파일, 754개 통과. 새 판단은 `kinds.test.ts`에서 확인했다(통과). 장비 추가 메뉴의 기대값은 새 메뉴에 맞췄다(바뀐 기대값, 위 목록).
+- 확인용 빌드: `npx vite build --outDir <임시 폴더>`: 종료 코드 0. 임시 폴더는 `C:\Users\admin\AppData\Local\Temp\claude\s\280006772918\scratchpad\dist-29b`.
+
+### 확인하지 못한 것
+
+- **브라우저에서 화면을 보지 않았다.** OS 고르기, 장비 추가 메뉴, 빈 맵의 메뉴, VM 이름표, Mac 아이콘과 색, 측정 중 실시간 그래프의 원격 Windows와 Mac 줄, 375px 넘침은 검수가 확인해야 한다.
+- 실제 원격 Windows와 Mac에서 시험하지 못했다. 화면에 나오는 연결 확인 흐름은 파트 A의 시험 서버로만 확인했다.
+- 도움말의 단추 순서(`장비 추가 → 새 측정 → 측정 시작`)는 내용 시험이 이름만 확인한다. 실제 순서는 화면에서 검수가 확인해야 한다.
+- 시트의 OS 고르기에서 이 PC 줄과 VM의 OS 바꾸기 뒤 이전 연결 상태를 지우는 것은 소스로만 확인했다.
+
+### 파트 B 검수
+
+시험용 SSH 서버(Windows cmd, Windows PowerShell, 흉내 낸 Mac)와 시험용 Linux를 놓고, Chrome에서 추가, 연결 확인, 측정, 결과까지 눌러 보았다.
+
+고친 것:
+
+1. **빈 맵의 "장비 추가".** 누르면 메뉴가 화면 밖에 놓여 보이지 않았다(감싼 상자의 CSS `transform` 때문). 고쳤다.
+2. **VM의 OS.** 팝업, 목록, 시작 칸에 `VM`만 나와 어떤 OS인지 알 수 없었다. 지시서대로 `VM (Windows)`처럼 쓴다. 위의 "다르게 한 것" 1번은 없앴다.
+3. **SSH 켜기 안내.** 접속은 됐는데 OS, 권한, 명령이 맞지 않을 때도 SSH 켜는 명령이 나왔다. 서버에 닿지 못했을 때만 나오게 했다.
+4. **375px.** OS 고르기의 `Mac`이 칸 밖으로 나갔다. 좁은 화면에서는 한 줄을 다 쓴다.
+5. **측정 시작 전의 값.** 먼저 연결된 원격 Windows와 Mac이 다른 장비를 기다리는 동안 낸 값이 통계에 들어갔다. Linux와 같이 시작부터 종료까지의 값만 저장한다(시험 추가, 옛 코드에서 실패하는 것을 확인).
+6. **도움말.** 빠져 있던 것을 넣었다: OS 고르는 단계, Windows 계정의 권한, "장비의 OS를 확인하세요"와 "성능 카운터를 읽지 못했습니다"가 나올 때 할 일, 측정 중 연결이 끊겼을 때 남는 값, Windows의 지문 명령. Mac의 메모리 설명을 실제 계산에 맞췄다. README와 `사용 방법.txt`에도 계정 권한과 안내가 나오는 때를 맞췄다.
+
+파트 A의 추가 수정: `typeperf` 헤더가 잘못되면 지금 도는 명령을 멈춰야 다시 실행하는데 멈추지 않아 값이 끝까지 비었다. 같은 PC에서 `typeperf` 여러 개를 동시에 시작했을 때 실제로 나왔다.
+
+결과: 백엔드 696개, 화면 756개, `tsc`, `lint` 통과. 콘솔 오류 없음.
+
+확인하지 못한 것: 실제 원격 Windows의 OpenSSH 서버, 카운터 이름이 한글인 Windows, 실제 Mac(명령 출력의 모양, 상태 값). 시험에서 Mac은 흉내 낸 명령, 원격 Windows는 이 PC의 `typeperf`를 썼다.

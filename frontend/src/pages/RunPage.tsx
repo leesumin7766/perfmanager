@@ -23,6 +23,7 @@ import { useNow } from '../components/useNow'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
 import { dashIfEmpty, formatDuration, formatMetricValue, metricLabel, parseLocalTime, statusLabel, targetLabel } from '../format'
 import { useFetch } from '../hooks'
+import { isDevice, isStreaming } from '../kinds'
 import { isNotStarted, measuredTargets, missingCell, targetStateLabel } from '../runTargets'
 import { joinLines, orderTargets, toLine, WINDOWS_METRICS } from '../series'
 import { stopView } from '../stopState'
@@ -132,7 +133,7 @@ function liveItems(series: SeriesStore, targets: RunTarget[], now: number, inter
   const items: SummaryItem[] = []
   for (const target of targets) {
     // Linux 값은 측정이 끝나야 오므로 칸을 만들지 않는다
-    if (target.kind !== 'windows' || isNotStarted(target)) {
+    if (!isStreaming(target.kind) || isNotStarted(target)) {
       continue
     }
     for (const metric of ['cpu_percent', 'mem_percent']) {
@@ -216,7 +217,7 @@ function RunScreen({
   )
   const load = isLoadRun(info.job)
   const targets = orderTargets(info.targets, (devices.data ?? []).map((device) => device.name))
-  const deviceTargets = measuredTargets(targets).filter((target) => target.kind === 'windows' || target.kind === 'linux')
+  const deviceTargets = measuredTargets(targets).filter((target) => isDevice(target.kind))
   // 통계 표에는 perfmanager 자체 사용량도 넣는다
   const statsTargets = measuredTargets(targets).filter((target) => target.kind !== 'llm' && target.kind !== 'load')
   const loadTarget = targets.find((target) => target.kind === 'load')
@@ -260,7 +261,7 @@ function RunScreen({
     setVisited([...visited, current])
   }
   const runningPanels = visited.filter((item) => available.includes(item))
-  const windowsNames = targets.filter((target) => target.kind === 'windows' && target.status !== 'failed').map((target) => target.name)
+  const windowsNames = targets.filter((target) => isStreaming(target.kind) && target.status !== 'failed').map((target) => target.name)
   const linuxNames = targets.filter((target) => target.kind === 'linux').map((target) => target.name)
 
   return (

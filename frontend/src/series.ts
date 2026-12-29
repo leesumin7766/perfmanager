@@ -1,5 +1,6 @@
 // 그래프 데이터 계산. 화면 코드에 계산을 두지 않으려고 여기에 모았다.
 import uPlot from 'uplot'
+import { isStreaming, mixedMemoryBasis } from './kinds'
 import { parseLocalTime } from './format'
 
 export type Point = { t: number; v: number } // t는 PC 현지 시각을 초로 나타낸 값
@@ -115,7 +116,7 @@ export const SELF_METRICS = ['cpu_percent', 'mem_percent'] as const
 export const LOAD_COMPARE_GRAPH_METRICS = ['load_requests_per_sec', 'load_response_avg_ms'] as const
 
 export function metricsFor(kind: string): readonly string[] {
-  if (kind === 'windows') {
+  if (isStreaming(kind)) {
     return WINDOWS_METRICS
   }
   if (kind === 'load') {
@@ -212,10 +213,9 @@ export function byteTicks(max: number): number[] {
   return [0]
 }
 
-// 메모리 값이 Windows와 Linux에 함께 있을 때만 계산 기준 안내를 붙인다.
+// 메모리 값이 계산 기준이 다른 장비에 둘 이상 있을 때만 계산 기준 안내를 붙인다(kinds.ts에서 판단한다).
 export function hasMixedMemory(sides: { kind: string; hasMemory: boolean }[]): boolean {
-  return sides.some((side) => side.kind === 'windows' && side.hasMemory) &&
-    sides.some((side) => side.kind === 'linux' && side.hasMemory)
+  return mixedMemoryBasis(sides)
 }
 
 // 기준 측정은 먼저 시작한 쪽이다. 시작 시각이 같으면 번호가 작은 쪽이다.

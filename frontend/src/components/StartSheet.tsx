@@ -10,7 +10,7 @@ import { buildRunBody, defaultRunName, passwordDevices, type RunFormValues } fro
 import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
 import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
 import { fieldOfError, inAdvanced, START_KINDS, summaryLine, type FieldErrors, type FieldKey, type StartKind } from '../startForm'
-import { KIND_LABEL, STATUS_LABEL, hostText, mapKindOf, type MapStatus } from '../map'
+import { STATUS_LABEL, hostText, kindText, mapKindOf, type MapStatus } from '../map'
 import {
   applyPrefs,
   buildLoadBody,
@@ -27,6 +27,7 @@ import {
   type LoadForm,
 } from '../load'
 import { Alert, Field, Icon, Segmented, Sheet, StateDot, Tip, type IconName } from './ui'
+import { iconNameOf } from './kindIcons'
 import { LlmAdvancedFields, LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
 import { needsPassword } from './useDeviceCheck'
@@ -413,11 +414,11 @@ export function StartSheet({
                             }
                           />
                           <span className={`kind-icon ${kindKey}`} aria-hidden="true">
-                            <Icon name={kindKey === 'windows' ? 'pc' : kindKey === 'vm' ? 'vm' : 'server'} />
+                            <Icon name={iconNameOf(kindKey)} />
                           </span>
                           <span>
                             {device.name}
-                            <span className="cell-sub">{device.kind === 'windows' ? KIND_LABEL[kindKey] : `${KIND_LABEL[kindKey]} · ${hostText(device)}`}</span>
+                            <span className="cell-sub">{device.kind === 'windows' ? kindText(device) : `${kindText(device)} · ${hostText(device)}`}</span>
                           </span>
                         </label>
                         {status !== undefined && device.kind !== 'windows' && (

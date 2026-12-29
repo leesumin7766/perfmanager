@@ -126,9 +126,12 @@ export function targetLabel(target: { name: string; kind: string }): string {
     case 'self':
       return 'perfmanager 자체 사용량'
     case 'windows':
+    case 'windows_remote':
       return `${target.name} (Windows)`
     case 'linux':
       return `${target.name} (Linux)`
+    case 'mac':
+      return `${target.name} (Mac)`
     case 'llm':
       return `${target.name} (LLM)`
     case 'load':

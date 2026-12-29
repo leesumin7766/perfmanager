@@ -1,8 +1,9 @@
 // 장비 맵의 계산. 화면 코드와 떼어 두어 vitest로 확인한다. 위치는 맵 너비와 높이에 대한 비율(0~1)이다.
 
 import type { Device } from './api'
+import { isConnected, KIND_NAME } from './kinds'
 
-export type MapKind = 'windows' | 'linux' | 'vm'
+export type MapKind = 'windows' | 'linux' | 'mac' | 'vm'
 export type MapStatus = 'connected' | 'not_connected' | 'unchecked' | 'needs_setup' | 'checking'
 
 export const STALE_MS = 5 * 60 * 1000 // 마지막 확인이 이보다 오래되면 지금 상태처럼 보이지 않는다
@@ -13,15 +14,21 @@ export const SELF_DIAMETER = 80
 export const DEVICE_DIAMETER = 60
 export const ICON_FILL = 0.75 // 아이콘은 원 지름의 4분의 3을 채운다
 
-// 장비의 맵 종류. Linux VM은 Linux와 측정 방식이 같고 아이콘만 다르다.
+// 장비의 맵 종류(아이콘과 색). VM은 OS와 관계없이 VM 아이콘이다. OS는 장비 시트에서 고른다.
 export function mapKindOf(device: Pick<Device, 'kind' | 'is_vm'>): MapKind {
-  if (device.kind === 'windows') {
+  if (device.is_vm) {
+    return 'vm'
+  }
+  if (device.kind === 'windows' || device.kind === 'windows_remote') {
     return 'windows'
   }
-  return device.is_vm ? 'vm' : 'linux'
+  return device.kind === 'mac' ? 'mac' : 'linux'
 }
 
-export const KIND_LABEL: Record<MapKind, string> = { windows: 'Windows', linux: 'Linux', vm: 'VM (Linux)' }
+// 장비의 종류를 화면에 쓰는 글자. VM은 고른 OS를 함께 적는다: "VM (Windows)"
+export function kindText(device: Pick<Device, 'kind' | 'is_vm'>): string {
+  return device.is_vm ? `VM (${KIND_NAME[device.kind]})` : KIND_NAME[device.kind]
+}
 
 export const STATUS_LABEL: Record<MapStatus, string> = {
   connected: '연결됨',
@@ -31,14 +38,14 @@ export const STATUS_LABEL: Record<MapStatus, string> = {
   checking: '확인하는 중',
 }
 
-// 접속 정보가 없어서 접속 확인을 할 수 없는 Linux 장비
+// 접속 정보가 없어서 접속 확인을 할 수 없는 장비(이 PC는 제외)
 export function needsSetup(device: Device): boolean {
-  return device.kind === 'linux' && (!device.host || !device.username)
+  return isConnected(device.kind) && (!device.host || !device.username)
 }
 
 // 비밀번호를 써야 하는 장비(키 파일이 없다). 이 장비는 화면을 열 때 자동으로 확인하지 않는다.
 export function usesPassword(device: Device): boolean {
-  return device.kind === 'linux' && device.key_path === null
+  return isConnected(device.kind) && device.key_path === null
 }
 
 // fingerprintNeeded: 처음 보는 서버라서 지문을 확인해야 한다(장비를 누르면 바로 지문을 보인다)
@@ -101,7 +108,7 @@ export function statusOf(device: Device, state: CheckState | undefined, now: num
 
 // 자동으로 다시 확인할 장비인가. 키를 쓰는 장비만 자동으로 확인한다. 비밀번호 장비는 눌러서 확인한다.
 export function wantsAutoCheck(device: Device, state: CheckState | undefined, now: number): boolean {
-  if (needsSetup(device) || usesPassword(device) || device.kind !== 'linux') {
+  if (needsSetup(device) || usesPassword(device) || !isConnected(device.kind)) {
     return false
   }
   if (state?.checking) {
@@ -118,7 +125,7 @@ export function wantsCheck(
   now: number,
   forcedSince: number | null,
 ): boolean {
-  if (needsSetup(device) || usesPassword(device) || device.kind !== 'linux' || state?.checking) {
+  if (needsSetup(device) || usesPassword(device) || !isConnected(device.kind) || state?.checking) {
     return false
   }
   if (forcedSince !== null && (!state?.outcome || state.outcome.at < forcedSince)) {
@@ -209,8 +216,8 @@ export function isDragStart(dx: number, dy: number): boolean {
   return Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX
 }
 
-// 새 장비 이름: "Linux 1", "Linux 2" ... 기존 이름과 겹치지 않는다. VM도 같은 방식이다.
-export function nextName(base: 'Linux' | 'VM', names: string[]): string {
+// 새 장비 이름: "Windows 1", "Linux 1", "Mac 1", "VM 1" ... 기존 이름과 겹치지 않는다.
+export function nextName(base: 'Windows' | 'Linux' | 'Mac' | 'VM', names: string[]): string {
   const taken = new Set(names.map((name) => name.toLowerCase()))
   let number = 1
   while (taken.has(`${base.toLowerCase()} ${number}`)) {

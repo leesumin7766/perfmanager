@@ -5,6 +5,7 @@ import { ErrorText } from './common'
 import { Alert, Skeleton, Tip } from './ui'
 import { metricLabel, parseLocalTime } from '../format'
 import { useFetch, type FetchState } from '../hooks'
+import { isDevice } from '../kinds'
 import {
   availableDeviceMetrics,
   availableLoadMetrics,
@@ -159,7 +160,7 @@ export function LoadOverlay({
     () => sharedRange(seconds(info.started_at), seconds(info.ended_at)),
     [info.started_at, info.ended_at],
   )
-  const devices = deviceTargets.filter((target) => target.kind === 'windows' || target.kind === 'linux')
+  const devices = deviceTargets.filter((target) => isDevice(target.kind))
   const byName = new Map((stats.data?.targets ?? []).map((item) => [item.name, item]))
   const plan = overlayPlan({
     loadMetrics: availableLoadMetrics(stats.data, loadTarget?.name ?? null),

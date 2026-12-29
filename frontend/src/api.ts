@@ -23,7 +23,7 @@ export type Device = {
   id: number
   project_id: number
   name: string
-  kind: 'windows' | 'linux'
+  kind: 'windows' | 'linux' | 'windows_remote' | 'mac'
   host: string | null
   port: number | null
   username: string | null
@@ -37,18 +37,19 @@ export type Device = {
 
 type DeviceCreate = {
   name: string
-  kind: 'windows' | 'linux'
+  kind: 'windows' | 'linux' | 'windows_remote' | 'mac'
   host?: string
   port?: number
   username?: string
   key_path?: string
-  is_vm?: boolean // Linux만. Windows는 보내면 422다
+  is_vm?: boolean // 접속하는 장비(linux, windows_remote, mac)만. 이 PC는 보내면 422다
   map_x?: number
   map_y?: number
 }
 
-// 보낸 항목만 바뀐다. kind와 is_vm은 바꿀 수 없다.
+// 보낸 항목만 바뀐다. kind는 접속하는 장비끼리만 바뀐다(측정 중이면 409). is_vm은 바꿀 수 없다.
 export type DevicePatch = {
+  kind?: 'linux' | 'windows_remote' | 'mac'
   name?: string
   host?: string | null
   port?: number | null
@@ -240,7 +241,7 @@ export type RunSummary = {
 export type RunTarget = {
   name: string
   device_id: number | null
-  kind: 'windows' | 'linux' | 'self' | 'llm' | 'load'
+  kind: 'windows' | 'windows_remote' | 'mac' | 'linux' | 'self' | 'llm' | 'load'
   status: 'running' | 'completed' | 'failed'
   error: string | null
   log_file: string | null

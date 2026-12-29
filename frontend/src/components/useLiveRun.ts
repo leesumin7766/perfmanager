@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type RunInfo } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import { notifyRunChanged, useOnReconnect } from '../hooks'
+import { isStreaming } from '../kinds'
 import { type Point, WINDOWS_METRICS, afterText, mergePoints, toPoints } from '../series'
 
 // 지표 → 장비 이름 → 점들
@@ -48,7 +49,7 @@ export function useLiveRun(runId: number) {
         keepGoing = next.status === 'running'
         if (keepGoing) {
           let changed = false
-          for (const target of next.targets.filter((item) => item.kind === 'windows')) {
+          for (const target of next.targets.filter((item) => isStreaming(item.kind))) {
             for (const metric of WINDOWS_METRICS) {
               const known = store.current[metric]?.[target.name] ?? []
               const after = known.length > 0 ? afterText(known[known.length - 1].t) : undefined

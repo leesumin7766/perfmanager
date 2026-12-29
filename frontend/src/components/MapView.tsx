@@ -8,12 +8,12 @@ import { useOnReconnect } from '../hooks'
 import {
   DEVICE_DIAMETER,
   ICON_FILL,
-  KIND_LABEL,
   NUDGE_PX,
   SELF_DIAMETER,
   STATUS_LABEL,
   checkAllMessage,
   checkedText,
+  kindText,
   clampPixel,
   effectivePosition,
   prunePending,
@@ -44,7 +44,8 @@ import { passwordDevices } from '../runRequest'
 import { KindIcon, StatusMark } from './MapIcons'
 import { DeviceSheet, SelfSheet } from './DeviceSheet'
 import { toast } from './toastStore'
-import { ADD_LABEL, addMenuKinds, legendStatuses } from '../deviceRules'
+import { ADD_LABEL, addMenuKinds, legendStatuses, type AddKind } from '../deviceRules'
+import { isConnected } from '../kinds'
 import { Alert, ConfirmDialog, Icon, Menu, Segmented } from './ui'
 import { MapList } from './MapList'
 
@@ -265,7 +266,7 @@ export function MapView({
   }
 
   function checkAll() {
-    const keyedCount = mapDevices.filter((device) => device.kind === 'linux' && !needsSetup(device) && !usesPassword(device)).length
+    const keyedCount = mapDevices.filter((device) => isConnected(device.kind) && !needsSetup(device) && !usesPassword(device)).length
     const passwordCount = passwordDevices(mapDevices.filter((device) => usesPassword(device))).length
     if (keyedCount > 0) {
       setForcedSince(Date.now())
@@ -287,12 +288,20 @@ export function MapView({
     returnFocusRef.current?.focus()
   }
 
-  async function addDevice(kind: 'linux' | 'vm') {
+  // 장비 추가 메뉴의 항목을 만든다. VM은 Linux로 만들고 OS는 장비 시트에서 고른다.
+  async function addDevice(kind: Exclude<AddKind, 'pc'>) {
     const known = mapDevices.map((device) => ratioOf(device.id))
     const spot = freeSpot(known, size)
-    const name = nextName(kind === 'vm' ? 'VM' : 'Linux', devices.map((device) => device.name))
+    const base = { windows: 'Windows', linux: 'Linux', mac: 'Mac', vm: 'VM' } as const
+    const name = nextName(base[kind], devices.map((device) => device.name))
+    const body =
+      kind === 'windows'
+        ? { kind: 'windows_remote' as const }
+        : kind === 'mac'
+          ? { kind: 'mac' as const }
+          : { kind: 'linux' as const, is_vm: kind === 'vm' }
     try {
-      const created = await api.createDevice(projectId, { name, kind: 'linux', is_vm: kind === 'vm', map_x: spot.x, map_y: spot.y })
+      const created = await api.createDevice(projectId, { name, ...body, map_x: spot.x, map_y: spot.y })
       setSelected(created.id)
       setNotice(null)
       onChanged()
@@ -599,6 +608,11 @@ export function MapView({
   }
 
   const presentStatuses = mapDevices.map((device) => statusOf(device, states[device.id], now))
+  // "장비 추가" 메뉴(도구 줄과 빈 맵에서 같이 쓴다)
+  const addItems = addMenuKinds(windowsDevice !== null).map((kind) => ({
+    label: ADD_LABEL[kind],
+    onSelect: () => (kind === 'pc' ? void setWindowsMeasured(true) : void addDevice(kind)),
+  }))
   const selectedDevice = typeof selected === 'number' ? byId.get(selected) ?? null : null
   const selfSelected = selected === 'self' || selectedDevice?.kind === 'windows'
   const selfMeasured = windowsDevice !== null && measuredIds.has(windowsDevice.id)
@@ -620,15 +634,7 @@ export function MapView({
           <Icon name="refresh" />
           모두 연결 확인
         </button>
-        <Menu
-          label="장비 추가"
-          text="장비 추가"
-          trigger={<Icon name="plus" />}
-          items={addMenuKinds(windowsDevice !== null).map((kind) => ({
-            label: ADD_LABEL[kind],
-            onSelect: () => (kind === 'windows' ? void setWindowsMeasured(true) : void addDevice(kind)),
-          }))}
-        />
+        <Menu label="장비 추가" text="장비 추가" trigger={<Icon name="plus" />} items={addItems} />
         <button type="button" className="primary" onClick={onOpenStart}>
           새 측정
         </button>
@@ -736,7 +742,7 @@ export function MapView({
           const at = pixelOf(device.id)
           const measured = measuredIds.has(device.id)
           const isSelected = selected === device.id
-          const label = `${device.name}, ${KIND_LABEL[kind]}, ${STATUS_LABEL[status]}, ${measured ? '측정함' : '측정하지 않음'}`
+          const label = `${device.name}, ${kindText(device)}, ${STATUS_LABEL[status]}, ${measured ? '측정함' : '측정하지 않음'}`
           return (
             <button
               key={device.id}
@@ -857,10 +863,7 @@ export function MapView({
           )}
           {mapDevices.length === 0 && (
             <div className="map-empty">
-              <button type="button" onClick={() => void addDevice('linux')}>
-                <Icon name="plus" />
-                Linux 서버 추가
-              </button>
+              <Menu label="장비 추가" text="장비 추가" trigger={<Icon name="plus" />} items={addItems} />
             </div>
           )}
           <div className="map-legend" aria-label="범례">
@@ -969,11 +972,10 @@ function MapPopup({
 }) {
   const place = popupPlacement(anchor, { w: 220, h: 130 }, box)
   const reason = state?.outcome && !state.outcome.ok ? state.outcome.reason : undefined
-  const kind = mapKindOf(device)
   return (
     <div id={`map-popup-${device.id}`} role="tooltip" className="map-popup" style={{ left: place.left, top: place.top }}>
       <strong>{device.name}</strong>
-      <div>종류: {KIND_LABEL[kind]}</div>
+      <div>종류: {kindText(device)}</div>
       <div>주소: {hostText(device)}</div>
       <div>상태: {STATUS_LABEL[status]}</div>
       <div>마지막 확인: {checkedText(state)}</div>

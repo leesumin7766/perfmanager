@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api, ApiError, type CheckResult, type Device } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import { keepPasswordAfterFailure } from '../checkRules'
+import { isConnected } from '../kinds'
 
 type HostKeyInfo = { code: string; fingerprint?: string }
 
@@ -16,7 +17,7 @@ function hostKeyInfo(error: ApiError): HostKeyInfo | null {
 }
 
 export function needsPassword(device: Device): boolean {
-  return device.kind === 'linux' && device.key_path === null
+  return isConnected(device.kind) && device.key_path === null
 }
 
 // 연결 확인의 상태. 비밀번호는 여기 상태에만 있고, 요청이 끝나면 비운다.
