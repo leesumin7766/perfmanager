@@ -1,15 +1,20 @@
 import { useEffect } from 'react'
-import { HomeLink } from '../components/common'
+import { Alert } from '../components/ui'
+import { routeHref } from '../route'
 
 export function NotFoundPage() {
   useEffect(() => {
     document.title = '찾을 수 없음 - perfmanager'
   }, [])
   return (
-    <>
-      <h1>없는 주소입니다</h1>
-      <p>주소를 확인하거나 처음 화면으로 가세요.</p>
-      <HomeLink />
-    </>
+    <Alert
+      tone="warn"
+      title="없는 주소입니다"
+      actions={
+        <a className="button" href={routeHref({ name: 'home' })}>
+          처음으로
+        </a>
+      }
+    />
   )
 }

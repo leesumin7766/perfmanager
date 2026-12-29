@@ -85,18 +85,36 @@ function BlockView({ block, onLink }: { block: Block; onLink: (topic: string) =>
   }
 }
 
-export function HelpDrawer({ screen, onClose }: { screen: ScreenId; onClose: () => void }) {
+// 칸은 dialog다. 다른 대화 상자가 이미 열려 있으면 showModal()로 위에 열고(모달 밖은 누를 수 없으므로),
+// 아니면 show()로 열어 뒤 화면을 그대로 쓸 수 있게 한다. topic이 있으면 그 주제부터 보인다.
+export function HelpDrawer({ screen, startTopic, onClose }: { screen: ScreenId; startTopic?: string; onClose: () => void }) {
   const headingId = useId()
   const searchId = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const [picked, setPicked] = useState<string | null>(null) // 사용자가 고른 주제. null이면 지금 화면의 주제를 보인다.
+  const [picked, setPicked] = useState<string | null>(startTopic ?? null) // 사용자가 고른 주제. null이면 지금 화면의 주제를 보인다.
   const [query, setQuery] = useState('')
   const [jump, setJump] = useState<{ term: string | null } | null>(null) // 마지막으로 고른 곳. 찾기에서 용어를 고르면 그 용어로 간다.
-  const boxRef = useRef<HTMLElement>(null)
+  const boxRef = useRef<HTMLDialogElement>(null)
 
-  // 열면 초점을 칸 안으로 옮긴다.
+  // 열면 대화 상자로 열고, 초점을 칸 안으로 옮긴다.
   useEffect(() => {
+    const dialog = boxRef.current
+    const opener = document.activeElement
+    if (dialog && !dialog.open) {
+      const modalOpen = Array.from(document.querySelectorAll('dialog[open]')).some((item) => item !== dialog)
+      if (modalOpen) {
+        dialog.showModal()
+      } else {
+        dialog.show()
+      }
+    }
     headingRef.current?.focus()
+    // 닫으면 열었던 단추로 초점을 돌려보낸다(옆 칸의 도움말 단추일 수도 있다)
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus()
+      }
+    }
   }, [])
 
   const screenTopic = SCREEN_TOPIC[screen]
@@ -137,13 +155,24 @@ export function HelpDrawer({ screen, onClose }: { screen: ScreenId; onClose: () 
 
   function onKey(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape') {
+      event.preventDefault() // 닫는 일은 onClose가 맡는다
       event.stopPropagation()
       onClose()
     }
   }
 
   return (
-    <aside ref={boxRef} className="help-drawer" role="complementary" aria-labelledby={headingId} onKeyDown={onKey}>
+    <dialog
+      ref={boxRef}
+      id="help-drawer"
+      className="help-drawer"
+      aria-labelledby={headingId}
+      onKeyDown={onKey}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+    >
       <div className="help-head">
         <h2 id={headingId} tabIndex={-1} ref={headingRef}>
           도움말
@@ -223,6 +252,6 @@ export function HelpDrawer({ screen, onClose }: { screen: ScreenId; onClose: () 
           )}
         </>
       )}
-    </aside>
+    </dialog>
   )
 }

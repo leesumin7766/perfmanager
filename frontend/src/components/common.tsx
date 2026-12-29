@@ -1,16 +1,13 @@
 import type { ReactNode } from 'react'
 import { routeHref } from '../route'
+import { Alert } from './ui'
 
-// 오류 문장은 글자로만 보인다. 여러 줄은 줄바꿈을 그대로 보여 준다.
+// 오류 문장은 알림(bad)으로 보인다. 문제가 생겼을 때만 나온다.
 export function ErrorText({ message }: { message: string | null }) {
   if (!message) {
     return null
   }
-  return (
-    <p role="alert" className="error">
-      {message}
-    </p>
-  )
+  return <Alert tone="bad" title={message} />
 }
 
 // 목록이나 화면의 실패: 문장과 다시 시도하는 단추
@@ -18,14 +15,7 @@ export function ErrorRetry({ message, onRetry }: { message: string | null; onRet
   if (!message) {
     return null
   }
-  return (
-    <div className="section-gap">
-      <ErrorText message={message} />
-      <button type="button" onClick={onRetry}>
-        다시 시도
-      </button>
-    </div>
-  )
+  return <Alert tone="bad" title={message} actions={<button type="button" onClick={onRetry}>다시 시도</button>} />
 }
 
 export function HomeLink() {

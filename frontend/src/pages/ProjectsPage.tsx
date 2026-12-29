@@ -1,23 +1,25 @@
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, type Project } from '../api'
 import { ErrorRetry, ErrorText } from '../components/common'
+import { ConfirmDialog, Dialog, Empty, Field, Icon, Menu, Skeleton } from '../components/ui'
+import { toast } from '../components/toastStore'
 import { messageOf, isConnectionError } from '../errors'
 import { useOnReconnect } from '../hooks'
 import { routeHref } from '../route'
 
+// 프로젝트 목록. 등록은 대화 상자 하나로 하고, 등록하면 그 프로젝트로 간다. 삭제는 확인을 거친다.
 export function ProjectsPage() {
   useEffect(() => {
     document.title = '프로젝트 - perfmanager'
   }, [])
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [name, setName] = useState('')
-  const [confirmId, setConfirmId] = useState<number | null>(null)
   const [version, setVersion] = useState(0)
-  // 등록 양식: 등록한 프로젝트가 없으면 처음부터 열려 있다. 버튼을 누르면 열고 닫는다.
-  const [formOpen, setFormOpen] = useState<boolean | null>(null)
-  const nameId = useId()
+  const [creating, setCreating] = useState(false)
+  const [name, setName] = useState('')
+  const [createError, setCreateError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<Project | null>(null)
+  const [busy, setBusy] = useState(false)
   const reload = () => setVersion((value) => value + 1)
   useOnReconnect(reload)
 
@@ -42,34 +44,40 @@ export function ProjectsPage() {
     }
   }, [version])
 
-  const showForm = formOpen ?? (projects !== null && projects.length === 0)
+  function closeCreate() {
+    setCreating(false)
+    setName('')
+    setCreateError(null)
+  }
 
   async function create(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
-    setError(null)
+    setCreateError(null)
     try {
-      await api.createProject({ name })
-      setName('')
-      setFormOpen(false)
-      reload()
+      const created = await api.createProject({ name })
+      closeCreate()
+      toast('프로젝트를 등록했습니다.')
+      window.location.hash = routeHref({ name: 'project', id: created.id })
     } catch (caught) {
       if (!isConnectionError(caught)) {
-        setError(messageOf(caught))
+        setCreateError(messageOf(caught))
       }
     } finally {
       setBusy(false)
     }
   }
 
-  async function remove(id: number) {
+  async function remove(project: Project) {
     setBusy(true)
     setError(null)
     try {
-      await api.deleteProject(id)
-      setConfirmId(null)
+      await api.deleteProject(project.id)
+      setDeleting(null)
+      toast('프로젝트를 삭제했습니다.')
       reload()
     } catch (caught) {
+      setDeleting(null)
       if (!isConnectionError(caught)) {
         setError(messageOf(caught))
       }
@@ -79,84 +87,108 @@ export function ProjectsPage() {
   }
 
   return (
-    <>
-      <h1>프로젝트 목록</h1>
-      <p className="note">
-        perfmanager는 PC와 서버의 성능을 측정하고 비교하는 프로그램입니다. 프로젝트 하나에 장비와 측정을 묶어 관리합니다.
-      </p>
-      <ErrorText message={error} />
-
-      <section className="section">
-        <div className="form-row">
-          <h2>프로젝트</h2>
-          <button
-            type="button"
-            className={showForm ? undefined : 'primary'}
-            aria-expanded={showForm}
-            onClick={() => setFormOpen(!showForm)}
-          >
-            {showForm ? '등록 닫기' : '새 프로젝트'}
+    <div className="stack">
+      <div className="page-head">
+        <div className="page-title">
+          <h1>프로젝트</h1>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="primary" onClick={() => setCreating(true)}>
+            <Icon name="plus" />
+            새 프로젝트
           </button>
         </div>
+      </div>
 
+      {projects === null && error === null && <Skeleton lines={3} />}
+      {projects === null && error !== null && <ErrorRetry message={error} onRetry={reload} />}
+      {projects !== null && error !== null && <ErrorText message={error} />}
 
-        <div className="section-gap">
-          {projects === null && error === null && <p>불러오는 중입니다.</p>}
-          {projects === null && error !== null && <ErrorRetry message={error} onRetry={reload} />}
-          {projects !== null && projects.length === 0 && <p>등록된 프로젝트가 없습니다. 위의 양식으로 첫 프로젝트를 등록하세요.</p>}
-          {projects !== null && projects.length > 0 && (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">이름</th>
-                    <th scope="col">등록일</th>
-                    <th scope="col">작업</th>
+      {projects !== null && projects.length === 0 && (
+        <Empty icon="server" title="프로젝트가 없습니다" action={{ label: '새 프로젝트', primary: true, onClick: () => setCreating(true) }} />
+      )}
+
+      {projects !== null && projects.length > 0 && (
+        <div className="card">
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">이름</th>
+                  <th scope="col">등록일</th>
+                  <th scope="col">
+                    <span className="sr-only">작업</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {projects.map((project) => (
+                  <tr key={project.id}>
+                    <td className="long">
+                      <a className="cell-main" href={routeHref({ name: 'project', id: project.id })}>
+                        {project.name}
+                      </a>
+                    </td>
+                    <td className="nowrap">{project.created_at.slice(0, 10)}</td>
+                    <td className="tight">
+                      <Menu
+                        label={`${project.name} 작업`}
+                        trigger={<Icon name="more" />}
+                        items={[{ label: '삭제', ariaLabel: `${project.name} 삭제`, danger: true, onSelect: () => setDeleting(project) }]}
+                      />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {projects.map((project) => (
-                    <tr key={project.id}>
-                      <td className="long">
-                        <a href={routeHref({ name: 'project', id: project.id })}>{project.name}</a>
-                      </td>
-                      <td>{project.created_at.slice(0, 10)}</td>
-                      <td>
-                        {confirmId === project.id ? (
-                          <div className="confirm">
-                            <p>측정 결과와 원본 로그도 함께 삭제됩니다. 되돌릴 수 없습니다.</p>
-                            <button type="button" className="danger" onClick={() => remove(project.id)} disabled={busy} aria-label={`${project.name} 삭제 확인`}>
-                              삭제 확인
-                            </button>{' '}
-                            <button type="button" onClick={() => setConfirmId(null)} disabled={busy} aria-label={`${project.name} 삭제 취소`}>
-                              취소
-                            </button>
-                          </div>
-                        ) : (
-                          <button type="button" className="danger" onClick={() => setConfirmId(project.id)} disabled={busy} aria-label={`${project.name} 삭제`}>
-                            삭제
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        <form onSubmit={create} className="form-grid section-gap" hidden={!showForm}>
-          <h3>새 프로젝트</h3>
-          <label htmlFor={nameId}>이름</label>
-          <input id={nameId} value={name} onChange={(event) => setName(event.target.value)} required />
-          <div>
-            <button type="submit" className="primary" disabled={busy}>
-              등록
-            </button>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </form>
-      </section>
-    </>
+        </div>
+      )}
+
+      {creating && (
+        <Dialog
+          title="새 프로젝트"
+          onClose={closeCreate}
+          footer={
+            <>
+              <button type="button" onClick={closeCreate}>
+                취소
+              </button>
+              <button type="submit" form="create-project" className="primary" disabled={busy}>
+                {busy ? '등록 중…' : '등록'}
+              </button>
+            </>
+          }
+        >
+          <form id="create-project" className="stack" onSubmit={create}>
+            <Field label="이름" error={createError}>
+              {(control) => (
+                <input {...control} data-autofocus value={name} onChange={(event) => setName(event.target.value)} required />
+              )}
+            </Field>
+          </form>
+        </Dialog>
+      )}
+
+      {deleting !== null && (
+        <DeleteDialog project={deleting} busy={busy} onConfirm={() => void remove(deleting)} onCancel={() => setDeleting(null)} />
+      )}
+    </div>
+  )
+}
+
+// 삭제 확인. 되돌릴 수 없으므로 처음 초점은 취소다(ConfirmDialog).
+function DeleteDialog({ project, busy, onConfirm, onCancel }: { project: Project; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <ConfirmDialog
+      title={`'${project.name}' 삭제`}
+      message="측정 결과와 원본 로그도 함께 삭제됩니다. 되돌릴 수 없습니다."
+      confirmLabel={busy ? '삭제 중…' : '삭제'}
+      tone="danger"
+      confirmAria={`${project.name} 삭제 확인`}
+      busy={busy}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   )
 }

@@ -69,6 +69,7 @@ a:hover { text-decoration: underline; }
 code, .mono { font-family: var(--mono); font-size: 13px; }
 code { word-break: break-all; }
 svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+svg.icon.dots { stroke-width: 3.4; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -195,6 +196,7 @@ legend { padding: 0; }
 
 /* ---- 카드와 표 ---- */
 .card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
+.card > .table-wrap { border-radius: inherit; }
 .card-pad { padding: var(--space-4); }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
 .card-head h2, .card-head h3 { display: flex; align-items: center; gap: 4px; }
@@ -264,7 +266,7 @@ th[aria-sort='ascending'] .mark, th[aria-sort='descending'] .mark { opacity: 1; 
 }
 .alert > svg.icon { margin-top: 3px; }
 .alert > .body { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
-.alert strong { font-weight: 650; }
+.alert strong { font-weight: 650; white-space: pre-line; }
 .alert ul { margin: 0; padding-left: 18px; }
 .alert.bad { background: var(--bad-soft); border-color: #fecaca; color: #7f1d1d; }
 .alert.warn { background: var(--warn-soft); border-color: var(--warn-line); color: #78350f; }
@@ -433,7 +435,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .delta { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; }
 
 /* ---- 도움말 ---- */
-.help-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 50; width: min(400px, 100vw); overflow-y: auto; padding: var(--space-4) var(--space-5); background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow-3); }
+.help-drawer { position: fixed; inset: 0 0 0 auto; z-index: 50; width: min(400px, 100vw); height: 100dvh; max-width: none; max-height: none; margin: 0; overflow-y: auto; padding: var(--space-4) var(--space-5); background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow-3); }
 .help-drawer h2:focus { outline: none; }
 .help-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-3); }
 .help-now { margin: 0 0 var(--space-2); font-size: 13px; color: var(--muted); }
