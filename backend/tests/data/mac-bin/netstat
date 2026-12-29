@@ -1,0 +1,8 @@
+#!/bin/sh
+s=$(date +%s); cat <<X
+Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll
+lo0        16384 <Link#1>                        111 0 999 111 0 999 0
+en0        1500  <Link#6>    aa:bb:cc:dd:ee:ff 100 0 $((s*300)) 90 0 $((s*400)) 0
+en0        1500  192.168.0     192.168.0.5     100 - $((s*300)) 90 - $((s*400)) -
+utun0      1380  <Link#9>                        1 0 7 1 0 7 0
+X

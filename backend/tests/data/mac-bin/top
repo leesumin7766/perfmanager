@@ -1,0 +1,2 @@
+#!/bin/sh
+n=$2; i=$4; k=0; while [ $k -lt $n ]; do echo "Processes: 400 total, 2 running"; date -u "+%Y/%m/%d %H:%M:%S"; echo "Load Avg: 1.0, 1.0, 1.0"; echo "CPU usage: 3.84% user, 7.69% sys, 88.46% idle"; echo "PhysMem: 15G used (1893M wired), 1012M unused."; k=$((k+1)); sleep $i; done

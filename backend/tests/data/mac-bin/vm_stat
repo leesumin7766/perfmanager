@@ -1,0 +1,11 @@
+#!/bin/sh
+cat <<X
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               13579.
+Pages active:                            300000.
+Pages wired down:                        120000.
+Pages purgeable:                          10000.
+"Translation faults":                1234567890.
+Anonymous pages:                         350000.
+Pages occupied by compressor:             40000.
+X

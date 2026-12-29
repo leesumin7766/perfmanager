@@ -1,0 +1,3 @@
+#!/bin/sh
+s=$(date +%s); echo "+-o IOBlockStorageDriver  <class IOBlockStorageDriver>"; echo '    {'
+echo "      \"Statistics\" = {\"Operations (Write)\"=5,\"Bytes (Read)\"=$((s*1000)),\"Bytes (Write)\"=$((s*2000)),\"Errors (Read)\"=0}"; echo '    }'
