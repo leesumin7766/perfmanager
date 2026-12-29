@@ -10,14 +10,25 @@ import { SCREEN_NAME, SCREEN_TOPIC, ROUTE_SCREEN, TAB_SCREEN, screenOf, type Scr
 import { TERMS, TOPICS } from './topics'
 
 // src 안의 화면 소스 파일 내용(도움말 폴더와 테스트 파일은 뺀다). 키는 이 파일 기준 상대 경로다.
-const SOURCES = import.meta.glob(['../**/*.{ts,tsx,css}', '!../help/**', '!../**/*.test.ts'], {
+const SOURCES = import.meta.glob(['../**/*.{ts,tsx}', '!../help/**', '!../**/*.test.ts'], {
   query: '?raw',
   import: 'default',
   eager: true,
 }) as Record<string, string>
 
+// 주석을 뺀다. 주석에만 있는 이름은 화면에 없는 것이다.
+export function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+}
+
+// 이름이 화면 글자로 있는지 본다: 따옴표(' " `) 안이나 JSX 글 사이(> 와 <)에 있어야 한다. 식별자나 다른 곳의 글자는 세지 않는다.
+export function hasVisibleText(source: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(['"\`>])[^'"\`<>]*${escaped}[^'"\`<>]*(['"\`<])`).test(source)
+}
+
 function screenSource(): string {
-  return Object.values(SOURCES).join('\n')
+  return Object.values(SOURCES).map(stripComments).join('\n')
 }
 
 const topicIds = new Set(TOPICS.map((topic) => topic.id))
@@ -36,9 +47,19 @@ describe('규칙 1: [[이름]]은 화면 소스에 있다', () => {
   })
   for (const name of names) {
     it(`[[${name}]]`, () => {
-      expect(source.includes(name)).toBe(true)
+      expect(hasVisibleText(source, name)).toBe(true)
     })
   }
+  it('주석에만 있는 이름은 없는 것으로 본다', () => {
+    const commentOnly = stripComments("// 측정 시작\n/* 측정 종료 */\nconst x = 1")
+    expect(hasVisibleText(commentOnly, '측정 시작')).toBe(false)
+    expect(hasVisibleText(commentOnly, '측정 종료')).toBe(false)
+  })
+  it('따옴표와 JSX 글 안의 이름은 있는 것으로 본다', () => {
+    expect(hasVisibleText("label: '측정 시작'", '측정 시작')).toBe(true)
+    expect(hasVisibleText('<button>측정 시작</button>', '측정 시작')).toBe(true)
+    expect(hasVisibleText('const 측정시작 = 1', '측정 시작')).toBe(false)
+  })
 })
 
 describe('규칙 2: 화면과 탭마다 주제가 있다', () => {
@@ -70,7 +91,7 @@ describe('화면마다 처음 보이는 주제', () => {
     home: 'start',
     map: 'map',
     runs: 'measure',
-    devices: 'ssh',
+    devices: 'devices',
     llm: 'llm',
     run: 'results',
     compare: 'compare',

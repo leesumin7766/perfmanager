@@ -10,7 +10,7 @@ export const SCREEN_TOPIC: Record<ScreenId, string> = {
   home: 'start',
   map: 'map',
   runs: 'measure',
-  devices: 'ssh',
+  devices: 'devices',
   llm: 'llm',
   run: 'results',
   compare: 'compare',
@@ -35,9 +35,9 @@ export const ROUTE_SCREEN: Record<string, ScreenId> = {
 
 export const SCREEN_NAME: Record<ScreenId, string> = {
   home: '프로젝트 목록',
-  map: '맵',
+  map: '장비 맵',
   runs: '측정',
-  devices: '장비',
+  devices: '장비 목록',
   llm: 'LLM 모델',
   run: '측정 화면',
   compare: '비교',

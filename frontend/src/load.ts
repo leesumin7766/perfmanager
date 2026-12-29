@@ -3,18 +3,18 @@
 import type uPlot from 'uplot'
 import type { LoadJobBody, LoadName, LoadResult, LoadSummary, LoadTools, RunStats, SimplePlan, ToolItem } from './api'
 
-export type LoadTool = 'k6' | 'jmeter'
+type LoadTool = 'k6' | 'jmeter'
 
-export type LoadVariable = { id: number; name: string; value: string; hide: boolean }
+type LoadVariable = { id: number; name: string; value: string; hide: boolean }
 
 // 도구마다 따로 기억하는 경로. k6.exe 파일과 JMeter 폴더는 다른 것이고, 시나리오도 도구마다 다르다.
-export type LoadPaths = { toolPath: string; scriptPath: string }
+type LoadPaths = { toolPath: string; scriptPath: string }
 
 // 도구 확인 결과. 도구나 경로가 바뀌면 이 결과는 더 이상 맞지 않는다.
 export type LoadCheck = { tool: LoadTool; toolPath: string; version: string }
 
 // 주소만 넣고 하는 시험(JMeter)의 입력. 칸에 적은 그대로의 글자다.
-export type SimpleForm = { url: string; users: string; seconds: string; think: string }
+type SimpleForm = { url: string; users: string; seconds: string; think: string }
 
 export type LoadForm = {
   tool: LoadTool
@@ -30,9 +30,9 @@ export type LoadForm = {
 export type Range = [number, number]
 
 export const LOAD_PREFS_KEY = 'perfmanager.load.prefs'
-export const MAX_LOAD_VARIABLES = 50
-export const MAX_LOAD_VALUE_CHARS = 1000
-export const NAME_PAGE = 50 // 요청 이름은 이만큼만 먼저 보이고, 나머지는 "모두 보기"로 연다
+const MAX_LOAD_VARIABLES = 50
+const MAX_LOAD_VALUE_CHARS = 1000
+const NAME_PAGE = 50 // 요청 이름은 이만큼만 먼저 보이고, 나머지는 "모두 보기"로 연다
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/
 const NAME_MESSAGE = '변수 이름은 영문이나 밑줄로 시작하고 영문, 숫자, 밑줄, 점만 쓸 수 있습니다.'
 
@@ -67,7 +67,7 @@ export function isSimple(form: LoadForm): boolean {
   return form.tool === 'jmeter' && !form.useFile
 }
 
-export function simpleProblem(simple: SimpleForm): string | null {
+function simpleProblem(simple: SimpleForm): string | null {
   const url = simple.url.trim()
   if (url === '') {
     return '시험할 주소를 입력하세요.'
@@ -89,7 +89,7 @@ export function simpleProblem(simple: SimpleForm): string | null {
   return null
 }
 
-export function simpleBody(simple: SimpleForm): SimplePlan {
+function simpleBody(simple: SimpleForm): SimplePlan {
   return {
     url: simple.url.trim(),
     users: Number(simple.users),
@@ -332,7 +332,7 @@ export function downloadView(tools: LoadTools): { title: string; percent: number
 
 // ---- 저장과 불러오기: 값은 저장하지 않는다. 경로는 따옴표와 공백을 뗀 값을 도구별로 저장한다 ----
 
-export type LoadPrefs = {
+type LoadPrefs = {
   v: 2
   tool: LoadTool
   paths: Record<LoadTool, LoadPaths>
@@ -532,7 +532,7 @@ export type LoadCompareRow = {
 }
 
 // 비교하는 지표. 전체와 요청 이름별 모두 이 순서다.
-export const LOAD_COMPARE_FIELDS: { key: keyof LoadSummary; label: string }[] = [
+const LOAD_COMPARE_FIELDS: { key: keyof LoadSummary; label: string }[] = [
   { key: 'count', label: '요청 수' },
   { key: 'failed', label: '실패 수' },
   { key: 'failure_percent', label: '실패율(%)' },

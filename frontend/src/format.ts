@@ -55,10 +55,6 @@ export function formatDuration(totalSeconds: number): string {
 }
 
 // 시각 문자열 "YYYY-MM-DD HH:MM:SS"는 그대로 보여 준다. 없으면 -
-export function formatTime(value: string | null | undefined): string {
-  return value ? value : '-'
-}
-
 // 측정 상태: 색만으로 구분하지 않도록 글자를 쓴다.
 export function statusLabel(status: string): string {
   switch (status) {

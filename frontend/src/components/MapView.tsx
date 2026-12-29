@@ -630,7 +630,7 @@ export function MapView({
           }))}
         />
         <button type="button" className="primary" onClick={onOpenStart}>
-          측정 시작
+          새 측정
         </button>
       </div>
 

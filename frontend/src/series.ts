@@ -3,7 +3,7 @@ import uPlot from 'uplot'
 import { parseLocalTime } from './format'
 
 export type Point = { t: number; v: number } // t는 PC 현지 시각을 초로 나타낸 값
-export type Line = { xs: number[]; ys: (number | null)[] }
+type Line = { xs: number[]; ys: (number | null)[] }
 
 const PALETTE = ['#0072B2', '#D55E00', '#009E73', '#7A3E9D']
 
@@ -164,7 +164,7 @@ export type GraphInput = {
   dash?: number[]
 }
 
-export type GraphLine = { label: string; index: number; points: boolean; stroke?: string; dash?: number[] }
+type GraphLine = { label: string; index: number; points: boolean; stroke?: string; dash?: number[] }
 
 export type GraphData = {
   data: uPlot.AlignedData
@@ -246,10 +246,10 @@ export function compareProblem(
   return null
 }
 
-export type CompareSummary = { count: number; avg: number; max: number; p95: number }
+type CompareSummary = { count: number; avg: number; max: number; p95: number }
 export type CompareSide = { name: string; kind: string; metrics: Record<string, CompareSummary> }
 export type CompareStat = 'avg' | 'max' | 'p95'
-export const COMPARE_STATS: CompareStat[] = ['avg', 'max', 'p95']
+const COMPARE_STATS: CompareStat[] = ['avg', 'max', 'p95']
 export type CompareRow = {
   name: string
   kind: string

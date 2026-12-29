@@ -29,7 +29,7 @@ export function filterRuns<T extends RunRow>(runs: T[], query: string, kind: Run
 }
 
 export type SortKey = 'name' | 'started' | 'duration'
-export type SortDir = 'asc' | 'desc'
+type SortDir = 'asc' | 'desc'
 export type RunSort = { key: SortKey; dir: SortDir } | null
 
 // 걸린 시간(초). 끝나지 않았거나 시각을 읽지 못하면 null이다.

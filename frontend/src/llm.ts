@@ -40,7 +40,7 @@ export function addressPlaceholder(api: LlmApi): string {
   return api === 'ollama' ? 'http://localhost:11434' : 'http://localhost:8080/v1'
 }
 
-export type Direction = 'higher' | 'lower'
+type Direction = 'higher' | 'lower'
 
 // 가장 좋은 값이 있는 자리들. 빈 값은 무시한다. 같은 값이면 모두 고른다.
 // 값이 둘 미만이면 비교할 것이 없으므로 아무것도 고르지 않는다(모델이 하나면 표시하지 않는다).
@@ -59,7 +59,7 @@ export function bestIndexes(values: (number | null | undefined)[], direction: Di
 }
 
 // 질문 번호와 반복 번호가 같은 답변들을 한 묶음으로 본다. 묶음 안의 순서는 서버가 준 순서(모델 순서)다.
-export type AnswerGroup = { promptIndex: number; repeatIndex: number; answers: LlmAnswer[] }
+type AnswerGroup = { promptIndex: number; repeatIndex: number; answers: LlmAnswer[] }
 
 export function groupAnswers(answers: LlmAnswer[]): AnswerGroup[] {
   const groups = new Map<string, AnswerGroup>()
@@ -76,7 +76,7 @@ export function groupAnswers(answers: LlmAnswer[]): AnswerGroup[] {
 }
 
 // 진행: 끝난 요청(완료, 실패, 중단)과 모델별 완료와 실패
-export type Progress = {
+type Progress = {
   finished: number
   completed: number
   failed: number
@@ -130,7 +130,7 @@ export function answerNote(answer: LlmAnswer): string | null {
 // 시작 순서로 놓고, 끝이 다음 구간의 시작을 넘으면 거기서 자른다. 시작이 같으면 짧은 구간을 그대로 두고
 // 긴 구간을 짧은 것의 끝 뒤부터 그린다(짧은 구간이 사라지지 않게).
 // 시작 시각은 초 단위이고 접속 시간을 포함하기 전이라 1~2초 어긋날 수 있다.
-export type RequestSpan = { target: string; start: number; end: number }
+type RequestSpan = { target: string; start: number; end: number }
 
 export function requestSpans(answers: LlmAnswer[]): RequestSpan[] {
   const raw: RequestSpan[] = []
@@ -168,7 +168,6 @@ export function requestSpans(answers: LlmAnswer[]): RequestSpan[] {
 // 비교 표의 한 줄. 값은 서버의 stats에서 그대로 가져오고, 여기서는 고르기와 개수 규칙만 한다.
 export type StatsTarget = { name: string; metrics: Record<string, { count: number; avg: number; max: number; p95: number }> }
 
-export type ComparisonCell = { value: number | null; best: boolean }
 export type ComparisonRow = {
   name: string
   completed: number
@@ -262,7 +261,7 @@ export function intIn(text: string, min: number, max: number): number | null {
 }
 
 // 지금 화면에 있는 모델만 고른 것으로 본다. 목록에서 사라진 모델은 빠진다.
-export function activeModelIds(form: JobForm, models: LlmModel[]): number[] {
+function activeModelIds(form: JobForm, models: LlmModel[]): number[] {
   return form.modelIds.filter((id) => models.some((model) => model.id === id))
 }
 
@@ -389,7 +388,7 @@ export function withAlpha(hex: string, alpha: number): string {
 // 사실이 아닌 이유를 적지 않도록 판단은 여기서만 한다.
 export type TargetState = { status: string; error: string | null }
 
-export const HALT_MARK = '연속 3번 실패'
+const HALT_MARK = '연속 3번 실패'
 
 export function missingAnswerText(running: boolean, target: { status: string; error: string | null } | undefined): string {
   if (target && target.status === 'failed' && target.error !== null && target.error.includes(HALT_MARK)) {

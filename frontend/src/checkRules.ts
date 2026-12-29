@@ -4,7 +4,7 @@
 // 지문 단계의 비밀번호 칸.
 // 장비 탭(showRun): 지문이 나온 뒤에도 칸을 계속 보인다. 입력 중에 칸이 사라지지 않게 하려고 값으로 정하지 않는다.
 // 맵(showRun 거짓): 위 접속 정보 양식에 칸이 이미 있으므로 지문 단계에 칸을 또 만들지 않는다. 비어 있으면 위 칸을 쓰라고 알린다.
-export type FingerprintPasswordField = 'input' | 'hint' | 'none'
+type FingerprintPasswordField = 'input' | 'hint' | 'none'
 
 export function fingerprintPasswordField(askPassword: boolean, showRun: boolean, password: string): FingerprintPasswordField {
   if (!askPassword) {

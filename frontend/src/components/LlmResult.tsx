@@ -66,7 +66,7 @@ export function LlmResult({
         <>
           <div className="card">
           <div className="table-wrap">
-            <table className="llm-table">
+            <table>
               <thead>
                 <tr>
                   <th scope="col">모델</th>

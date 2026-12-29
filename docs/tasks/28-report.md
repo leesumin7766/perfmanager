@@ -404,3 +404,124 @@ Chrome에서 직접 눌러 확인했다. 초점 이동과 복귀, Esc, 메뉴, �
 10. 이름표 줄에서 "대상 n개"와 "시간 지정"을 뺐다. "남은 시간"은 시간을 지정했을 때만, "직접 종료"는 장비만 재는 측정에만 보인다.
 
 도움말로 더 옮길 문장: 엑셀은 긴 측정에서 1분 넘게 걸릴 수 있다. 결과의 "전체" 줄은 개별 요청 전체이고 묶음은 넣지 않는다. 증감률은 기준이 0이면 -다. 한쪽에만 있는 요청은 그쪽이 -다.
+
+## 파트 E
+
+도움말과 정리. 화면, 서버, API, 버전은 바꾸지 않았다. 커밋하지 않았다. `frontend/dist`에는 빌드하지 않았고, 이번 파트에서는 빌드도 하지 않았다.
+
+### 바꾼 파일
+
+- `frontend/src/help/topics.ts`: 머리말과 주제(`TOPICS`)를 새로 썼다. `TERMS`는 그대로 둔다. `start`와 `flow`는 짧게 다시 썼다. 순서는 프로젝트 만들기 → 장비 추가 → 새 측정(장비 고르기, 장비가 없으면 이 PC 넣기) → 측정 시작 → 결과 보기다. `flow`에는 주소를 적었고, 측정 화면의 `?view=graphs` 주소를 더했다. 장비 맵은 `map`, 장비 목록은 새 주제 `devices`로 나눴다. 옛 이름을 고쳤다: 맵 → 장비 맵, 시작 → 측정 시작, 내 PC → 이 PC, 목록으로 보기 → 목록, 주소만 넣기 → 주소, 쉬는 시간(초) → 쉬는 시간(초).
+- `frontend/src/help/screens.ts`: `SCREEN_NAME`의 map은 "장비 맵", devices는 "장비 목록"으로 바꿨다. `SCREEN_TOPIC`의 devices는 `ssh`에서 새 주제 `devices`로 바꿨다.
+- `frontend/src/help/content.test.ts`: 규칙 1을 엄하게 바꿨다. 주석을 뺀 소스에서, 따옴표 안이나 JSX 글 사이에 이름이 있어야 통과한다. 식별자나 주석 속 글자는 세지 않는다. 헬퍼 테스트 3개를 더했다. 처음 보이는 주제 기대값에서 devices는 `devices`다.
+- `frontend/src/uiText.test.ts` (새 파일): 화면 소스(help 폴더와 테스트 파일 제외)를 검사한다.
+  - `className`에 `note` 토큰이 없다.
+  - `window.confirm`, `window.alert`, `alert(`, `confirm(`, `prompt(` 호출이 없다.
+  - 모든 `<Tip>`의 글이 60자 이하다. 여러 줄 글, `{' '}` 조각, 따옴표 식 자식을 합쳐서 센다. 변수 자식은 정적으로 잴 수 없으므로 실패로 본다.
+  - `tip="…"` 또는 `tip={'…'}` 속성의 글도 60자 이하다. `{tip}`처럼 이름만 있는 자식은 넘기는 값이므로 이 속성 검사로 잰다.
+- `build/files/사용 방법.txt`: 1-1(처음 쓰기), 1-2(엑셀 방식), 10, 11, 12의 화면 설명을 새 화면에 맞췄다. 버전 문구는 바꾸지 않았다.
+- `README.md`: 설치 2단계, 할 수 있는 일의 장비, 측정, 결과, 비교, 엑셀, 부하 항목을 새 화면 이름에 맞췄다.
+- `frontend/src/startForm.ts`: 정리 중에 `ADVANCED_FIELDS`의 `export`를 뗐는데, 검수 담당이 이 파일을 고치고 있다는 메시지를 받은 뒤 `export`를 되돌렸다. 이 파일에 대한 순변경은 없다.
+- 정리 대상 파일(`api.ts`, `llm.ts`, `load.ts`, `map.ts`, `series.ts`, `components/*`, `index.css` 등)은 아래 목록대로 고쳤다. `StartSheet.tsx`, `MapView.tsx`, `DeviceSheet.tsx`, `ProjectPage.tsx`는 건드리지 않았다.
+
+### 옮긴 설명 문장 → 도움말 주제 (한 번씩만 적었다)
+
+| 화면에서 뺀 문장(파트) | 도움말 주제 |
+|---|---|
+| LLM: 모델 없음 안내, LLM 모델 탭에서 먼저 등록 (B) | `llm` |
+| LLM: 키 필요, 저장하지 않음 (B) | `llm` |
+| LLM: 요청 수 = 모델 × 질문 × 반복 (B) | `llm` |
+| LLM: 외부 서버로 보내는 질문 (B) | `llm` (`data`에도 있던 같은 문장은 그대로 둠) |
+| LLM: 답변 카드, 질문 넘기기 (D) | `llm` |
+| LLM: 첫 요청의 모델 불러오기 (C) | `llm` (용어 `모델 불러오기`와 겹칠 수 있음, 아래 참고) |
+| 부하: 도구 고르기와 경로 기억 (B) | `load` (도구 설명) |
+| 부하: k6는 k6.exe를 직접 실행, 확장자 (B) | `load` |
+| 부하: JMeter 폴더, Java 순서 (B) | `load` |
+| 부하: 경로의 큰따옴표와 공백 자동 제거, 직접 입력 (B) | `load` |
+| 부하: 주소 모드의 접속자와 쉬는 시간, 이미지와 CSS, 사설 인증서, 주소 저장 (B) | `load` |
+| 부하: 가리기를 끄면 요청 이름이 보임, result.csv는 가려지지 않음 (B) | `load` |
+| 부하: 확인란 "부하를 줘도 되는 대상입니다" (B) | `load` |
+| 부하: 진행 중 값이 약 3초 늦음, 그래프는 끝나면 보임 (D) | `load` |
+| 부하: 기준 미달은 측정 실패가 아님 (D) | `load` |
+| 부하: 통계는 초마다 구한 값, 95백분위는 요청 표 (D) | `load` |
+| 부하: 옛 결과와 실패 코드 (C, D) | `load` |
+| 부하 도구 내려받기: 데이터 폴더에만 두고 권한과 PC 설정은 바꾸지 않음, 설치한 도구 경로 (B) | `load` |
+| 장비와 함께 고르면 CPU와 메모리를 겹쳐 봄, 이 PC에서 부하를 만들면 이 PC 값에 도구 자원이 들어감 (B) | `measure` |
+| 측정 간격 1초, 고급 설정에서 바꿈 (B) | `measure` |
+| 측정 시간: 작업이 끝나면 측정도 끝남, 지정하면 그때 중단 (B) | `measure` |
+| 비밀번호를 비우면 그 장비는 건너뜀 (B) | `ssh` |
+| 비밀번호는 측정 시작 때만 쓰고 바로 지움 (B) | `ssh` |
+| 장비 설정 칸 안내 (SSH 서버는 직접 켬, 명령 복사, 비밀번호는 확인할 때만) (C) | `ssh` |
+| 측정 끝낼 때 실패 안내(가져오지 못한 Linux 값은 저장되지 않음), 최대 5분 (C, D) | `measure` |
+| Linux 값은 측정이 끝나야 나옴 (D) | `results` |
+| 요청 결과가 없는 경우 (D) | `results` |
+| 그래프 확대와 "전체 보기", 측정 시각이 없으면 그래프를 그리지 않음 (D) | `results` |
+| 자체 사용량은 perfmanager 프로세스만 셈, typeperf는 포함하지 않음 (D) | `results` |
+| 메모리 기준을 Windows와 Linux끼리 견줄 때 주의 (D) | `results`가 `compare`로 연결 |
+| 맵: 선 모양과 색의 뜻, 연결 요약 한 줄 삭제 (C) | `map` (상태 표시) |
+| 맵: 장비 칸 안내 "여기에서 설정합니다" (C) | `devices` (설정 칸이 옆에 열림) |
+| 맵 안 PC 칸: 측정에서 빼도 등록은 남음 (C) | `devices` |
+| 측정 목록: 끝난 측정 두 개와 기준 (B) | `compare` (이미 있던 문장과 합침) |
+| 측정 목록: 측정이 없을 때 새 측정으로 시작 (B) | `measure` |
+| 비교 확인란의 이유는 마우스를 올리면 보임 (B) | `compare` |
+| 비교: 같은 이름의 요청과 한쪽에만 있는 요청은 -, 차이는 비교 − 기준, 증감률 기준이 0이면 - (D) | `compare` |
+| 비교: 장비가 없는 두 측정은 통계 비교 없음, 값 없음 표시 (D) | `compare` |
+| 엑셀: 1분 넘게 걸릴 수 있음 (D) | `excel` (이미 있던 문장과 같음) |
+
+### 바꾼 이름 (화면 소스에 있는 이름으로 맞춤)
+
+`[[…]]` 이름은 모두 화면 소스의 글자와 같다. 검사가 통과했다. 소스에 없어서 검사가 떨어졌던 이름은 `이 PC 넣기` 하나였다. 검수 담당이 `StartSheet.tsx`에 추가한 뒤 검사가 통과했다. 검사를 느슨하게 하지 않았다.
+
+### 지운 코드 (정리)
+
+- 쓰는 곳이 없던 선언을 지웠다: `format.ts`의 `formatTime`, `runRequest.ts`의 `EMPTY_PASSWORD_NOTE`, `llm.ts`의 `ComparisonCell`, `map.ts`의 `STATUS_MARK`, `passwordDeviceCount`, `clampPlace`, `components/useDeviceCheck.ts`의 `DeviceCheck` 타입.
+- 화면 밖에서 쓰지 않아 `export`만 뗀 것: `api.ts`의 `DeviceCreate`, `CheckBody`, `JobInfo`, `LlmModelCreate`, `SamplePoint`, `SampleList`; `checkRules.ts`의 `FingerprintPasswordField`; `components/common.tsx`의 `Crumb`; `components/CompareGraphs.tsx`의 `BASE_STROKE`, `OTHER_STROKE`; `components/toastStore.ts`의 `ToastItem`; `components/ui.tsx`의 `MenuItem`; `deviceRules.ts`의 `AddKind`, `DeviceProblem`, `AfterSave`, `ModelStatus`; `help/text.ts`의 `SearchHit`, `snippetOf`; `llm.ts`의 `Direction`, `AnswerGroup`, `Progress`, `RequestSpan`, `activeModelIds`, `HALT_MARK`; `load.ts`의 `LoadTool`, `LoadVariable`, `LoadPaths`, `SimpleForm`, `MAX_LOAD_VARIABLES`, `MAX_LOAD_VALUE_CHARS`, `NAME_PAGE`, `simpleProblem`, `simpleBody`, `LoadPrefs`, `LOAD_COMPARE_FIELDS`; `map.ts`의 `DRAG_THRESHOLD_PX`, `clamp01`, `hasBusyCount`; `refresh.ts`의 `CONNECTION_FIELDS`; `resultRules.ts`의 `RUN_VIEWS`; `runListRules.ts`의 `SortDir`; `runRequest.ts`의 `RunBuild`; `series.ts`의 `Line`, `GraphLine`, `CompareSummary`, `COMPARE_STATS`; `stopState.ts`의 `StopView`.
+- 테스트에서만 쓰는 export는 남겼다: `detailMessage`, `fileNameFrom`, `fingerprintPasswordField`, `METRIC_LABELS`, `TAB_SCREEN`, `ROUTE_SCREEN`, `uiNames`, `linkTargets`, `topicTexts`, `termTexts`, `normalize`, `variableProblem`, `codeLabel`, `wantsAutoCheck`, `wantsCheck` 등.
+- CSS: 쓰는 곳이 없던 클래스 `card-head`(두 규칙), `menu-anchor`, `kpi-group`, `td.group-cell`, `map-node.unmeasured`를 지웠다. `code, .mono`는 `code`로, `.group > legend, .group-title`는 `.group > legend`로 바꿨다. 동적으로 만드는 이름(`status-*`, `kind-*`, `tone-*`, `kind-icon`, `badge`/`alert`의 tone)은 건드리지 않았다.
+- `components/LlmResult.tsx`: `llm-table` 클래스를 뺐다. `index.css`에 이 클래스의 규칙이 없었으므로 표 모양은 기본 그대로다.
+
+### 테스트 결과
+
+- `npx tsc -b --noEmit`: 종료 코드 0.
+- `npm run lint`: 종료 코드 0.
+- `npx vitest run --config vitest.config.mjs`: 22개 파일, 738개 통과.
+
+### 확인하지 못한 것
+
+- 브라우저 확인은 하지 않았다. 도움말의 다음 내용은 소스를 읽고 옮긴 것이므로 검수가 화면에서 확인해야 한다: 트레이의 "종료", Delete 키로 장비 지우기, 맵을 열면 키 파일 장비를 자동 확인, 측정 이름이 시각으로 채워짐, 측정 간격 기본 1초, 장비 추가 메뉴에서 이 PC가 이미 있으면 빠짐, 비교 화면의 노란 알림 조건.
+- `llm` 주제의 "첫 요청에는 모델을 불러오는 시간이 들어갈 수 있습니다"와 용어 `모델 불러오기`의 설명이 겹칠 수 있다. 용어 쪽은 바꾸지 않았다. 확인 후 한쪽만 남기면 된다.
+- `build/files/사용 방법.txt`와 `README.md`의 "1-1 처음 쓰기" 순서는 화면 흐름을 따라 썼다. 실제 화면과 맞는지 검수가 확인해야 한다.
+- 정리 후 `npm run build`는 돌리지 않았다. 임시 폴더 빌드도 이번에는 하지 않았다.
+- `backend/tests/test_map_server.py::test_all_unconnected_with_a_job_continues`의 기대값 문제는 이번 파트와 무관하여 그대로 둔다(앞선 보고와 같다).
+
+### 파트 E 검수(검수 담당)
+
+자동 검사(UI 테스트 740개, lint, tsc, 빌드)와 Chrome 확인을 통과했다. 도움말은 일곱 화면에서 그 화면의 주제가 먼저 나오고, 375px에서 넘치지 않는다.
+
+검수 담당이 고친 것:
+
+1. 처음 쓰는 사람의 순서를 직접 따라가 보고 고쳤다. 장비가 없으면 새 측정 칸에 "이 PC 넣기"가 나오고, 한 번에 등록하고 고른다. 첫 측정까지 헛누름 한 번을 포함해 여섯 번 누른다.
+2. 장비 탭의 단추와 칸 제목을 "새 측정"으로 바꿨다. 칸 맨 아래의 "측정 시작"과 이름이 겹치지 않는다.
+3. 도움말의 틀린 문장을 고쳤다: 처음 시작하기의 순서, 장비 탭의 단추 이름, 비교의 노란 알림 조건, 엑셀 저장 방식의 위치, 부하 그래프가 나오는 때, 대상 탭 이름.
+4. `README.md`와 `사용 방법.txt`: 서버가 없어도 이 PC만으로 시작할 수 있게 순서를 바꿨다.
+5. 요청 표와 묶음 표의 정렬 단추, 이름이 같은 측정의 비교 확인란에 서로 다른 이름을 붙였다(브라우저 LLM이 구분할 수 있게).
+
+회귀 결과:
+
+- 서버 테스트 646개: 645개가 첫 실행에서 통과했다. 나머지 1개(`test_server_that_fails_after_start_is_reported_and_exits_1`)는 시험용 포트가 다른 프로그램과 겹쳐 한 번 실패했고, 따로 5번 돌려 모두 통과했다.
+- 실제 서버와 시험용 리눅스로 확인한 것: 장비 등록과 맵, 지문 확인, 틀린 비밀번호, SSH 키, 장비 측정, 가짜 k6, JMeter(원본 파일과 개수 비교), LLM(시험용 서버), 시작 전 연결 확인, 비교, 엑셀, 강제 종료 뒤 복구, 비밀번호와 가린 변수가 응답과 데이터 폴더에 없는 것, Origin과 Host 검사.
+- Chrome으로 확인한 것: 네 종류의 측정 시작 칸, 맵과 목록, 실시간 화면, 결과와 비교의 모든 탭, 375px 넘침 없음, 이름 없는 단추 없음, 콘솔 오류 없음.
+
+화면 글자 수(시험 자료 기준, 앞은 옛 화면):
+
+| 화면 | 옛 화면 | 새 화면 |
+|---|---|---|
+| 측정 시작, 장비만 | 755 | 180 |
+| 측정 시작, LLM 응답 비교 | 1005 | 292 |
+| 측정 시작, k6 | 1554 | 335 |
+| 측정 시작, JMeter | 1583 | 313 |
+| 장비 맵 | 221 | 77 |
+| 장비 측정 결과(처음 탭) | 1237 | 300 |
+| 부하 결과(처음 탭) | 1637 | 886 |
+
+확인하지 못한 것: 진짜 k6(가짜 k6로만 확인), 화면에서 외부 LLM 동의 확인란을 켜고 실제 외부 서버로 보내기.

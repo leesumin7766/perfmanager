@@ -1,7 +1,7 @@
 // 측정 시작 옆 칸(28단계 파트 B). 맵과 측정 탭이 같은 것을 연다. 예전의 RunStartForm과 MapStart를 합쳤다.
 // 동작은 그대로다: 연결 못 한 장비 안내(24단계), 지문 수락은 누를 때만, 수락해도 시작하지 않음,
 // 비밀번호와 키와 변수 값은 시작에 성공하면 지우고 실패하면 남긴다. 칸을 고치면 안내를 지운다.
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type LoadTools, type RunCreate } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import { buildJobBody, pruneForm, validateJobForm, plannedRequests, type JobForm } from '../llm'
@@ -79,6 +79,7 @@ export function StartSheet({
   models,
   chosenIds,
   onChosenChange,
+  onDevicesChanged,
   statuses,
   open,
   openedAt,
@@ -90,6 +91,7 @@ export function StartSheet({
   models: LlmModel[]
   chosenIds: number[]
   onChosenChange: (ids: number[]) => void
+  onDevicesChanged: () => void // 여기서 이 PC를 넣은 뒤 장비를 다시 읽게 한다
   statuses: Partial<Record<number, MapStatus>> // 맵이 알려 준 연결 상태(점과 글자)
   open: boolean
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
@@ -177,10 +179,29 @@ export function StartSheet({
         tool ??
         box?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
         box?.querySelector<HTMLElement>('input, textarea, select') ??
-        box?.querySelector<HTMLElement>('button')
+        box?.querySelector<HTMLElement>('button:not(.tip > button)') // 설명 아이콘에 두면 풍선이 칸을 가린다
       target?.focus()
     }, 0)
   }
+
+  // 이 PC를 등록한다. 새 장비는 고른 것이 기본이라 바로 측정에 들어간다. 단추가 사라지므로 초점은 이 PC 줄로 옮긴다.
+  const addedRef = useRef(false)
+  async function addThisPc() {
+    try {
+      await api.createDevice(projectId, { name: '이 PC', kind: 'windows' })
+      addedRef.current = true
+      setFieldErrors({})
+      onDevicesChanged()
+    } catch (caught) {
+      setTopError(messageOf(caught))
+    }
+  }
+  useEffect(() => {
+    if (addedRef.current && devices.some((device) => device.kind === 'windows')) {
+      addedRef.current = false
+      document.querySelector<HTMLElement>('#start-form [data-field="devices"] input')?.focus()
+    }
+  }, [devices])
 
   // 오류 문장을 칸에 잇는다. 칸을 정할 수 없으면 위쪽 알림에 둔다.
   function fail(message: string) {
@@ -269,7 +290,7 @@ export function StartSheet({
     <>
       {open && (
         <Sheet
-          title="측정 시작"
+          title="새 측정"
           onClose={onClose}
           wide
           helpTopic="measure"
@@ -357,6 +378,9 @@ export function StartSheet({
                   <div className="device-line">
                     <span className="muted">장비가 없습니다</span>
                     <span className="spacer" />
+                    <button type="button" onClick={() => void addThisPc()}>
+                      <Icon name="plus" />이 PC 넣기
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -412,6 +436,13 @@ export function StartSheet({
                       </div>
                     )
                   })}
+                  {!devices.some((device) => device.kind === 'windows') && (
+                    <div className="device-line">
+                      <button type="button" onClick={() => void addThisPc()}>
+                        <Icon name="plus" />이 PC 넣기
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               {fieldErrors.devices !== undefined && <p className="field-error" role="alert">{fieldErrors.devices}</p>}

@@ -22,7 +22,7 @@ export function HomeLink() {
 }
 
 // 위치 표시: 프로젝트 목록 / 프로젝트 이름 / 측정 이름. 마지막 항목은 지금 화면이다.
-export type Crumb = { label: string; href?: string }
+type Crumb = { label: string; href?: string }
 
 export function Crumbs({ items }: { items: Crumb[] }) {
   return (

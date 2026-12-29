@@ -7,7 +7,7 @@ export type MapStatus = 'connected' | 'not_connected' | 'unchecked' | 'needs_set
 
 export const STALE_MS = 5 * 60 * 1000 // 마지막 확인이 이보다 오래되면 지금 상태처럼 보이지 않는다
 export const CHECK_PARALLEL = 4 // 키를 쓰는 장비를 동시에 확인하는 최대 수
-export const DRAG_THRESHOLD_PX = 5 // 이만큼 적게 움직이면 누른 것으로 본다
+const DRAG_THRESHOLD_PX = 5 // 이만큼 적게 움직이면 누른 것으로 본다
 export const NUDGE_PX = 10 // 화살표 키 한 번에 옮기는 거리
 export const SELF_DIAMETER = 80
 export const DEVICE_DIAMETER = 60
@@ -196,7 +196,7 @@ export function freeSpot(occupied: { x: number; y: number }[], size: { w: number
   return best
 }
 
-export function clamp01(value: number): number {
+function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
@@ -290,26 +290,10 @@ export function linkStyle(status: MapStatus): { dashed: boolean; tone: string } 
   }
 }
 
-// 표시 기호(SVG에서 그린다. 색과 함께 모양으로도 구분한다)
-export const STATUS_MARK: Record<MapStatus, string> = {
-  connected: 'check',
-  not_connected: 'cross',
-  unchecked: 'question',
-  needs_setup: 'bang',
-  checking: 'spin',
-}
-
-export function hasBusyCount(states: CheckStates): number {
+function hasBusyCount(states: CheckStates): number {
   return Object.values(states).filter((state) => state.checking).length
 }
 
-export function passwordDeviceCount(devices: Device[]): number {
-  return devices.filter((device) => usesPassword(device)).length
-}
-
-export function clampPlace(value: number | null | undefined, fallback: number): number {
-  return value === null || value === undefined ? fallback : clamp01(value)
-}
 
 // 옮긴 자리(끌기, 화살표). base는 옮기기 시작 때 저장된 자리다. 그 뒤에 저장된 자리가 바뀌었으면
 // (다른 곳에서 옮김) 옮긴 자리를 버리고 저장된 자리를 보인다.

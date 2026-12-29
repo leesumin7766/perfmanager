@@ -1,6 +1,6 @@
 // 다시 읽기(10초마다, 창에 초점이 돌아올 때)에서 쓰는 판단. 화면 코드와 분리해 시험한다.
 
-export const CONNECTION_FIELDS = ['host', 'port', 'username', 'key_path'] as const
+const CONNECTION_FIELDS = ['host', 'port', 'username', 'key_path'] as const
 
 type Connected = { id: number } & Partial<Record<(typeof CONNECTION_FIELDS)[number], unknown>>
 

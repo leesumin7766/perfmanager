@@ -35,7 +35,7 @@ export type Device = {
   map_y: number | null
 }
 
-export type DeviceCreate = {
+type DeviceCreate = {
   name: string
   kind: 'windows' | 'linux'
   host?: string
@@ -67,7 +67,7 @@ export type CheckResult = {
   clock_offset_sec?: number
 }
 
-export type CheckBody = {
+type CheckBody = {
   password?: string
   accept_host_key?: string
 }
@@ -250,7 +250,7 @@ export type RunTarget = {
 }
 
 // 측정 조회 응답의 작업 설정. API 키는 들어 있지 않다.
-export type JobInfo = {
+type JobInfo = {
   type: string
   model_ids?: number[]
   models?: { id: number; name: string; api: string; base_url: string; model: string; external: boolean }[]
@@ -356,7 +356,7 @@ export type LlmModel = {
   created_at: string
 }
 
-export type LlmModelCreate = {
+type LlmModelCreate = {
   name: string
   api: LlmApi
   base_url: string
@@ -377,9 +377,9 @@ export type LlmAnswer = {
   metrics: Record<string, number> | null
 }
 
-export type SamplePoint = { time: string; value: number }
+type SamplePoint = { time: string; value: number }
 
-export type SampleList = { target: string; metric: string; samples: SamplePoint[] }
+type SampleList = { target: string; metric: string; samples: SamplePoint[] }
 
 export type MetricSummary = { count: number; avg: number; max: number; p95: number }
 export type RunStats = {

@@ -210,6 +210,7 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
         models={models}
         chosenIds={chosenIds}
         onChosenChange={setChosenIds}
+        onDevicesChanged={reload}
         statuses={statuses}
         open={startOpen}
         openedAt={openedAt}

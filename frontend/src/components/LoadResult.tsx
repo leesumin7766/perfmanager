@@ -76,7 +76,7 @@ function StatTable({
             <tr>
               {columns.map(({ key, label }) => (
                 <th key={key} scope="col" aria-sort={ariaSort(sort, key)} className={key === 'name' ? undefined : 'num'}>
-                  <button type="button" className="sort-button" onClick={() => setSort(nextSort(sort, key))}>
+                  <button type="button" className="sort-button" aria-label={`${caption} ${label} 정렬`} onClick={() => setSort(nextSort(sort, key))}>
                     {label}
                     {sort?.key === key ? (
                       <span aria-hidden="true"> {sort.dir === 'asc' ? '▲' : '▼'}</span>

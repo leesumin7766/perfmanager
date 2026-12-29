@@ -208,7 +208,7 @@ export function ConfirmDialog({
 
 // ---- ⋯ 메뉴 ----
 
-export type MenuItem = { label: string; ariaLabel?: string; onSelect: () => void; danger?: boolean; disabled?: boolean }
+type MenuItem = { label: string; ariaLabel?: string; onSelect: () => void; danger?: boolean; disabled?: boolean }
 
 // 단추를 누르면 목록이 뜬다. 위아래 화살표, Home, End로 옮기고, Esc나 바깥을 누르면 닫는다.
 // 화면 끝에서 안으로 들어오고, 스크롤하면 닫는다(fixed 위치).

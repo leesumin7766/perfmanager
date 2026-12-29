@@ -65,7 +65,7 @@ export function termsShown(only: string[] | undefined, terms: Term[]): Term[] {
   return only === undefined ? terms : terms.filter((term) => only.includes(term.term))
 }
 
-export type SearchHit = { topic: Topic; snippet: string; term?: string } // term: 찾은 곳이 용어이면 그 용어 이름
+type SearchHit = { topic: Topic; snippet: string; term?: string } // term: 찾은 곳이 용어이면 그 용어 이름
 
 // 제목, 본문, 그 주제에 보이는 용어에서 찾는다. 빈 찾기어는 결과가 없다(목록을 그대로 보인다).
 export function searchTopics(query: string, topics: Topic[], terms: Term[]): SearchHit[] {
@@ -99,7 +99,7 @@ export function searchTopics(query: string, topics: Topic[], terms: Term[]): Sea
 }
 
 // 찾은 곳 주변의 짧은 글
-export function snippetOf(text: string, needle: string): string {
+function snippetOf(text: string, needle: string): string {
   const plain = text.replace(/\[\[|\]\]/g, '').replace(/\{\{[^|}]+\|/g, '').replace(/\}\}/g, '')
   const index = normalize(plain).indexOf(needle)
   if (index < 0 || plain.length <= 60) {

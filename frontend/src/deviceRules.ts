@@ -2,7 +2,7 @@
 import type { Device, DeviceLink } from './api'
 import type { MapStatus } from './map'
 
-export type AddKind = 'linux' | 'vm' | 'windows'
+type AddKind = 'linux' | 'vm' | 'windows'
 
 export const ADD_LABEL: Record<AddKind, string> = { linux: 'Linux 서버', vm: 'VM', windows: '이 PC' }
 
@@ -20,7 +20,7 @@ export function legendStatuses(present: MapStatus[]): MapStatus[] {
 }
 
 // 장비 칸을 저장하기 전에 볼 문제: 이름, 같은 이름, 포트, 키 경로. 없으면 null이다.
-export type DeviceProblem = { field: 'name' | 'port' | 'key'; text: string }
+type DeviceProblem = { field: 'name' | 'port' | 'key'; text: string }
 
 export function connectionProblem(input: {
   name: string
@@ -48,7 +48,7 @@ export function connectionProblem(input: {
 
 // 저장한 뒤 할 일. 주소나 사용자 이름이 없으면 설정을 더 해야 하고, 키나 비밀번호가 있으면 바로 확인하고,
 // 비밀번호를 비웠으면 저장만 한다.
-export type AfterSave = 'needs_setup' | 'check' | 'saved'
+type AfterSave = 'needs_setup' | 'check' | 'saved'
 
 export function afterSaveStep(input: { host: string | null; username: string | null; keyPath: string | null; password: string }): AfterSave {
   if (input.host === null || input.username === null) {
@@ -85,7 +85,7 @@ export function showLinkCard(links: DeviceLink[], devices: Device[]): boolean {
 }
 
 // 모델 줄의 상태: 확인 전, 연결됨, 실패. 확인 결과가 없으면 확인 전이다.
-export type ModelStatus = 'unchecked' | 'connected' | 'failed'
+type ModelStatus = 'unchecked' | 'connected' | 'failed'
 
 export function modelStatus(result: { ok: boolean } | null | undefined): ModelStatus {
   if (result === null || result === undefined) {

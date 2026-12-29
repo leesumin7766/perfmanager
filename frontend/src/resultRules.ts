@@ -4,7 +4,7 @@
 
 export type RunView = 'requests' | 'answers' | 'graphs' | 'stats' | 'targets'
 
-export const RUN_VIEWS: RunView[] = ['requests', 'answers', 'graphs', 'stats', 'targets']
+const RUN_VIEWS: RunView[] = ['requests', 'answers', 'graphs', 'stats', 'targets']
 
 export const RUN_VIEW_LABEL: Record<RunView, string> = {
   requests: '요청',

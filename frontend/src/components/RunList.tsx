@@ -204,7 +204,7 @@ export function RunList({ projectId, onNew }: { projectId: number; onNew: () => 
                       <td className="tight">
                         <input
                           type="checkbox"
-                          aria-label={`${run.name} 비교에 고르기`}
+                          aria-label={`${run.name}${runs.filter((item) => item.name === run.name).length > 1 ? `(${run.started_at ?? run.id})` : ''} 비교에 고르기`}
                           title={reason}
                           aria-description={reason}
                           disabled={!pickable}

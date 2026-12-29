@@ -17,10 +17,9 @@ export type RunFormValues = {
   seconds: string
 }
 
-export type RunBuild = { ok: true; body: RunCreate } | { ok: false; error: string }
+type RunBuild = { ok: true; body: RunCreate } | { ok: false; error: string }
 
 export const NO_DEVICE_MESSAGE = '측정할 장비를 고르세요.'
-export const EMPTY_PASSWORD_NOTE = '비우면 연결하지 않고 측정합니다.'
 
 // 고른 장비 가운데 비밀번호를 쓰는 장비의 비밀번호를 요청 형식으로 모은다. 비운 것은 보내지 않는다.
 export function passwordsToSend(chosen: Device[], passwords: Record<number, string>): Record<string, string> {

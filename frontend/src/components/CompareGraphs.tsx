@@ -8,8 +8,8 @@ import { buildGraphData, LOAD_COMPARE_GRAPH_METRICS, metricsFor, WINDOWS_METRICS
 import { loadTargetName } from '../load'
 
 // 비교 그래프는 장비마다 따로 있으므로 색은 고정이다. 기준은 실선, 비교는 점선.
-export const BASE_STROKE = '#0072B2'
-export const OTHER_STROKE = '#D55E00'
+const BASE_STROKE = '#0072B2'
+const OTHER_STROKE = '#D55E00'
 const OTHER_DASH = [6, 4]
 
 export type CompareSideData = { run: RunInfo; stats: RunStats }

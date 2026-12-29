@@ -86,5 +86,3 @@ export function useDeviceCheck(device: Device, onChecked: () => void, onFailed?:
 
   return { password, setPassword, busy, result, error, fingerprint, changed, run }
 }
-
-export type DeviceCheck = ReturnType<typeof useDeviceCheck>
