@@ -1,9 +1,26 @@
-// 맵의 "목록으로 보기". 같은 상태와 같은 함수를 쓰고, 끌기나 우클릭 없이 모든 일을 할 수 있게 표로 보인다.
-// 삭제는 맵과 같이 화면 안에서 한 번 묻는다. 선도 목록에서 잇고 지운다.
-
+// 장비 목록 보기(28단계 파트 C). 맵과 같은 상태와 같은 함수를 쓴다. 확인란으로 측정에 넣고, ⋯로 설정, 연결 확인, 삭제를 한다.
+// 삭제는 확인 대화 상자로 묻는다(MapView가 연다). 선은 표 아래 작은 카드에 둔다.
 import { useState } from 'react'
 import type { Device, DeviceLink } from '../api'
-import { KIND_LABEL, mapKindOf, needsSetup, STATUS_LABEL, statusOf, type CheckStates } from '../map'
+import { checkedText, hostText, KIND_LABEL, mapKindOf, STATUS_LABEL, statusOf, type CheckStates, type MapStatus } from '../map'
+import { linkRows, showLinkCard } from '../deviceRules'
+import { Icon, Menu, StateDot } from './ui'
+
+function toneOf(status: MapStatus): 'ok' | 'bad' | 'warn' | 'busy' | undefined {
+  if (status === 'connected') {
+    return 'ok'
+  }
+  if (status === 'not_connected') {
+    return 'bad'
+  }
+  if (status === 'needs_setup') {
+    return 'warn'
+  }
+  if (status === 'checking') {
+    return 'busy'
+  }
+  return undefined
+}
 
 export function MapList({
   devices,
@@ -15,9 +32,10 @@ export function MapList({
   windowsDevice,
   onWindowsMeasured,
   onSettings,
-  onDelete,
+  onCheck,
+  onAskDelete,
   onRemoveLink,
-  onSaveLink,
+  onAddLink,
 }: {
   devices: Device[]
   links: DeviceLink[]
@@ -26,170 +44,190 @@ export function MapList({
   chosenIds: number[]
   onChosenChange: (ids: number[]) => void
   windowsDevice: Device | null
-  onWindowsMeasured: (on: boolean) => void
-  onSettings: (id: number) => void
-  onDelete: (device: Device) => void
+  onWindowsMeasured: (on: boolean) => void // 이 PC를 측정에 넣거나 뺀다(등록되어 있지 않으면 켤 때 등록한다)
+  onSettings: (device: Device | null) => void // null은 아직 등록하지 않은 이 PC
+  onCheck: (device: Device) => void
+  onAskDelete: (device: Device) => void
   onRemoveLink: (id: number) => void
-  onSaveLink: (a: number, b: number) => void
+  onAddLink: (a: number, b: number) => void
 }) {
-  const [askId, setAskId] = useState<number | null>(null)
-  const [first, setFirst] = useState('')
-  const [second, setSecond] = useState('')
-  const byId = new Map(devices.map((device) => [device.id, device]))
-  const linkable = devices.filter((device) => device.kind === 'linux')
-
-  function toggle(id: number, on: boolean) {
-    onChosenChange(on ? [...chosenIds, id] : chosenIds.filter((item) => item !== id))
-  }
+  const lines = devices.filter((device) => device.kind !== 'windows')
+  const measuredOn = (id: number) => chosenIds.includes(id)
+  const toggle = (id: number, on: boolean) =>
+    onChosenChange(on ? [...chosenIds.filter((value) => value !== id), id] : chosenIds.filter((value) => value !== id))
 
   return (
-    <section className="map-list section-gap" aria-label="장비 목록">
-      {devices.length === 0 ? (
-        <p>장비가 없습니다. 맵에서 장비를 추가하세요.</p>
-      ) : (
+    <div className="stack">
+      <div className="card">
         <div className="table-wrap">
-        <table>
-          <caption>장비 목록</caption>
-          <thead>
-            <tr>
-              <th scope="col">이름</th>
-              <th scope="col">종류</th>
-              <th scope="col">주소</th>
-              <th scope="col">상태</th>
-              <th scope="col">이유</th>
-              <th scope="col">측정</th>
-              <th scope="col">설정</th>
-              <th scope="col">삭제</th>
-            </tr>
-          </thead>
-          <tbody>
-            {windowsDevice === null && (
+          <table>
+            <thead>
               <tr>
-                <td>이 PC</td>
-                <td>Windows</td>
-                <td>이 PC</td>
-                <td>-</td>
-                <td>아직 등록되지 않았습니다. 켜면 등록됩니다.</td>
-                <td>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={false}
-                      aria-label="이 PC 측정에 넣기"
-                      onChange={(event) => onWindowsMeasured(event.target.checked)}
-                    />{' '}
-                    측정하지 않음
-                  </label>
+                <th scope="col" className="tight">
+                  <span className="sr-only">측정에 넣기</span>
+                </th>
+                <th scope="col">이름</th>
+                <th scope="col">주소</th>
+                <th scope="col">상태</th>
+                <th scope="col">마지막 확인</th>
+                <th scope="col" className="tight">
+                  <span className="sr-only">작업</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="tight">
+                  <input
+                    type="checkbox"
+                    aria-label="이 PC 측정에 넣기"
+                    checked={windowsDevice !== null && measuredOn(windowsDevice.id)}
+                    onChange={(event) => {
+                      if (windowsDevice) {
+                        toggle(windowsDevice.id, event.target.checked)
+                      } else {
+                        onWindowsMeasured(event.target.checked)
+                      }
+                    }}
+                  />
+                </td>
+                <td className="long">
+                  <span className="cell-main">
+                    <span className="kind-icon windows">
+                      <Icon name="pc" />
+                    </span>{' '}
+                    <button type="button" className="link" aria-label={`${windowsDevice?.name ?? '이 PC'} 설정`} onClick={() => onSettings(windowsDevice)}>
+                      {windowsDevice?.name ?? '이 PC'}
+                    </button>
+                  </span>
+                  <span className="cell-sub">{KIND_LABEL.windows}</span>
                 </td>
                 <td>-</td>
+                <td>
+                  <StateDot tone="ok">{STATUS_LABEL.connected}</StateDot>
+                </td>
                 <td>-</td>
+                <td className="tight">
+                  {windowsDevice !== null && (
+                    <Menu
+                      label={`${windowsDevice.name} 작업`}
+                      trigger={<Icon name="more" />}
+                      items={[
+                        { label: '설정', onSelect: () => onSettings(windowsDevice) },
+                        { label: '삭제', ariaLabel: `${windowsDevice.name} 삭제`, danger: true, onSelect: () => onAskDelete(windowsDevice) },
+                      ]}
+                    />
+                  )}
+                </td>
               </tr>
-            )}
-            {devices.map((device) => {
-              const status = statusOf(device, states[device.id], now)
-              const reason = states[device.id]?.outcome?.reason ?? (needsSetup(device) ? '접속 정보를 넣으세요' : '')
-              const address =
-                device.kind === 'windows' ? '이 PC' : device.host ? `${device.host}${device.port ? `:${device.port}` : ''}` : '-'
-              const measured = chosenIds.includes(device.id)
-              return (
-                <tr key={device.id}>
-                  <td>{device.name}</td>
-                  <td>{KIND_LABEL[mapKindOf(device)]}</td>
-                  <td>{address}</td>
-                  <td>{STATUS_LABEL[status]}</td>
-                  <td>{reason || '-'}</td>
-                  <td>
-                    <label>
+              {lines.map((device) => {
+                const kind = mapKindOf(device)
+                const status = statusOf(device, states[device.id], now)
+                const reason = status === 'not_connected' ? states[device.id]?.outcome?.reason : undefined
+                return (
+                  <tr key={device.id}>
+                    <td className="tight">
                       <input
                         type="checkbox"
-                        checked={measured}
                         aria-label={`${device.name} 측정에 넣기`}
+                        checked={measuredOn(device.id)}
                         onChange={(event) => toggle(device.id, event.target.checked)}
-                      />{' '}
-                      {measured ? '측정함' : '측정하지 않음'}
-                    </label>
-                  </td>
-                  <td>
-                    <button type="button" aria-label={`${device.name} 설정`} onClick={() => onSettings(device.id)}>
-                      설정
-                    </button>
-                  </td>
-                  <td>
-                    {askId === device.id ? (
-                      <span>
-                        <button type="button" aria-label={`${device.name} 삭제 확인`} onClick={() => onDelete(device)}>
-                          삭제 확인
-                        </button>{' '}
-                        <button type="button" aria-label={`${device.name} 삭제 취소`} onClick={() => setAskId(null)}>
-                          취소
+                      />
+                    </td>
+                    <td className="long">
+                      <span className="cell-main">
+                        <span className={`kind-icon ${kind}`}>
+                          <Icon name={kind === 'vm' ? 'vm' : 'server'} />
+                        </span>{' '}
+                        <button type="button" className="link" aria-label={`${device.name} 설정`} onClick={() => onSettings(device)}>
+                          {device.name}
                         </button>
                       </span>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={`${device.name} 삭제`}
-                        onClick={() => (needsSetup(device) ? onDelete(device) : setAskId(device.id))}
-                      >
-                        삭제
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+                      <span className="cell-sub">{KIND_LABEL[kind]}</span>
+                    </td>
+                    <td className="long">{hostText(device)}</td>
+                    <td>
+                      <StateDot tone={toneOf(status)}>{STATUS_LABEL[status]}</StateDot>
+                      {reason !== undefined && <span className="cell-sub">{reason}</span>}
+                    </td>
+                    <td className="nowrap">{checkedText(states[device.id])}</td>
+                    <td className="tight">
+                      <Menu
+                        label={`${device.name} 작업`}
+                        trigger={<Icon name="more" />}
+                        items={[
+                          { label: '설정', onSelect: () => onSettings(device) },
+                          { label: '연결 확인', ariaLabel: `${device.name} 연결 확인`, onSelect: () => onCheck(device) },
+                          { label: '삭제', ariaLabel: `${device.name} 삭제`, danger: true, onSelect: () => onAskDelete(device) },
+                        ]}
+                      />
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showLinkCard(links, devices) && (
+        <div className="card card-pad">
+          <h2>이은 선</h2>
+          {linkRows(links, devices).length > 0 && (
+            <ul className="link-rows">
+              {linkRows(links, devices).map((row) => (
+                <li key={row.id} className="row">
+                  <span>
+                    {row.a} — {row.b}
+                  </span>
+                  <button type="button" aria-label={`${row.a}과 ${row.b} 사이 선 삭제`} onClick={() => onRemoveLink(row.id)}>
+                    선 삭제
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {lines.length >= 2 && <LinkForm lines={lines} links={links} onAddLink={onAddLink} />}
         </div>
       )}
+    </div>
+  )
+}
 
-      <h2>선</h2>
-      {links.length === 0 ? (
-        <p>이어진 선이 없습니다.</p>
-      ) : (
-        <ul>
-          {links.map((link) => {
-            const a = byId.get(link.a_id)?.name ?? '?'
-            const b = byId.get(link.b_id)?.name ?? '?'
-            return (
-              <li key={link.id}>
-                {a} – {b} <button type="button" aria-label={`${a}와 ${b} 선 삭제`} onClick={() => onRemoveLink(link.id)}>선 삭제</button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      <div className="form-row">
-        <label htmlFor="link-first">첫 장비</label>
-        <select id="link-first" value={first} onChange={(event) => setFirst(event.target.value)}>
-          <option value="">고르세요</option>
-          {linkable.map((device) => (
-            <option key={device.id} value={device.id}>
-              {device.name}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="link-second">둘째 장비</label>
-        <select id="link-second" value={second} onChange={(event) => setSecond(event.target.value)}>
-          <option value="">고르세요</option>
-          {linkable.map((device) => (
-            <option key={device.id} value={device.id}>
-              {device.name}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          disabled={first === '' || second === '' || first === second}
-          onClick={() => {
-            onSaveLink(Number(first), Number(second))
-            setFirst('') // 이은 뒤에는 고른 값을 비운다
-            setSecond('')
-          }}
-        aria-label="고른 두 장비 선 잇기"
-        >
-          선 잇기
-        </button>
-      </div>
-    </section>
+// 목록에서 선 잇기: 두 장비를 고르고 누른다(맵을 끌기 어려운 키보드와 브라우저 LLM도 쓸 수 있게).
+function LinkForm({ lines, links, onAddLink }: { lines: Device[]; links: DeviceLink[]; onAddLink: (a: number, b: number) => void }) {
+  const [first, setFirst] = useState('')
+  const [second, setSecond] = useState('')
+  const a = Number(first)
+  const b = Number(second)
+  const linked = links.some((link) => (link.a_id === a && link.b_id === b) || (link.a_id === b && link.b_id === a))
+  const pick = (label: string, value: string, onPick: (next: string) => void, other: string) => (
+    <select aria-label={label} value={value} onChange={(event) => onPick(event.target.value)}>
+      <option value="">장비 고르기</option>
+      {lines
+        .filter((device) => String(device.id) !== other)
+        .map((device) => (
+          <option key={device.id} value={device.id}>
+            {device.name}
+          </option>
+        ))}
+    </select>
+  )
+  return (
+    <div className="row link-form">
+      {pick('이을 첫 장비', first, setFirst, second)}
+      {pick('이을 두 번째 장비', second, setSecond, first)}
+      <button
+        type="button"
+        disabled={first === '' || second === '' || linked}
+        onClick={() => {
+          onAddLink(a, b)
+          setFirst('')
+          setSecond('')
+        }}
+      >
+        {linked ? '이미 이어짐' : '선 잇기'}
+      </button>
+    </div>
   )
 }

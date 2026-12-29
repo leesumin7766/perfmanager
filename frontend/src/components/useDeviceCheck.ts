@@ -71,7 +71,7 @@ export function useDeviceCheck(device: Device, onChecked: () => void, onFailed?:
         // 지문 문제가 아니면 지문 안내는 없앤다. 지문은 이미 저장됐을 수 있다.
         setChanged(false)
         setFingerprint(null)
-        setError(isConnectionError(caught) ? null : messageOf(caught))
+        setError(messageOf(caught)) // 끊겼을 때의 위쪽 안내는 칸에 가려지므로 여기에도 보인다
         if (!isConnectionError(caught)) {
           onFailed?.(messageOf(caught))
         }

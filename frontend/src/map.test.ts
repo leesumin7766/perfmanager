@@ -264,7 +264,7 @@ describe('옮긴 자리와 알림 (2차 검수)', () => {
   it('"모두 연결 확인" 알림: 키 장비가 없으면 확인할 장비가 없다고 쓰고, 시작했다고 하지 않는다', () => {
     expect(checkAllMessage(0, 0)).toBe('확인할 장비가 없습니다.')
     expect(checkAllMessage(0, 2)).toBe('확인할 장비가 없습니다. 비밀번호를 쓰는 장비 2대는 장비를 눌러 확인하세요.')
-    expect(checkAllMessage(3, 0)).toBe('연결 확인을 시작했습니다. 최대 4대씩 확인합니다.')
+    expect(checkAllMessage(3, 0)).toBe('연결 확인을 시작했습니다.')
     expect(checkAllMessage(3, 1)).toContain('비밀번호를 쓰는 장비 1대')
   })
 

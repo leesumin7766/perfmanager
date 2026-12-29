@@ -324,7 +324,7 @@ export function effectivePosition(pending: Pending | undefined, stored: { x: num
 
 // "모두 연결 확인"을 눌렀을 때 알림. 확인할 키 장비가 없으면 그렇게 말한다. 비밀번호 장비는 따로 알린다.
 export function checkAllMessage(keyedCount: number, passwordCount: number): string {
-  const head = keyedCount === 0 ? '확인할 장비가 없습니다.' : '연결 확인을 시작했습니다. 최대 4대씩 확인합니다.'
+  const head = keyedCount === 0 ? '확인할 장비가 없습니다.' : '연결 확인을 시작했습니다.'
   const passwordText = passwordCount > 0 ? `비밀번호를 쓰는 장비 ${passwordCount}대는 장비를 눌러 확인하세요.` : ''
   return [head, passwordText].filter((text) => text !== '').join(' ')
 }

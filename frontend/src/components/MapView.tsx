@@ -17,7 +17,6 @@ import {
   clampPixel,
   effectivePosition,
   prunePending,
-  visibleNotice,
   type Pending,
   clampRatioFor,
   finishCheck,
@@ -43,17 +42,20 @@ import {
 } from '../map'
 import { passwordDevices } from '../runRequest'
 import { KindIcon, StatusMark } from './MapIcons'
-import { MapDetail } from './MapDetail'
+import { DeviceSheet, SelfSheet } from './DeviceSheet'
+import { toast } from './toastStore'
+import { ADD_LABEL, addMenuKinds, legendStatuses } from '../deviceRules'
+import { Alert, ConfirmDialog, Icon, Menu, Segmented } from './ui'
 import { MapList } from './MapList'
 
 const MAP_HEIGHT = 460
+const SELF_ID = -1 // 팝업에서 가운데 이 PC를 가리키는 번호
 const TICK_MS = 30_000 // 오래된 결과를 지우려고 이 간격으로 현재 시각을 다시 본다
 const DEFAULT_WIDTH = 640
-const MENU_WIDTH = 140
-const MENU_HEIGHT = 64
+const MENU_WIDTH = 160
+const MENU_HEIGHT = 168
 
-type Notice = { text: string; error: boolean }
-type Menu = { kind: 'device'; id: number; x: number; y: number } | { kind: 'link'; id: number; x: number; y: number }
+type MapMenu = { kind: 'device'; id: number; x: number; y: number } | { kind: 'link'; id: number; x: number; y: number }
 type Size = { w: number; h: number }
 type Point = { x: number; y: number }
 
@@ -95,6 +97,8 @@ export function MapView({
   onChanged,
   active,
   resetSignal,
+  view,
+  onViewChange,
   onOpenStart,
   onStatusChange,
 }: {
@@ -106,6 +110,8 @@ export function MapView({
   onChanged: () => void
   active: boolean // 이 탭이 보이는 중인지. 숨기면 자동 확인과 비밀번호를 멈춘다.
   resetSignal?: { ids: number[]; n: number } // 접속 정보가 바뀐 장비 번호들(다시 읽기에서 온다)
+  view: 'map' | 'list' // 맵 또는 목록 보기. 탭 주소가 정한다
+  onViewChange: (view: 'map' | 'list') => void
   onOpenStart: () => void // 측정 시작 칸을 연다
   onStatusChange?: (statuses: Partial<Record<number, MapStatus>>) => void // 장비마다 연결 상태(측정 시작 칸의 점에 쓴다)
 }) {
@@ -124,20 +130,18 @@ export function MapView({
   const [dragging, setDragging] = useState<{ id: number; offX: number; offY: number; startX: number; startY: number; moved: boolean } | null>(null)
   // 끌거나 화살표로 옮긴 자리. 저장이 끝나 새 값이 와도 지우지 않는다. 저장에 실패했을 때만 지운다.
   const [pending, setPending] = useState<Record<number, Pending>>({})
-  const [menu, setMenu] = useState<Menu | null>(null)
+  const [menu, setMenu] = useState<MapMenu | null>(null)
   const [linkMode, setLinkMode] = useState(false)
-  const [listMode, setListMode] = useState(false)
   const [linkFrom, setLinkFrom] = useState<number | null>(null)
-  const [notice, setNotice] = useState<Notice | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [confirmId, setConfirmId] = useState<number | null>(null)
   const suppressClick = useRef(false)
-  const cancelRef = useRef<HTMLButtonElement>(null)
   const confirmReturnRef = useRef<HTMLElement | null>(null)
   // 저장 순서: 한 장비의 저장은 차례로 보낸다. 마지막으로 원하는 자리만 보낸다.
   const wanted = useRef<Record<number, Point>>({})
   const sending = useRef<Set<number>>(new Set())
 
-  // 내 PC(Windows)는 가운데 단추 하나로만 그린다. 목록에는 있지만 맵의 장비 아이콘으로는 그리지 않는다.
+  // 이 PC(Windows)는 가운데 단추 하나로만 그린다. 목록에는 있지만 맵의 장비 아이콘으로는 그리지 않는다.
   const windowsDevice = devices.find((device) => device.kind === 'windows') ?? null
   const mapDevices = useMemo(() => devices.filter((device) => device.kind !== 'windows'), [devices])
   const stored = useMemo(() => positionsOf(mapDevices, size), [mapDevices, size])
@@ -266,11 +270,16 @@ export function MapView({
     if (keyedCount > 0) {
       setForcedSince(Date.now())
     }
-    setNotice({ text: checkAllMessage(keyedCount, passwordCount), error: false })
+    toast(checkAllMessage(keyedCount, passwordCount))
   }
 
-  function showNotice(text: string | null, error = true) {
-    setNotice(text === null ? null : { text, error })
+  // 장비 하나의 연결 확인. 접속 정보나 비밀번호가 필요하면 입력할 수 있게 설정 칸을 연다.
+  function checkOne(device: Device) {
+    if (needsSetup(device) || usesPassword(device)) {
+      setSelected(device.id)
+      return
+    }
+    runCheck(device)
   }
 
   function closeMenu() {
@@ -285,20 +294,20 @@ export function MapView({
     try {
       const created = await api.createDevice(projectId, { name, kind: 'linux', is_vm: kind === 'vm', map_x: spot.x, map_y: spot.y })
       setSelected(created.id)
-      showNotice(null)
+      setNotice(null)
       onChanged()
     } catch (caught) {
-      showNotice(isConnectionError(caught) ? null : messageOf(caught))
+      setNotice(isConnectionError(caught) ? null : messageOf(caught))
     }
   }
 
   function closeConfirm() {
     setConfirmId(null)
-    showNotice(null)
+    setNotice(null)
     confirmReturnRef.current?.focus()
   }
 
-  // 내 PC를 측정에 넣거나 뺀다. 맵 가운데 설정과 목록이 이 함수를 같이 쓴다. 등록되어 있지 않으면 켤 때 등록한다.
+  // 이 PC를 측정에 넣거나 뺀다. 맵 가운데 설정과 목록이 이 함수를 같이 쓴다. 등록되어 있지 않으면 켤 때 등록한다.
   async function setWindowsMeasured(on: boolean) {
     if (windowsDevice) {
       onChosenChange(on ? [...chosenIds, windowsDevice.id] : chosenIds.filter((id) => id !== windowsDevice.id))
@@ -308,12 +317,12 @@ export function MapView({
       return
     }
     try {
-      const created = await api.createDevice(projectId, { name: '내 PC', kind: 'windows' })
-      showNotice(null)
+      const created = await api.createDevice(projectId, { name: '이 PC', kind: 'windows' })
+      setNotice(null)
       onChanged()
       onChosenChange([...chosenIds, created.id])
     } catch (caught) {
-      showNotice(isConnectionError(caught) ? null : messageOf(caught))
+      setNotice(isConnectionError(caught) ? null : messageOf(caught))
     }
   }
 
@@ -325,20 +334,16 @@ export function MapView({
       if (selected === device.id) {
         setSelected(null)
       }
-      showNotice(null)
+      setNotice(null)
       onChanged()
     } catch (caught) {
-      showNotice(isConnectionError(caught) ? null : messageOf(caught))
+      toast(messageOf(caught), 'bad') // 설정 칸이 열려 있어도 보이게 알림으로 띄운다
     }
   }
 
-  // 접속 정보가 없는 장비는 바로 지우고, 있으면 화면 안에서 한 번 묻는다(브라우저의 확인 창은 쓰지 않는다).
+  // 화면 안에서 한 번 묻는다(브라우저의 확인 창은 쓰지 않는다).
   function askDelete(device: Device) {
     setMenu(null)
-    if (needsSetup(device)) {
-      void deleteDevice(device)
-      return
-    }
     // 질문은 알림 글이 아니라 확인 상태에서 만든다. 닫히면 누르던 장비로 돌아간다.
     confirmReturnRef.current = returnFocusRef.current ?? (document.activeElement as HTMLElement | null)
     setConfirmId(device.id)
@@ -350,7 +355,7 @@ export function MapView({
       await api.deleteLink(id)
       onChanged()
     } catch (caught) {
-      showNotice(isConnectionError(caught) ? null : messageOf(caught))
+      setNotice(isConnectionError(caught) ? null : messageOf(caught))
     }
   }
 
@@ -359,28 +364,21 @@ export function MapView({
     setLinkFrom(null)
     try {
       await api.createLink(projectId, a, b)
-      showNotice(null)
+      setNotice(null)
       onChanged()
     } catch (caught) {
-      showNotice(isConnectionError(caught) ? null : messageOf(caught))
+      setNotice(isConnectionError(caught) ? null : messageOf(caught))
     }
   }
 
   function chooseNode(id: number) {
     if (linkMode) {
-      const device = byId.get(id)
-      if (device?.kind === 'windows') {
-        showNotice('내 PC와는 선을 이을 수 없습니다.')
-        return
-      }
       if (linkFrom === null) {
         setLinkFrom(id)
-        showNotice('두 번째 장비를 누르세요. Esc를 누르면 그만둡니다.', false)
         return
       }
       if (linkFrom === id) {
         setLinkFrom(null)
-        showNotice('첫 번째 장비를 다시 고르세요.', false)
         return
       }
       void saveLink(linkFrom, id)
@@ -414,7 +412,7 @@ export function MapView({
           delete next[id]
           return next
         })
-        showNotice(isConnectionError(caught) ? null : `위치를 저장하지 못했습니다. ${messageOf(caught)}`)
+        setNotice(isConnectionError(caught) ? null : `위치를 저장하지 못했습니다. ${messageOf(caught)}`)
         break
       }
     }
@@ -516,7 +514,7 @@ export function MapView({
 
   function openDeviceMenu(device: Device, element: HTMLElement) {
     if (device.kind === 'windows') {
-      return // 내 PC에는 메뉴가 없다
+      return // 이 PC에는 메뉴가 없다
     }
     returnFocusRef.current = element
     const rect = element.getBoundingClientRect()
@@ -552,14 +550,10 @@ export function MapView({
     return () => document.removeEventListener('pointerdown', onDown)
   }, [menu])
 
-  // Esc는 항상 듣는다: 확인 질문 → 메뉴 → 선 잇기 순서로 그만둔다.
+  // Esc는 메뉴 → 선 잇기 순서로 그만둔다. 시트와 확인 질문은 자기 Esc를 가진다.
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') {
-        return
-      }
-      if (confirmDevice) {
-        closeConfirm()
         return
       }
       if (menu) {
@@ -569,19 +563,12 @@ export function MapView({
       if (linkMode) {
         setLinkMode(false)
         setLinkFrom(null)
-        showNotice(null)
+        setNotice(null)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   })
-
-  // 삭제 질문이 열리면 초점은 "취소"에 둔다(실수로 Enter를 눌러도 지워지지 않게).
-  useEffect(() => {
-    if (confirmId !== null) {
-      cancelRef.current?.focus()
-    }
-  }, [confirmId])
 
   function onMenuKey(event: KeyboardEvent<HTMLDivElement>) {
     const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])
@@ -611,62 +598,45 @@ export function MapView({
     return lineEnds(pixelOf(a.id), pixelOf(b.id), deviceRadius, deviceRadius)
   }
 
+  const presentStatuses = mapDevices.map((device) => statusOf(device, states[device.id], now))
   const selectedDevice = typeof selected === 'number' ? byId.get(selected) ?? null : null
   const selfSelected = selected === 'self' || selectedDevice?.kind === 'windows'
   const selfMeasured = windowsDevice !== null && measuredIds.has(windowsDevice.id)
 
   return (
     <div className="map-view">
-      <div className="map-toolbar" role="toolbar" aria-label="맵 조작">
-        <button type="button" onClick={() => void addDevice('linux')}>
-          Linux 추가
-        </button>
-        <button type="button" onClick={() => void addDevice('vm')}>
-          VM 추가
-        </button>
-        <button
-          type="button"
-          aria-pressed={linkMode}
-          onClick={() => {
-            setLinkMode(!linkMode)
-            setLinkFrom(null)
-            showNotice(linkMode ? null : '두 장비를 차례로 누르세요. Esc를 누르면 그만둡니다.', false)
-          }}
-        >
-          선 잇기
-        </button>
+      <div className="toolbar" role="toolbar" aria-label="장비 조작">
+        <Segmented<'map' | 'list'>
+          label="장비 보기"
+          value={view}
+          options={[
+            { value: 'map', label: '맵' },
+            { value: 'list', label: '목록' },
+          ]}
+          onChange={onViewChange}
+        />
+        <div className="spacer" />
         <button type="button" onClick={checkAll}>
+          <Icon name="refresh" />
           모두 연결 확인
         </button>
-        <button type="button" aria-pressed={listMode} onClick={() => setListMode(!listMode)}>
-          목록으로 보기
+        <Menu
+          label="장비 추가"
+          text="장비 추가"
+          trigger={<Icon name="plus" />}
+          items={addMenuKinds(windowsDevice !== null).map((kind) => ({
+            label: ADD_LABEL[kind],
+            onSelect: () => (kind === 'windows' ? void setWindowsMeasured(true) : void addDevice(kind)),
+          }))}
+        />
+        <button type="button" className="primary" onClick={onOpenStart}>
+          측정 시작
         </button>
       </div>
 
-      {/* 알림 자리는 항상 같은 높이다. 삭제를 묻는 동안은 질문만 보인다. */}
-      {(() => {
-        const shown = visibleNotice<Notice>(
-          confirmDevice ? { text: `'${confirmDevice.name}' 장비를 삭제할까요? 지난 측정 결과는 남습니다.`, error: false } : null,
-          notice,
-        )
-        return (
-          <div className="map-notice" role={shown?.value.error ? 'alert' : 'status'}>
-            {shown?.value.text}
-            {shown?.kind === 'question' && confirmDevice && (
-              <span className="map-notice-actions">
-                <button type="button" aria-label={`${confirmDevice.name} 삭제`} onClick={() => void deleteDevice(confirmDevice)}>
-                  삭제
-                </button>
-                <button type="button" ref={cancelRef} aria-label={`${confirmDevice.name} 삭제 취소`} onClick={closeConfirm}>
-                  취소
-                </button>
-              </span>
-            )}
-          </div>
-        )
-      })()}
+      {notice !== null && <Alert tone="bad" title={notice} />}
 
-      {listMode && (
+      {view === 'list' && (
         <MapList
           devices={devices}
           links={links}
@@ -676,20 +646,18 @@ export function MapView({
           onChosenChange={onChosenChange}
           windowsDevice={windowsDevice}
           onWindowsMeasured={(on) => void setWindowsMeasured(on)}
-          onSettings={(id) => {
-            // 목록은 그대로 두고, 아래 설정 칸으로 초점을 옮긴다
-            setSelected(id)
-            window.setTimeout(() => document.getElementById('map-settings')?.focus(), 0)
-          }}
-          onDelete={(device) => void deleteDevice(device)}
+          onSettings={(device) => setSelected(device === null || device.kind === 'windows' ? 'self' : device.id)}
+          onCheck={checkOne}
+          onAskDelete={askDelete}
           onRemoveLink={(id) => void removeLink(id)}
-          onSaveLink={(a, b) => void saveLink(a, b)}
+          onAddLink={(a, b) => void saveLink(a, b)}
         />
       )}
 
+      <div className="map-frame">
       <div
         ref={boxRef}
-        hidden={listMode}
+        hidden={view !== 'map'}
         className={`map-box${linkMode ? ' link-mode' : ''}`}
         style={{ height: MAP_HEIGHT }}
         onClick={(event) => {
@@ -745,16 +713,14 @@ export function MapView({
           type="button"
           className={`map-node kind-windows self${selfSelected ? ' selected' : ''}${selfMeasured ? ' measured' : ''}`}
           style={{ width: SELF_DIAMETER, height: SELF_DIAMETER, left: center.x, top: center.y }}
-          aria-label={`내 PC${windowsDevice ? ` (${windowsDevice.name})` : ''}, 이 PC, Windows, ${selfMeasured ? '측정함' : '측정하지 않음'}`}
+          aria-label={`${windowsDevice?.name ?? '이 PC'}, Windows, ${selfMeasured ? '측정함' : '측정하지 않음'}`}
           aria-pressed={selfSelected}
-          onMouseEnter={() => setHoverId(windowsDevice?.id ?? -1)}
+          onMouseEnter={() => setHoverId(SELF_ID)}
           onMouseLeave={() => setHoverId(null)}
-          onFocus={() => setFocusId(windowsDevice?.id ?? -1)}
+          onFocus={() => setFocusId(SELF_ID)}
           onBlur={() => setFocusId(null)}
           onClick={() => {
-            if (windowsDevice) {
-              setSelected(windowsDevice.id)
-            } else {
+            if (!linkMode) {
               setSelected('self')
             }
           }}
@@ -822,21 +788,34 @@ export function MapView({
             measured={measuredIds.has(popupDevice.id)}
           />
         )}
-        {!popupDevice && (hoverId === -1 || focusId === -1) && windowsDevice && (
+        {!popupDevice && (hoverId === SELF_ID || focusId === SELF_ID) && (
           <div className="map-popup" role="tooltip" style={{ left: center.x - 110, top: center.y - selfRadius - 110 }}>
-            <strong>{windowsDevice.name}</strong>
+            <strong>{windowsDevice?.name ?? '이 PC'}</strong>
             <div>종류: Windows</div>
-            <div>주소: 이 PC</div>
             <div>{selfMeasured ? '측정함' : '측정하지 않음'}</div>
           </div>
         )}
 
         {menu && menuPlace && (
-          <div ref={menuRef} className="map-menu" role="menu" style={{ left: menuPlace.left, top: menuPlace.top }} onKeyDown={onMenuKey}>
+          <div ref={menuRef} className="menu map-menu" role="menu" style={{ left: menuPlace.left, top: menuPlace.top }} onKeyDown={onMenuKey}>
             {menu.kind === 'device' && byId.get(menu.id) && (
-              <button type="button" role="menuitem" onClick={() => askDelete(byId.get(menu.id) as Device)}>
-                삭제
-              </button>
+              <DeviceMenuItems
+                device={byId.get(menu.id) as Device}
+                measured={measuredIds.has(menu.id)}
+                onSettings={() => {
+                  setMenu(null)
+                  setSelected(menu.id)
+                }}
+                onCheck={() => {
+                  closeMenu()
+                  checkOne(byId.get(menu.id) as Device)
+                }}
+                onMeasured={(on) => {
+                  closeMenu()
+                  onChosenChange(on ? [...chosenIds, menu.id] : chosenIds.filter((id) => id !== menu.id))
+                }}
+                onDelete={() => askDelete(byId.get(menu.id) as Device)}
+              />
             )}
             {menu.kind === 'link' && (
               <button type="button" role="menuitem" onClick={() => void removeLink(menu.id)}>
@@ -847,47 +826,128 @@ export function MapView({
         )}
       </div>
 
-      {!listMode && (
+      {view === 'map' && (
         <>
-        <div className="map-legend" aria-label="범례">
-          <span className="legend-item status-connected"><StatusMark status="connected" /> 연결됨</span>
-          <span className="legend-item status-not_connected"><StatusMark status="not_connected" /> 연결 안 됨</span>
-          <span className="legend-item status-unchecked"><StatusMark status="unchecked" /> 확인 전</span>
-          <span className="legend-item status-needs_setup"><StatusMark status="needs_setup" /> 설정 필요</span>
-          <span className="legend-item status-checking"><StatusMark status="checking" /> 확인하는 중</span>
-        </div>
-        <p className="note">선: 연결됨은 초록 실선, 연결 안 됨은 빨간 점선, 확인 전이나 설정 필요는 점선입니다.</p>
+          <div className="map-tools">
+            <button
+              type="button"
+              disabled={mapDevices.length < 2}
+              aria-pressed={linkMode}
+              onClick={() => {
+                setLinkMode(!linkMode)
+                setLinkFrom(null)
+              }}
+            >
+              선 잇기
+            </button>
+          </div>
+          {linkMode && (
+            <div className="map-hint" role="status">
+              <span>{linkFrom === null ? '이을 장비 두 개를 누르세요' : '두 번째 장비를 누르세요'}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkMode(false)
+                  setLinkFrom(null)
+                }}
+              >
+                그만
+              </button>
+            </div>
+          )}
+          {mapDevices.length === 0 && (
+            <div className="map-empty">
+              <button type="button" onClick={() => void addDevice('linux')}>
+                <Icon name="plus" />
+                Linux 서버 추가
+              </button>
+            </div>
+          )}
+          <div className="map-legend" aria-label="범례">
+            {legendStatuses(presentStatuses).map((status) => (
+              <span key={status} className={`legend-item status-${status}`}>
+                <StatusMark status={status} /> {STATUS_LABEL[status]}
+              </span>
+            ))}
+          </div>
         </>
       )}
+      </div>
 
-
-      <div id="map-settings" tabIndex={-1} className="map-settings">
-        <MapDetail
-          key={String(selected)}
-          selected={selectedDevice}
-          selfSelected={selfSelected}
-          windowsDevice={windowsDevice}
-          status={selectedDevice ? statusOf(selectedDevice, states[selectedDevice.id], now) : null}
-          state={selectedDevice ? states[selectedDevice.id] : undefined}
-          measured={selectedDevice ? measuredIds.has(selectedDevice.id) : false}
+      {selfSelected && (
+        <SelfSheet
+          key={windowsDevice?.id ?? 'self'}
+          device={windowsDevice}
+          measured={selfMeasured}
+          onMeasuredChange={(on) => void setWindowsMeasured(on)}
+          onChanged={onChanged}
+          onClose={() => setSelected(null)}
+        />
+      )}
+      {selectedDevice !== null && selectedDevice.kind !== 'windows' && (
+        <DeviceSheet
+          key={selectedDevice.id}
+          device={selectedDevice}
+          state={states[selectedDevice.id]}
+          measured={measuredIds.has(selectedDevice.id)}
           active={active}
-          chosenIds={chosenIds}
-          onChosenChange={onChosenChange}
           devices={devices}
           onChanged={onChanged}
-          onNotice={(text) => showNotice(text)}
           onConnectionChanged={connectionChanged}
           onManualResult={outcomeFromManual}
-          onWindowsMeasured={(on) => void setWindowsMeasured(on)}
+          onMeasuredChange={(on) =>
+            onChosenChange(on ? [...chosenIds.filter((id) => id !== selectedDevice.id), selectedDevice.id] : chosenIds.filter((id) => id !== selectedDevice.id))
+          }
+          onAskDelete={askDelete}
+          onClose={() => setSelected(null)}
         />
-      </div>
-
-      <div className="page-actions">
-        <button type="button" className="primary" onClick={onOpenStart}>
-          측정 시작
-        </button>
-      </div>
+      )}
+      {confirmDevice !== null && (
+        <ConfirmDialog
+          title={`'${confirmDevice.name}' 삭제`}
+          message="지난 측정 결과는 남습니다."
+          confirmLabel="삭제"
+          tone="danger"
+          confirmAria={`${confirmDevice.name} 삭제`}
+          onConfirm={() => void deleteDevice(confirmDevice)}
+          onCancel={closeConfirm}
+        />
+      )}
     </div>
+  )
+}
+
+// 맵의 장비 메뉴(우클릭, Shift+F10)
+function DeviceMenuItems({
+  device,
+  measured,
+  onSettings,
+  onCheck,
+  onMeasured,
+  onDelete,
+}: {
+  device: Device
+  measured: boolean
+  onSettings: () => void
+  onCheck: () => void
+  onMeasured: (on: boolean) => void
+  onDelete: () => void
+}) {
+  return (
+    <>
+      <button type="button" role="menuitem" aria-label={`${device.name} 설정`} onClick={onSettings}>
+        설정
+      </button>
+      <button type="button" role="menuitem" aria-label={`${device.name} 연결 확인`} onClick={onCheck}>
+        연결 확인
+      </button>
+      <button type="button" role="menuitem" onClick={() => onMeasured(!measured)}>
+        {measured ? '측정에서 빼기' : '측정에 넣기'}
+      </button>
+      <button type="button" role="menuitem" className="danger" aria-label={`${device.name} 삭제`} onClick={onDelete}>
+        삭제
+      </button>
+    </>
   )
 }
 

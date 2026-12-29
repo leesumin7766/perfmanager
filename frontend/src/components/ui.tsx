@@ -594,8 +594,19 @@ export function Tabs<T extends string>({
 // 화면 오른쪽 아래의 결과 줄. Shell이 한 번 둔다.
 export function Toasts() {
   const list = useSyncExternalStore(subscribeToasts, currentToasts, currentToasts)
+  const boxRef = useRef<HTMLDivElement>(null)
+  // 시트나 대화 상자가 열려 있어도 그 위에 보이도록, 알림이 바뀔 때마다 맨 위층에 다시 올린다
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    if (box?.matches(':popover-open')) {
+      box.hidePopover()
+    }
+    if (list.length > 0) {
+      box?.showPopover()
+    }
+  }, [list])
   return (
-    <div className="toasts">
+    <div className="toasts" ref={boxRef} popover="manual">
       {list.map((item) => (
         <div key={item.id} className={item.tone === 'bad' ? 'toast bad' : 'toast'} role={item.tone === 'bad' ? 'alert' : 'status'}>
           {item.text}

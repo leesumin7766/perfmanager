@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { changedConnectionIds, shouldApplyQuiet } from '../refresh'
 import { api, type Device, type DeviceLink, type LlmModel, type Project } from '../api'
-import { DeviceSection } from '../components/DeviceSection'
 import { LlmModelSection } from '../components/LlmModelSection'
 import { MapView } from '../components/MapView'
 import { RunList } from '../components/RunList'
 import { StartSheet } from '../components/StartSheet'
 import { Crumbs, ErrorRetry, ErrorText, HomeLink } from '../components/common'
-import { Segmented, Skeleton, Tabs } from '../components/ui'
+import { Skeleton, Tabs } from '../components/ui'
 import { isConnectionError, messageOf } from '../errors'
 import { useOnReconnect } from '../hooks'
 import { type MapStatus } from '../map'
@@ -180,41 +179,21 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
       />
 
       <div role="tabpanel" id="panel-devices" aria-labelledby="tab-devices" hidden={group !== 'devices'} className="tab-panel">
-        <div className="page-actions">
-          <Segmented<'map' | 'list'>
-            label="장비 보기"
-            value={view}
-            options={[
-              { value: 'map', label: '맵' },
-              { value: 'list', label: '목록' },
-            ]}
-            onChange={(next) => goTab(next === 'list' ? 'devices' : 'map')}
-          />
-          <div className="spacer" />
-          {view === 'list' && (
-            <button type="button" className="primary" onClick={openStart}>
-              측정 시작
-            </button>
-          )}
-        </div>
-        <div hidden={view !== 'map'}>
-          <MapView
-            key={id}
-            projectId={id}
-            devices={devices}
-            links={links}
-            chosenIds={chosenIds}
-            onChosenChange={setChosenIds}
-            onChanged={reload}
-            active={group === 'devices' && view === 'map'}
-            resetSignal={resetSignal}
-            onOpenStart={openStart}
-            onStatusChange={setStatuses}
-          />
-        </div>
-        <div hidden={view !== 'list'}>
-          <DeviceSection projectId={id} devices={devices} onChanged={reload} active={group === 'devices' && view === 'list'} />
-        </div>
+        <MapView
+          key={id}
+          projectId={id}
+          devices={devices}
+          links={links}
+          chosenIds={chosenIds}
+          onChosenChange={setChosenIds}
+          onChanged={reload}
+          active={group === 'devices'}
+          view={view}
+          onViewChange={(next) => goTab(next === 'list' ? 'devices' : 'map')}
+          resetSignal={resetSignal}
+          onOpenStart={openStart}
+          onStatusChange={setStatuses}
+        />
       </div>
 
       <div role="tabpanel" id="panel-runs" aria-labelledby="tab-runs" hidden={group !== 'runs'} className="tab-panel">

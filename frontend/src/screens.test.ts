@@ -46,8 +46,9 @@ describe('다시 읽기: 접속 정보가 바뀐 장비만', () => {
 describe('이름 붙은 단추와 그래프', () => {
   const read = (suffix: string) => Object.entries(SOURCES).find(([path]) => path.endsWith(suffix))?.[1] ?? ''
   it('장비 탭의 단추는 장비 이름을 붙인다', () => {
-    const text = read('components/DeviceSection.tsx')
-    for (const label of ['연결 확인', '삭제 확인', '삭제 취소', '삭제']) {
+    // 28단계 파트 C: 장비 목록은 MapList가 맡는다(DeviceSection은 없어졌다).
+    const text = read('components/MapList.tsx')
+    for (const label of ['측정에 넣기', '작업', '연결 확인', '삭제']) {
       expect(text).toContain(`\`\${device.name} ${label}\``)
     }
   })
