@@ -237,6 +237,8 @@ COLUMNS = (r"\\PC\Processor(_Total)\% Processor Time", r"\\PC\Memory\Available M
 HEADER = '"(PDH-CSV 4.0)",' + ",".join(f'"{column}"' for column in COLUMNS) + "\r\n"
 GOOD = HEADER + '"01/02/2026 09:00:06.000","12.5","8192"\r\n'
 BROKEN = HEADER + '"01/02/2026 09:00:06.000","12.5","8192","1"\r\n'
+# typeperf가 실제로 내는 잘못된 헤더: CPU 열이 빠지고 값 줄은 온전하다
+CPU_MISSING = '"(PDH-CSV 4.0)","' + COLUMNS[1] + '"\r\n' + '"01/02/2026 09:00:06.000","12.5","8192"\r\n'
 
 
 @pytest.mark.parametrize("outputs, follows, status", [([BROKEN, GOOD], 2, "stopped"), ([BROKEN] * 3, 3, "failed")])
@@ -247,7 +249,7 @@ def test_broken_header_runs_the_command_again(monkeypatch, tmp_path, outputs, fo
     collector = WindowsRemoteCollector("헤더", SshTarget("127.0.0.1", 22, "u", password="x"), tmp_path / "h.log",
                                        samples.append, 1)
     if status == "failed":
-        with pytest.raises(CollectError, match="3번"):
+        with pytest.raises(CollectError, match="여러 번"):
             collector.start()
         assert not samples
     else:
@@ -256,3 +258,15 @@ def test_broken_header_runs_the_command_again(monkeypatch, tmp_path, outputs, fo
         assert {s.metric for s in samples} == {"cpu_percent", "mem_percent"}
     assert session.follows == follows
     assert collector.status == status
+
+
+def test_header_without_the_cpu_column_uses_the_checked_header(monkeypatch, tmp_path):
+    session = ScriptedSession([CPU_MISSING])
+    monkeypatch.setattr("perfmanager.collectors.stream.open_session", lambda *args: session)
+    samples = []
+    collector = WindowsRemoteCollector("헤더", SshTarget("127.0.0.1", 22, "u", password="x"), tmp_path / "h.log",
+                                       samples.append, 1)
+    collector.start()
+    collector.stop()
+    assert session.follows == 1  # 다시 실행하지 않는다
+    assert {s.metric: s.value for s in samples} == {"cpu_percent": 12.5, "mem_percent": 50.0}

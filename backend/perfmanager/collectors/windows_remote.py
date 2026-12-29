@@ -13,14 +13,15 @@ from ..ssh import Session, SshTarget, open_session
 from .base import CollectError, Sample
 from .linux import CheckResult
 from .remote_scripts import WINDOWS_INFO_SCRIPT
-from .stream import MAX_ATTEMPTS, StreamCollector, local_text, samples_count
-from .windows import ENGLISH_NAMES, TypeperfParser, build_counter_paths
+from .stream import StreamCollector, local_text, samples_count
+from .windows import ENGLISH_NAMES, HEADER_MARK, TypeperfParser, build_counter_paths
 
 ENCODED_INFO = base64.b64encode(WINDOWS_INFO_SCRIPT.encode("utf-16-le")).decode("ascii")
 INFO_COMMAND = f"powershell -NoProfile -NonInteractive -EncodedCommand {ENCODED_INFO}"
 NOT_WINDOWS = "Windows로 접속되지 않았습니다. 장비의 OS를 확인하세요."
 NO_VALUES = "성능 카운터를 읽지 못했습니다. 계정이 관리자이거나 Performance Monitor Users 그룹에 있어야 합니다."
-HEADER_BROKEN = f"성능 카운터 헤더와 값의 열 개수가 맞지 않아 {MAX_ATTEMPTS}번 실행했지만 실패했습니다."
+HEADER_BROKEN = "성능 카운터 헤더와 값의 열 개수가 맞지 않아 여러 번 실행했지만 실패했습니다."
+READ_ATTEMPTS = 5  # 준비와 연결 확인에서 값을 한 번 읽어 보는 최대 횟수(한 번에 1초쯤, 전체 제한 시간 안에서)
 EPOCH = datetime(1970, 1, 1)
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -90,9 +91,10 @@ class WindowsRemoteCollector(StreamCollector):
         super().__init__(*args, **kwargs)
         self._info: RemoteInfo | None = None
         self._parser: TypeperfParser | None = None
+        self._good_header = ""  # 준비 단계에서 값과 열 수가 맞은 헤더 줄
 
     def _prepare(self, session: Session, deadline: float):
-        info, _missing = _read_once(session, deadline)
+        info, _missing, self._good_header = _read_once(session, deadline)
         self._info = info
         self.clock_offset_sec = info.clock_offset
         self.remote_info = {"os": "windows"}  # 상대에 남기는 것이 없다(임시 파일도 프로세스도 만들지 않는다)
@@ -109,7 +111,13 @@ class WindowsRemoteCollector(StreamCollector):
     def _parse(self, line: bytes, arrival: float) -> list[Sample]:
         if self._parser is None or self._info is None:
             return []
-        samples = self._parser.feed(_decode(line, self._info.oem))
+        text = _decode(line, self._info.oem)
+        samples = self._parser.feed(text)
+        if self._parser.header_broken:
+            # typeperf가 가끔 헤더에서 열 하나(CPU)를 빠뜨린다. 값 줄은 온전하고 같은 명령의 열 순서는 같으므로
+            # 준비 단계에서 확인한 헤더로 다시 읽는다. 그래도 맞지 않으면 다시 실행한다.
+            self._parser.feed(self._good_header)
+            samples = self._parser.feed(text)
         if self._parser.header_broken:
             self._restart = True
             self._halt.set()  # 지금 도는 typeperf를 멈춰야 다시 실행한다
@@ -133,20 +141,24 @@ def _check_once(session: Session, deadline: float):
     info = _info(session, deadline)
     command = typeperf_command(info.names, 1, 1)  # SSH 서버는 명령을 UTF-8로 읽는다(한글 카운터 이름도 그대로 보낸다)
     parser = TypeperfParser("", info.mem_total, info.names)
+    header = ""
     _status, out = session.run_raw(command, deadline)
     samples = []
     for line in out.splitlines(keepends=True):
-        samples.extend(parser.feed(_decode(line, info.oem)))
+        text = _decode(line, info.oem)
+        if HEADER_MARK in text:
+            header = text
+        samples.extend(parser.feed(text))
     if parser.header_broken:
         return None
     if not samples:
         raise CollectError(NO_VALUES)
-    return info, parser.missing_metrics()
+    return info, parser.missing_metrics(), header
 
 
-def _read_once(session: Session, deadline: float) -> tuple[RemoteInfo, list[str]]:
-    """정보와 값을 한 번 읽는다. 헤더가 잘못되면 다시 읽는다."""
-    for _ in range(MAX_ATTEMPTS):
+def _read_once(session: Session, deadline: float) -> tuple[RemoteInfo, list[str], str]:
+    """정보와 값을 한 번 읽는다. 헤더가 잘못되면 다시 읽는다. (정보, 못 읽은 지표, 맞는 헤더 줄)을 돌려준다."""
+    for _ in range(READ_ATTEMPTS):
         result = _check_once(session, deadline)
         if result is not None:
             return result
@@ -158,7 +170,7 @@ def check_windows_remote(ssh_target: SshTarget, known_hosts=None) -> CheckResult
     deadline = time.monotonic() + 15
     session = open_session(ssh_target, deadline, known_hosts)
     try:
-        info, missing = _read_once(session, deadline)
+        info, missing, _header = _read_once(session, deadline)
         return CheckResult(info.mem_total, missing, info.clock_offset)
     finally:
         session.close()
