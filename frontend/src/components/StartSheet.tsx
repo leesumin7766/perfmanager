@@ -110,6 +110,7 @@ export function StartSheet({
   onPcChosenChange,
   onDevicesChanged,
   statuses,
+  reasons = {},
   open,
   openedAt,
   onClose,
@@ -127,6 +128,7 @@ export function StartSheet({
   onPcChosenChange: (on: boolean) => void
   onDevicesChanged: () => void // 여기서 이 PC를 넣은 뒤 장비를 다시 읽게 한다
   statuses: Partial<Record<number, MapStatus>> // 맵이 알려 준 연결 상태(점과 글자)
+  reasons?: Partial<Record<number, string>> // 연결 안 된 장비의 이유 한 줄
   open: boolean
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
   onClose: () => void
@@ -168,6 +170,8 @@ export function StartSheet({
     setSeconds(next.seconds)
   }
   const [passwords, setPasswords] = useState<Record<number, string>>({})
+  // 비밀번호 장비의 줄 확인 결과. 칸을 벗어날 때 한 번 확인하고, 닫으면 지운다(비밀번호는 저장하지 않는다).
+  const [rowChecks, setRowChecks] = useState<Record<number, { state: 'checking' | 'ok' | 'failed'; reason?: string }>>({})
   const [busy, setBusy] = useState(false)
   const [topError, setTopError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -189,6 +193,7 @@ export function StartSheet({
     setSeen({ open, resetKey, openedAt })
     if (!open || seen.resetKey !== resetKey) {
       setDroppedNotice([])
+      setRowChecks({})
       setPicked(null)
       setPickedKey('')
       setPasswords({})
@@ -255,6 +260,19 @@ export function StartSheet({
     setNotStarted(null)
   }
   const notice = notStarted !== null && sameNoticeContext(notStarted, nowContext) ? notStarted : null
+
+  // 비밀번호 장비의 줄을 확인한다. 비밀번호를 치고 칸을 벗어날 때 한 번 확인하고, 확인 중에도 시작할 수 있다.
+  function checkRow(device: Device) {
+    const password = passwords[device.id] ?? ''
+    if (password === '') {
+      return
+    }
+    setRowChecks((list) => ({ ...list, [device.id]: { state: 'checking' } }))
+    api
+      .checkDevice(device.id, { password })
+      .then(() => setRowChecks((list) => ({ ...list, [device.id]: { state: 'ok' } })))
+      .catch((caught) => setRowChecks((list) => ({ ...list, [device.id]: { state: 'failed', reason: messageOf(caught) } })))
+  }
 
   // 최근 조건을 고르면 다시 측정과 같은 방법으로 칸을 채운다. 복사본을 넘기므로 같은 조건을 다시 골라도 채운다.
   function pickRecent(key: string) {
@@ -605,7 +623,20 @@ export function StartSheet({
                             placeholder="비밀번호 (저장하지 않음)"
                             value={passwords[device.id] ?? ''}
                             onChange={(event) => setPasswords((list) => ({ ...list, [device.id]: event.target.value }))}
+                            onBlur={() => checkRow(device)}
                           />
+                        )}
+                        {status === 'not_connected' && reasons[device.id] !== undefined && (
+                          <span role="status">{reasons[device.id]}</span>
+                        )}
+                        {rowChecks[device.id] !== undefined && (
+                          <span role="status">
+                            {rowChecks[device.id].state === 'checking'
+                              ? '확인 중…'
+                              : rowChecks[device.id].state === 'ok'
+                                ? '연결됨'
+                                : `연결 안 됨: ${rowChecks[device.id].reason ?? ''}`}
+                          </span>
                         )}
                       </div>
                     )

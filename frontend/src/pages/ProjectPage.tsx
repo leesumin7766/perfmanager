@@ -35,9 +35,12 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
   const [startOpen, setStartOpen] = useState(false)
   const [openedAt, setOpenedAt] = useState(0)
   // 측정 시작 칸을 여는 곳(맵, 측정 목록, 장비 목록)은 이 함수를 쓴다. 누른 시각을 함께 정한다.
+  const [reasons, setReasons] = useState<Partial<Record<number, string>>>({}) // 연결 안 된 장비의 이유(측정 시작 칸의 줄에 보인다)
+  const [checkSignal, setCheckSignal] = useState(0) // 측정 시작 칸을 열 때마다 바뀌어, 맵이 키 장비를 잠깐 확인하게 한다
   const openStart = () => {
     setOpenedAt(Date.now())
     setStartOpen(true)
+    setCheckSignal((value) => value + 1)
   }
   // 고른 장비는 맵과 측정 칸이 함께 쓴다. 기본은 모두 고른 것이므로 고르지 않은 장비만 기억한다.
   const [touched, setTouched] = useState<Touched>({}) // 사용자가 고르거나 뺀 장비
@@ -270,8 +273,12 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
           onViewChange={(next) => goTab(next === 'list' ? 'devices' : 'map')}
           resetSignal={resetSignal}
           onOpenStart={openStart}
-          onStatusChange={setStatuses}
+          onStatusChange={(next, reasons) => {
+            setStatuses(next)
+            setReasons(reasons)
+          }}
           pcChosen={pcChosen}
+          checkSignal={checkSignal}
         />
       </div>
 
@@ -294,6 +301,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
         onPcChosenChange={setPcChosen}
         onDevicesChanged={reload}
         statuses={statuses}
+        reasons={reasons}
         open={startOpen}
         openedAt={openedAt}
         onClose={() => {

@@ -51,6 +51,7 @@ import { MapList } from './MapList'
 
 const MAP_HEIGHT = 460
 const SELF_ID = -1 // 팝업에서 가운데 이 PC를 가리키는 번호
+const BURST_MS = 60_000 // 측정 시작 칸을 열고 나서 자동 확인을 돌리는 시간
 const TICK_MS = 30_000 // 오래된 결과를 지우려고 이 간격으로 현재 시각을 다시 본다
 const DEFAULT_WIDTH = 640
 const MENU_WIDTH = 160
@@ -103,6 +104,7 @@ export function MapView({
   onOpenStart,
   onStatusChange,
   pcChosen = true,
+  checkSignal = 0,
 }: {
   projectId: number
   devices: Device[]
@@ -115,8 +117,9 @@ export function MapView({
   view: 'map' | 'list' // 맵 또는 목록 보기. 탭 주소가 정한다
   onViewChange: (view: 'map' | 'list') => void
   onOpenStart: () => void // 측정 시작 칸을 연다
-  onStatusChange?: (statuses: Partial<Record<number, MapStatus>>) => void // 장비마다 연결 상태(측정 시작 칸의 점에 쓴다)
+  onStatusChange?: (statuses: Partial<Record<number, MapStatus>>, reasons: Partial<Record<number, string>>) => void // 장비마다 연결 상태와 연결 안 된 이유
   pcChosen?: boolean // 아직 등록하지 않은 이 PC를 새 측정 칸에서 고른 채인가(맵의 표시와 같게 한다)
+  checkSignal?: number // 측정 시작 칸을 열 때마다 바뀐다. 잠깐 자동 확인을 돌린다(탭이 안 보여도)
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -154,13 +157,18 @@ export function MapView({
   const lastStatusKey = useRef('')
   useEffect(() => {
     const next: Partial<Record<number, MapStatus>> = {}
+    const reasons: Partial<Record<number, string>> = {}
     for (const device of devices) {
       next[device.id] = statusOf(device, states[device.id], now)
+      const reason = states[device.id]?.outcome?.reason
+      if (next[device.id] === 'not_connected' && reason !== undefined) {
+        reasons[device.id] = reason // 연결 안 된 줄에 보일 한 줄 이유
+      }
     }
-    const key = JSON.stringify(next)
+    const key = JSON.stringify([next, reasons])
     if (key !== lastStatusKey.current) {
       lastStatusKey.current = key
-      onStatusChange?.(next)
+      onStatusChange?.(next, reasons)
     }
   }, [devices, states, now, onStatusChange])
   const measuredIds = new Set(chosenIds)
@@ -205,6 +213,24 @@ export function MapView({
     return () => observer.disconnect()
   }, [])
 
+  // 측정 시작 칸을 열면 잠깐(BURST_MS) 자동 확인을 돌린다. 키 장비의 확인은 맵과 같은 규칙이다.
+  const [burstUntil, setBurstUntil] = useState(0)
+  useEffect(() => {
+    if (checkSignal === 0) {
+      return
+    }
+    const timer = window.setTimeout(() => setBurstUntil(Date.now() + BURST_MS), 0)
+    return () => window.clearTimeout(timer)
+  }, [checkSignal])
+  const bursting = burstUntil > 0 && now < burstUntil
+  useEffect(() => {
+    if (active || !bursting) {
+      return
+    }
+    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
+    return () => window.clearInterval(timer)
+  }, [active, bursting])
+
   // 탭이 보이는 동안 주기적으로 시각을 다시 보고, 숨겨진 창에서는 자동 확인을 멈춘다.
   useEffect(() => {
     const onVisibility = () => setVisible(document.visibilityState !== 'hidden')
@@ -246,7 +272,7 @@ export function MapView({
 
   // 자동 확인과 "모두 연결 확인"은 같은 대기열이다. 최대 4대씩, 끝나면 다음 장비를 바로 잇는다.
   useEffect(() => {
-    if (!active || !visible) {
+    if ((!active && !bursting) || !visible) {
       return
     }
     for (const id of nextChecks(mapDevices, statesRef.current, now, forcedSince)) {
@@ -256,7 +282,7 @@ export function MapView({
       }
     }
     // runCheck는 최신 상태를 ref로 읽으므로 의존성에 넣지 않는다.
-  }, [active, visible, mapDevices, now, states, forcedSince, byId])
+  }, [active, bursting, visible, mapDevices, now, states, forcedSince, byId])
 
   // 접속 정보가 바뀐 장비는 이전 결과를 지운다. 늦게 온 결과는 번호가 달라 버려진다.
   function connectionChanged(id: number) {
