@@ -37,6 +37,7 @@ import {
   clearValues,
   currentPaths,
   EMPTY_LOAD_FORM,
+  isSimple,
   loadPrefs,
   savePrefs,
   toolProblem,
@@ -331,7 +332,7 @@ export function StartSheet({
 
   const chosenCount = startCountOf(selected.map((device) => device.id), pcPending, pcChosen)
   // 시간을 묻는 방식은 종류와 부하의 주소 방식에 따른다(사이클 4). 주소 방식은 시험 시간을 측정 시간으로 쓴다.
-  const jmeterAddress = kind === 'load' && load.tool === 'jmeter' && !load.useFile
+  const jmeterAddress = kind === 'load' && isSimple(load) // 주소 방식이면 시험 시간이 곧 측정 시간이다(k6, JMeter 공통)
   const timeMode = timeModeOf(kind, jmeterAddress)
   const timeOptions = timeMode === 'hidden' ? null : TIME_OPTIONS[timeMode]
   const summary =

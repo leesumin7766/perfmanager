@@ -172,17 +172,15 @@ export function LoadJobPart({
       )}
       {errors.tool !== undefined && missing.length > 0 && <p className="field-error" role="alert">{errors.tool}</p>}
 
-      {!isK6 && (
-        <Segmented
-          label="시험 방식"
-          value={simple ? 'simple' : 'file'}
-          options={[
-            { value: 'simple', label: '주소' },
-            { value: 'file', label: '시나리오 파일' },
-          ]}
-          onChange={(next) => onChange(changeUseFile(value, next === 'file'))}
-        />
-      )}
+      <Segmented
+        label="시험 방식"
+        value={simple ? 'simple' : 'file'}
+        options={[
+          { value: 'simple', label: '주소' },
+          { value: 'file', label: '시나리오 파일' },
+        ]}
+        onChange={(next) => onChange(changeUseFile(value, next === 'file'))}
+      />
 
       {simple ? (
         <SimpleFields value={value} onChange={onChange} errors={errors} />

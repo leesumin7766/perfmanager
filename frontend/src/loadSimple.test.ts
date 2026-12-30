@@ -8,9 +8,30 @@ const READY = {
 }
 
 describe('주소만 넣는 시험', () => {
-  it('JMeter의 처음 방식이고, k6는 항상 파일을 쓴다', () => {
+  it('k6와 JMeter 모두 처음에는 주소로 시작한다', () => {
     expect(isSimple(READY)).toBe(true)
-    expect(isSimple(EMPTY_LOAD_FORM)).toBe(false)
+    expect(isSimple(EMPTY_LOAD_FORM)).toBe(true)
+    expect(isSimple(changeUseFile(EMPTY_LOAD_FORM, true))).toBe(false)
+  })
+  it('k6도 주소만으로 보낸다', () => {
+    const k6 = { ...changeSimple(changeToolPath(EMPTY_LOAD_FORM, 'C:\\tools\\k6\\k6.exe'), { url: URL, users: '5', think: '0' }), confirmed: true }
+    expect(validateLoadForm(k6)).toBeNull()
+    expect(buildLoadBody(k6)).toEqual({
+      type: 'load',
+      tool: 'k6',
+      tool_path: 'C:\\tools\\k6\\k6.exe',
+      simple: { url: URL, users: 5, duration_sec: 60, think_sec: 0 },
+      variables: {},
+      visible_variables: [],
+    })
+  })
+  it('방식은 도구마다 따로 기억하고, 도구를 바꿔도 남는다', () => {
+    const jmeterFile = changeUseFile(changeTool(EMPTY_LOAD_FORM, 'jmeter'), true)
+    const k6File = changeUseFile(EMPTY_LOAD_FORM, true)
+    expect(k6File.useFile).toEqual({ k6: true, jmeter: false })
+    expect(isSimple(changeTool(k6File, 'jmeter'))).toBe(true)
+    expect(isSimple(changeTool(jmeterFile, 'k6'))).toBe(true)
+    expect(isSimple(changeTool(jmeterFile, 'jmeter'))).toBe(false)
   })
   it('파일 경로와 변수 없이 조건만 보낸다', () => {
     expect(validateLoadForm(READY)).toBeNull()
@@ -50,8 +71,12 @@ describe('주소만 넣는 시험', () => {
   })
   it('전에 .jmx를 쓰던 사람은 파일 방식으로 시작한다', () => {
     const old = { v: 2, tool: 'jmeter', paths: { jmeter: { toolPath: 'C:\\jm', scriptPath: 'C:\\p.jmx' } }, variables: [] }
-    expect(restorePrefs(JSON.stringify(old))?.useFile).toBe(true)
-    expect(restorePrefs(JSON.stringify({ ...old, paths: {} }))?.useFile).toBe(false)
+    expect(restorePrefs(JSON.stringify(old))?.useFile).toEqual({ k6: false, jmeter: true })
+    expect(restorePrefs(JSON.stringify({ ...old, paths: {} }))?.useFile).toEqual({ k6: false, jmeter: false })
+  })
+  it('전에 k6 시나리오 경로를 저장한 사람은 파일 방식으로 시작한다', () => {
+    const old = { v: 2, tool: 'k6', paths: { k6: { toolPath: 'C:\\tools\\k6\\k6.exe', scriptPath: 'C:\\main.js' } }, variables: [] }
+    expect(restorePrefs(JSON.stringify(old))?.useFile).toEqual({ k6: true, jmeter: false })
   })
   it('결과에 시험 조건을 적는다', () => {
     expect(simpleText({ url: URL, users: 20, duration_sec: 60, think_sec: 0.5 })).toBe(

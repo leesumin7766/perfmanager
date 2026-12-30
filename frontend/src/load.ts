@@ -19,7 +19,7 @@ type SimpleForm = { url: string; users: string; seconds: string; think: string }
 export type LoadForm = {
   tool: LoadTool
   paths: Record<LoadTool, LoadPaths>
-  useFile: boolean // JMeter에서 시나리오 파일을 쓰는지. 아니면 주소만 넣는다
+  useFile: Record<LoadTool, boolean> // 도구마다 따로 기억한다. 참이면 시나리오 파일을, 거짓이면 주소만 쓴다
   simple: SimpleForm
   targetName: string
   variables: LoadVariable[]
@@ -41,7 +41,7 @@ const EMPTY_PATHS: LoadPaths = { toolPath: '', scriptPath: '' }
 export const EMPTY_LOAD_FORM: LoadForm = {
   tool: 'k6',
   paths: { k6: EMPTY_PATHS, jmeter: EMPTY_PATHS },
-  useFile: false,
+  useFile: { k6: false, jmeter: false },
   simple: { url: '', users: '10', seconds: '60', think: '1' },
   targetName: '',
   variables: [],
@@ -62,9 +62,9 @@ export function currentPaths(form: LoadForm): LoadPaths {
   return form.paths[form.tool]
 }
 
-// 주소만 넣는 방식인지. k6는 항상 시나리오 파일을 쓴다.
+// 주소만 넣는 방식인지. 도구마다 따로 기억한 방식을 쓴다.
 export function isSimple(form: LoadForm): boolean {
-  return form.tool === 'jmeter' && !form.useFile
+  return !form.useFile[form.tool]
 }
 
 function simpleProblem(simple: SimpleForm): string | null {
@@ -241,7 +241,10 @@ export function changeSimple(form: LoadForm, patch: Partial<SimpleForm>): LoadFo
 }
 
 export function changeUseFile(form: LoadForm, useFile: boolean): LoadForm {
-  return useFile === form.useFile ? form : { ...form, useFile, confirmed: false }
+  if (useFile === form.useFile[form.tool]) {
+    return form
+  }
+  return { ...form, useFile: { ...form.useFile, [form.tool]: useFile }, confirmed: false }
 }
 
 // 도구를 바꾸면 시나리오도 바뀌므로 확인란을 푼다. 각 도구의 경로는 그대로 기억한다.
@@ -336,7 +339,7 @@ type LoadPrefs = {
   v: 2
   tool: LoadTool
   paths: Record<LoadTool, LoadPaths>
-  useFile: boolean
+  useFile: Record<LoadTool, boolean>
   simple: SimpleForm
   variables: { name: string; hide: boolean }[]
 }
@@ -397,7 +400,21 @@ export function restorePrefs(raw: string | null): LoadPrefs | null {
       }
     }
     // 간단 시나리오가 없던 때에 저장한 값이면, 쓰던 .jmx가 있는 사람은 파일 방식으로 시작한다
-    const useFile = typeof record.useFile === 'boolean' ? record.useFile : paths.jmeter.scriptPath !== ''
+    // 전에 저장한 값: 예전에는 JMeter만 참이나 거짓을 저장했다. 시나리오 경로가 있으면 파일 방식으로 시작한다
+    const useFile: Record<LoadTool, boolean> = {
+      k6: paths.k6.scriptPath !== '',
+      jmeter: paths.jmeter.scriptPath !== '',
+    }
+    if (typeof record.useFile === 'boolean') {
+      useFile.jmeter = record.useFile
+    } else if (typeof record.useFile === 'object' && record.useFile !== null) {
+      const item = record.useFile as Record<string, unknown>
+      for (const tool of ['k6', 'jmeter'] as const) {
+        if (typeof item[tool] === 'boolean') {
+          useFile[tool] = item[tool] as boolean
+        }
+      }
+    }
     const simple = { ...EMPTY_LOAD_FORM.simple }
     if (typeof record.simple === 'object' && record.simple !== null) {
       const item = record.simple as Record<string, unknown>

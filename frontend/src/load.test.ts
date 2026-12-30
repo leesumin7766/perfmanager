@@ -53,6 +53,7 @@ const filled = (overrides: Partial<LoadForm> = {}): LoadForm => ({
     k6: { toolPath: 'C:\\tools\\k6\\k6.exe', scriptPath: 'D:\\scenario\\main.js' },
     jmeter: { toolPath: '', scriptPath: '' },
   },
+  useFile: { k6: true, jmeter: false }, // 이 시험들은 시나리오 파일 방식이다
   confirmed: true,
   ...overrides,
 })
