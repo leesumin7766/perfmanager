@@ -10,6 +10,7 @@ import pytest
 
 from perfmanager.db import connect
 from test_load_api import _project, env, files  # noqa: F401 - fixtures
+from run_fakes import FakeFactories  # noqa: E402
 
 
 def _series_body(files, users, rest_sec=0, **extra):
@@ -173,13 +174,13 @@ def test_stop_during_the_start_of_the_next_run_ends_that_run(env, files, monkeyp
     calls = []
     real_start = app.state.runs.start
 
-    def gated_start(project_id, body):
+    def gated_start(project_id, body, series=None):
         calls.append(body.name)
         if len(calls) == 2:
             monkeypatch.setenv("FAKE_MODE", "stall")  # 두 번째 측정은 스스로 끝나지 않는다
             entered.set()
             assert gate.wait(30)  # 시작을 붙잡아 두고, 그 사이에 멈추기를 누른다
-        return real_start(project_id, body)
+        return real_start(project_id, body, series)
 
     monkeypatch.setattr(app.state.runs, "start", gated_start)
     series_id = client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3])).json()["id"]
@@ -221,3 +222,81 @@ def test_failed_series_stays_visible_until_the_next_start(env, files, monkeypatc
     active = client.get("/api/series/active").json()
     assert active["state"]["status"] == "failed" and "실패" in active["state"]["reason"]
     assert app.state.series.busy() is False  # 실패한 차례는 바쁜 상태가 아니다
+
+
+def test_each_run_of_the_series_records_its_series_id_order_and_first_run(env, files):  # noqa: F811
+    app, client, fakes, clock = env
+    project = _project(client)
+    series_id = client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3])).json()["id"]
+    assert _series_done(client)
+    runs = _runs_of(project)
+    assert len(runs) == 2
+    first = runs[0]["id"]
+    for index, run in enumerate(runs):
+        job = client.get(f"/api/runs/{run['id']}").json()["job"]
+        assert job["series"] == {"id": series_id, "order": index + 1, "first": first}
+
+
+def test_results_are_grouped_by_first_run_and_survive_a_restart(env, files):  # noqa: F811
+    from perfmanager.main import create_app
+    from fastapi.testclient import TestClient
+    from run_fakes import FakeClock, FakeFactories
+    app, client, fakes, clock = env
+    project = _project(client)
+    client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3]))
+    assert _series_done(client)
+    first_a = _runs_of(project)[0]["id"]
+    # 서버를 껐다 켠다: 번호는 1부터 다시 세지만, 결과 표는 첫 측정 번호로 모은다
+    app2 = create_app(LoadFakesOk(), run_options={"clock": FakeClock(), "watch_sec": 0.05, "retry_sec": 0.2})
+    client2 = TestClient(app2, base_url="http://localhost")
+    client2.post(f"/api/projects/{project}/series", json=_series_body(files, [4, 5]))
+    assert _series_done(client2)
+    first_b = _runs_of(project)[2]["id"]
+    table_a = client2.get(f"/api/projects/{project}/series/{first_a}").json()
+    table_b = client2.get(f"/api/projects/{project}/series/{first_b}").json()
+    assert [row["users"] for row in table_a["rows"]] == [2, 3]
+    assert [row["users"] for row in table_b["rows"]] == [4, 5]
+    assert all(row["overall"] is not None for row in table_a["rows"])
+    assert table_a["project_name"]
+    app2.state.runs.shutdown()
+
+
+def test_results_keep_working_when_the_first_run_is_deleted(env, files):  # noqa: F811
+    app, client, fakes, clock = env
+    project = _project(client)
+    client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3]))
+    assert _series_done(client)
+    first = _runs_of(project)[0]["id"]
+    assert client.delete(f"/api/runs/{first}").status_code == 204
+    table = client.get(f"/api/projects/{project}/series/{first}").json()
+    assert [row["users"] for row in table["rows"]] == [3]
+
+
+def test_unknown_first_run_is_404(env):  # noqa: F811
+    app, client, fakes, clock = env
+    project = _project(client)
+    assert client.get(f"/api/projects/{project}/series/9999").status_code == 404
+
+
+def test_a_failed_stats_read_is_an_error_not_a_null(env, files, monkeypatch):  # noqa: F811
+    import perfmanager.routers.series as series_router
+    app, client, fakes, clock = env
+    project = _project(client)
+    client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3]))
+    assert _series_done(client)
+    first = _runs_of(project)[0]["id"]
+
+    def broken(conn, run, runs):
+        raise RuntimeError("통계를 읽지 못했습니다(시험)")
+
+    monkeypatch.setattr(series_router, "stats_of", broken)
+    from fastapi.testclient import TestClient as Client
+    quiet = Client(app, base_url="http://localhost", raise_server_exceptions=False)
+    response = quiet.get(f"/api/projects/{project}/series/{first}")
+    assert response.status_code == 500  # 0이나 빈 값이 아니라 오류로 보인다
+
+
+class LoadFakesOk(FakeFactories):
+    def load(self, **kwargs):
+        from test_load_api import LoadFakes
+        return LoadFakes.load(self, **kwargs)

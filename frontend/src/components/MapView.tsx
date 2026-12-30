@@ -118,10 +118,10 @@ export function MapView({
   view: 'map' | 'list' // 맵 또는 목록 보기. 탭 주소가 정한다
   onViewChange: (view: 'map' | 'list') => void
   onOpenStart: () => void // 측정 시작 칸을 연다
-  onStatusChange?: (statuses: Partial<Record<number, MapStatus>>, reasons: Partial<Record<number, string>>) => void // 장비마다 연결 상태와 연결 안 된 이유
+  onStatusChange?: (statuses: Partial<Record<number, MapStatus>>, reasons: Partial<Record<number, string>>, fingerprintIds: number[]) => void // 장비마다 연결 상태, 이유, 지문 수락이 필요한 장비
   pcChosen?: boolean // 아직 등록하지 않은 이 PC를 새 측정 칸에서 고른 채인가(맵의 표시와 같게 한다)
   checkSignal?: number // 측정 시작 칸을 열 때마다 바뀐다. 잠깐 자동 확인을 돌린다(탭이 안 보여도)
-  openDevice?: { id: number; n: number } | null // 새 측정 칸의 설정 단추가 연 장비(신호 번호가 바뀌면 연다)
+  openDevice?: { id: number; n: number; fresh?: boolean } | null // 새 측정 칸이 연 장비(신호 번호가 바뀌면 연다). fresh면 장비 추가로 막 만든 것이다
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -160,17 +160,21 @@ export function MapView({
   useEffect(() => {
     const next: Partial<Record<number, MapStatus>> = {}
     const reasons: Partial<Record<number, string>> = {}
+    const fingerprintIds: number[] = []
     for (const device of devices) {
       next[device.id] = statusOf(device, states[device.id], now)
       const reason = states[device.id]?.outcome?.reason
       if (next[device.id] === 'not_connected' && reason !== undefined) {
         reasons[device.id] = reason // 연결 안 된 줄에 보일 한 줄 이유
       }
+      if (next[device.id] === 'not_connected' && states[device.id]?.outcome?.fingerprintNeeded) {
+        fingerprintIds.push(device.id) // 처음 보는 서버: 그 줄에서 지문을 수락할 수 있다
+      }
     }
-    const key = JSON.stringify([next, reasons])
+    const key = JSON.stringify([next, reasons, fingerprintIds])
     if (key !== lastStatusKey.current) {
       lastStatusKey.current = key
-      onStatusChange?.(next, reasons)
+      onStatusChange?.(next, reasons, fingerprintIds)
     }
   }, [devices, states, now, onStatusChange])
   const measuredIds = new Set(chosenIds)
@@ -221,7 +225,10 @@ export function MapView({
     if (openDevice === null) {
       return
     }
-    const timer = window.setTimeout(() => setSelected(openDevice.id), 0)
+    const timer = window.setTimeout(() => {
+      setSelected(openDevice.id)
+      setFreshId(openDevice.fresh === true ? openDevice.id : null)
+    }, 0)
     return () => window.clearTimeout(timer)
   }, [openDevice])
   useEffect(() => {

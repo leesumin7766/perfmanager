@@ -7,7 +7,7 @@ import { isConnected } from '../kinds'
 type HostKeyInfo = { code: string; fingerprint?: string }
 
 // 409 객체 detail에서 서버 키 문제인지 읽는다. 아니면 null
-function hostKeyInfo(error: ApiError): HostKeyInfo | null {
+export function hostKeyInfo(error: ApiError): HostKeyInfo | null {
   const detail = error.detail
   if (detail && typeof detail === 'object' && 'code' in detail && typeof detail.code === 'string') {
     const fingerprint = 'fingerprint' in detail && typeof detail.fingerprint === 'string' ? detail.fingerprint : undefined

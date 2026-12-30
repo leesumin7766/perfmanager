@@ -10,6 +10,7 @@ export type Route =
   | { name: 'project'; id: number; tab?: ProjectTab; again?: number } // again: 다시 측정할 측정 번호(?again=)
   | { name: 'run'; id: number; view?: RunView }
   | { name: 'compare'; id: number; base: number | null; other: number | null; view?: CompareView }
+  | { name: 'seriesResult'; id: number; first: number } // 차례 결과 표: 첫 측정 번호(#/projects/{id}/series/{첫 측정 번호})
   | { name: 'notFound' }
 
 function positiveInt(text: string | null | undefined): number | null {
@@ -51,6 +52,14 @@ export function parseRoute(hash: string): Route {
     const route = { name: 'compare' as const, id, base: positiveInt(query.get('base')), other: positiveInt(query.get('other')) }
     return view === null ? route : { ...route, view }
   }
+  if (segments[0] === 'projects' && segments.length === 4 && segments[2] === 'series') {
+    const id = positiveInt(segments[1])
+    const first = positiveInt(segments[3])
+    if (id === null || first === null) {
+      return { name: 'notFound' }
+    }
+    return { name: 'seriesResult', id, first }
+  }
   if (segments[0] === 'runs' && segments.length === 2) {
     const id = positiveInt(segments[1])
     if (id === null) {
@@ -83,6 +92,8 @@ export function routeHref(route: Route): string {
     }
     case 'run':
       return route.view ? `#/runs/${route.id}?view=${route.view}` : `#/runs/${route.id}`
+    case 'seriesResult':
+      return `#/projects/${route.id}/series/${route.first}`
     case 'compare': {
       const query = new URLSearchParams()
       if (route.base !== null) {

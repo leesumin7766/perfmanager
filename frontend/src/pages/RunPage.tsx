@@ -280,6 +280,11 @@ function RunScreen({
           {notStartedNote(info.not_started_devices) !== null && <Badge tone="warn">{notStartedNote(info.not_started_devices)}</Badge>}
         </div>
         <div className="page-actions">
+          {info.job?.series !== undefined && (
+            <a className="button" href={routeHref({ name: 'seriesResult', id: info.project_id, first: info.job.series.first })}>
+              차례 결과
+            </a>
+          )}
           <RenameRun info={info} onRename={onRename} />
           {finished && <DeleteRun info={info} onDeleted={onDeleted} />}
           {finished ? (

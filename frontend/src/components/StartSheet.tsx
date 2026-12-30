@@ -2,6 +2,7 @@
 // 동작은 그대로다: 연결 못 한 장비 안내(24단계), 지문 수락은 누를 때만, 수락해도 시작하지 않음,
 // 비밀번호와 키와 변수 값은 시작에 성공하면 지우고 실패하면 남긴다. 칸을 고치면 안내를 지운다.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { hostKeyInfo } from './useDeviceCheck'
 import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type LoadTools, type RunCreate } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import { buildJobBody, pruneForm, jobProblems, plannedRequests, type JobForm } from '../llm'
@@ -51,7 +52,7 @@ import {
   loadProblems,
   type LoadForm,
 } from '../load'
-import { Alert, Field, Icon, Segmented, Sheet, StateDot, Tip, type IconName } from './ui'
+import { Alert, Field, Icon, Menu, Segmented, Sheet, StateDot, Tip, type IconName } from './ui'
 import { iconNameOf } from './kindIcons'
 import { LlmAdvancedFields, LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
@@ -99,6 +100,65 @@ function toneOf(status: MapStatus): 'ok' | 'bad' | 'warn' | 'busy' | undefined {
 // 24단계 안내: 시작하지 못한 시점의 칸 값. 칸이 바뀌면 안내를 지운다.
 type NoticeState = NotStarted & NoticeContext
 
+// 처음 보는 서버의 지문을 그 줄에서 수락한다. 지문을 받아 보여 주고, 사용자가 "지문이 같습니다"를 누를 때만 수락한다.
+// 지문이 바뀐 서버는 수락하지 않는다(장비 설정 칸에서 확인한다).
+function FingerprintLine({ device }: { device: Device }) {
+  const [fingerprint, setFingerprint] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [accepted, setAccepted] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    api.checkDevice(device.id, {}).then(
+      () => undefined,
+      (caught: unknown) => {
+        if (cancelled) {
+          return
+        }
+        const info = caught instanceof ApiError ? hostKeyInfo(caught) : null
+        if (info?.code === 'unknown_host_key' && info.fingerprint) {
+          setFingerprint(info.fingerprint)
+        } else if (info?.code === 'changed_host_key') {
+          setMessage('저장된 서버 키와 다릅니다. 장비 설정에서 확인하세요.')
+        } else {
+          setMessage(messageOf(caught))
+        }
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [device.id])
+  if (accepted) {
+    return <span role="status">지문을 수락했습니다. 다시 확인하세요.</span>
+  }
+  if (message !== null) {
+    return <span role="status">{message}</span>
+  }
+  if (fingerprint === null) {
+    return null
+  }
+  return (
+    <span className="fingerprint-line">
+      <span>처음 접속하는 서버입니다. 지문: {fingerprint}</span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true)
+          api
+            .checkDevice(device.id, { accept_host_key: fingerprint })
+            .then(() => setAccepted(true))
+            .catch((caught: unknown) => setMessage(messageOf(caught)))
+            .finally(() => setBusy(false))
+        }}
+      >
+        지문이 같습니다
+      </button>
+    </span>
+  )
+}
+
 export function StartSheet({
   projectId,
   devices,
@@ -112,6 +172,8 @@ export function StartSheet({
   statuses,
   reasons = {},
   onOpenDevice,
+  fingerprintIds = [],
+  onAddDevice,
   open,
   openedAt,
   onClose,
@@ -131,6 +193,8 @@ export function StartSheet({
   statuses: Partial<Record<number, MapStatus>> // 맵이 알려 준 연결 상태(점과 글자)
   reasons?: Partial<Record<number, string>> // 연결 안 된 장비의 이유 한 줄
   onOpenDevice?: (id: number) => void // 설정 단추: 장비 설정 칸을 이 칸 위에 연다(닫으면 여기로 돌아온다)
+  fingerprintIds?: number[] // 처음 보는 서버라 지문을 수락해야 하는 장비
+  onAddDevice?: (kind: 'windows' | 'linux' | 'mac' | 'vm') => void // 장비 추가: 만들고 그 장비의 설정 칸을 연다
   open: boolean
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
   onClose: () => void
@@ -633,6 +697,7 @@ export function StartSheet({
                             설정
                           </button>
                         )}
+                        {fingerprintIds.includes(device.id) && <FingerprintLine device={device} />}
                         {status === 'not_connected' && reasons[device.id] !== undefined && (
                           <span role="status">{reasons[device.id]}</span>
                         )}
@@ -648,6 +713,21 @@ export function StartSheet({
                       </div>
                     )
                   })}
+                {onAddDevice !== undefined && (
+                  <div className="device-line">
+                    <Menu
+                      label="장비 추가"
+                      text="장비 추가"
+                      trigger={<Icon name="plus" />}
+                      items={[
+                        { label: 'Linux', onSelect: () => onAddDevice('linux') },
+                        { label: 'Windows', onSelect: () => onAddDevice('windows') },
+                        { label: 'Mac', onSelect: () => onAddDevice('mac') },
+                        { label: 'VM', onSelect: () => onAddDevice('vm') },
+                      ]}
+                    />
+                  </div>
+                )}
                 {onlyPcOrNone(devices) && (
                   <div className="device-line">
                     <button

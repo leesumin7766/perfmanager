@@ -62,7 +62,7 @@ class SeriesManager:
         with self._lock:
             if self._current is not None and self._current.status in _BUSY_STATES:
                 raise RunError(409, SERIES_BUSY)
-            info = self._runs.start(project_id, body_for(body, users[0]))  # 다른 측정이 있으면 여기서 409
+            info = self._runs.start(project_id, body_for(body, users[0]), series={"id": self._next_id, "order": 1})  # 다른 측정이 있으면 여기서 409
             series = Series(id=self._next_id, project_id=project_id, users=list(users), rest_sec=rest_sec,
                             body=body, run_ids=[info["id"]], current_run_id=info["id"])
             self._next_id += 1
@@ -157,7 +157,8 @@ class SeriesManager:
                     series.status = "running"
                     series.next_at = None
                 try:
-                    info = self._runs.start(series.project_id, body_for(series.body, series.users[index]))
+                    info = self._runs.start(series.project_id, body_for(series.body, series.users[index]),
+                                            series={"id": series.id, "order": index + 1, "first": series.run_ids[0]})
                 except RunError as error:
                     return self._finish(series, "failed", f"{series.users[index]}명 측정을 시작하지 못했습니다: {error.detail}")
                 with self._lock:

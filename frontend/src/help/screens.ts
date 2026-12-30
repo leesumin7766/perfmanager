@@ -29,6 +29,7 @@ export const ROUTE_SCREEN: Record<string, ScreenId> = {
   home: 'home',
   project: 'map', // 탭이 없으면 맵이다(프로젝트 화면의 기본 탭)
   run: 'run',
+  seriesResult: 'run', // 차례 결과 표는 측정 화면의 주제에 든다
   compare: 'compare',
   notFound: 'home',
 }

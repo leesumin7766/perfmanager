@@ -11,7 +11,7 @@ import { Crumbs, ErrorRetry, ErrorText, HomeLink } from '../components/common'
 import { Skeleton, Tabs } from '../components/ui'
 import { isConnectionError, messageOf } from '../errors'
 import { useOnReconnect } from '../hooks'
-import { type MapStatus } from '../map'
+import { nextName, type MapStatus } from '../map'
 import { routeHref, type ProjectTab } from '../route'
 
 // 탭 묶음: 장비(맵 또는 목록), 측정, LLM 모델. 주소의 ?tab=map과 ?tab=devices는 장비 탭 안의 보기다. 없으면 맵이다.
@@ -35,8 +35,9 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
   const [startOpen, setStartOpen] = useState(false)
   const [openedAt, setOpenedAt] = useState(0)
   // 측정 시작 칸을 여는 곳(맵, 측정 목록, 장비 목록)은 이 함수를 쓴다. 누른 시각을 함께 정한다.
+  const [fingerprintIds, setFingerprintIds] = useState<number[]>([]) // 처음 보는 서버라 지문 수락이 필요한 장비
   const [reasons, setReasons] = useState<Partial<Record<number, string>>>({}) // 연결 안 된 장비의 이유(측정 시작 칸의 줄에 보인다)
-  const [openDevice, setOpenDevice] = useState<{ id: number; n: number } | null>(null) // 새 측정 칸의 설정 단추가 연 장비
+  const [openDevice, setOpenDevice] = useState<{ id: number; n: number; fresh?: boolean } | null>(null) // 새 측정 칸의 설정 단추가 연 장비
   const [checkSignal, setCheckSignal] = useState(0) // 측정 시작 칸을 열 때마다 바뀌어, 맵이 키 장비를 잠깐 확인하게 한다
   const openStart = () => {
     setOpenedAt(Date.now())
@@ -275,9 +276,10 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
           resetSignal={resetSignal}
           onOpenStart={openStart}
           openDevice={openDevice}
-          onStatusChange={(next, reasons) => {
+          onStatusChange={(next, reasons, fingerprints) => {
             setStatuses(next)
             setReasons(reasons)
+            setFingerprintIds(fingerprints)
           }}
           pcChosen={pcChosen}
           checkSignal={checkSignal}
@@ -304,6 +306,22 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
         onDevicesChanged={reload}
         statuses={statuses}
         reasons={reasons}
+        fingerprintIds={fingerprintIds}
+        onAddDevice={(kind) => {
+          // 새 측정 칸에서 장비를 만든다. 고른 상태로 두고, 그 장비의 설정 칸을 열며, 닫으면 여기로 돌아온다
+          const base = { windows: 'Windows', linux: 'Linux', mac: 'Mac', vm: 'VM' } as const
+          const name = nextName(base[kind], devices.map((device) => device.name))
+          const body = kind === 'windows' ? { kind: 'windows_remote' as const } : kind === 'mac' ? { kind: 'mac' as const } : { kind: 'linux' as const, is_vm: kind === 'vm' }
+          api
+            .createDevice(id, { name, ...body })
+            .then((created) => {
+              setTouched((current) => ({ ...current, [created.id]: true }))
+              reload()
+              setOpenDevice((current) => ({ id: created.id, n: (current?.n ?? 0) + 1, fresh: true }))
+              goTab('devices')
+            })
+            .catch((caught: unknown) => setError(messageOf(caught)))
+        }}
         onOpenDevice={(deviceId) => {
           setOpenDevice((current) => ({ id: deviceId, n: (current?.n ?? 0) + 1 }))
           goTab('devices') // 장비 설정 칸은 장비 탭 안에 있으므로 그 탭으로 옮긴다(새 측정 칸은 그대로 둔다)

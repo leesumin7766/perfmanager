@@ -97,3 +97,52 @@ export function followTarget(viewed: number, runIds: number[], finished: boolean
   const latest = runIds[runIds.length - 1]
   return latest !== viewed ? latest : null
 }
+
+// ---- 차례 결과 표(사이클 18): 값은 각 측정에 저장된 값을 그대로 옮긴다. 좋고 나쁨은 말하지 않는다. ----
+
+export type SeriesRowInput = {
+  users: number
+  overall: { count: number; rps: number | null; avg: number | null; p95: number | null; failure_percent: number | null } | null
+  devices: Record<string, { cpu: number | null; mem: number | null }>
+}
+
+export type SeriesCell = { cpu: number | null; mem: number | null }
+
+export type SeriesTable = {
+  devices: string[] // 장비 열의 순서(처음 나온 순서)
+  rows: {
+    users: number
+    count: number | null
+    rps: number | null
+    avg: number | null
+    p95: number | null
+    failure: number | null
+    cells: Record<string, SeriesCell>
+  }[]
+}
+
+export function seriesTable(items: SeriesRowInput[]): SeriesTable {
+  const devices: string[] = []
+  for (const item of items) {
+    for (const name of Object.keys(item.devices)) {
+      if (!devices.includes(name)) {
+        devices.push(name)
+      }
+    }
+  }
+  const rows = items.map((item) => ({
+    users: item.users,
+    count: item.overall?.count ?? null,
+    rps: item.overall?.rps ?? null,
+    avg: item.overall?.avg ?? null,
+    p95: item.overall?.p95 ?? null,
+    failure: item.overall?.failure_percent ?? null,
+    cells: Object.fromEntries(devices.map((name) => [name, item.devices[name] ?? { cpu: null, mem: null }])),
+  }))
+  return { devices, rows }
+}
+
+// 표 칸의 글자: 값이 없으면 "-"(0으로 채우지 않는다)
+export function cellText(value: number | null, digits = 1): string {
+  return value === null ? '-' : value.toFixed(digits)
+}

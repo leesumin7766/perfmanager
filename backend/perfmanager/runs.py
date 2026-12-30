@@ -61,13 +61,13 @@ class RunManager:
         with self._lock:
             self._active.pop(run_id, None)
 
-    def start(self, project_id: int, body) -> dict:
+    def start(self, project_id: int, body, series: dict | None = None) -> dict:
         with self._start_gate:
             if self._closed:
                 raise RunError(503, "서버가 종료 중이라 새 측정을 시작할 수 없습니다.")
-            return self._start(project_id, body)
+            return self._start(project_id, body, series)
 
-    def _start(self, project_id: int, body) -> dict:
+    def _start(self, project_id: int, body, series: dict | None = None) -> dict:
         devices, passwords = self._check_request(project_id, body)
         device_names = [device["name"] for device in devices]
         models, llm_json = [], None
@@ -79,6 +79,11 @@ class RunManager:
             run_id, run_dir = self._reserve_run_folder()
             try:
                 job, job_json, job_targets = self._prepare_job(body.job, models, llm_json, run_dir, device_names)
+                if series is not None and job_json is not None:
+                    # 차례로 잰 측정: 차례 번호, 순서, 첫 측정 번호를 작업 설정에 적는다(DB 판은 그대로)
+                    marked = json.loads(job_json)
+                    marked["series"] = {"id": series["id"], "order": series["order"], "first": series.get("first") or run_id}
+                    job_json = json.dumps(marked, ensure_ascii=False)
             except RunError:
                 shutil.rmtree(run_dir, ignore_errors=True)
                 raise

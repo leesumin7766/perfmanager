@@ -229,6 +229,7 @@ export type RunSummary = {
   project_id: number
   name: string
   status: string
+  series_first?: number | null // 차례로 잰 측정이면 그 차례의 첫 측정 번호(목록에서만 온다)
   started_at: string | null
   ended_at: string | null
   interval_sec: number
@@ -253,6 +254,7 @@ export type RunTarget = {
 // 측정 조회 응답의 작업 설정. API 키는 들어 있지 않다.
 type JobInfo = {
   type: string
+  series?: { id: number; order: number; first: number } // 차례로 잰 측정: 차례 번호, 순서, 첫 측정 번호
   model_ids?: number[]
   models?: { id: number; name: string; api: string; base_url: string; model: string; external: boolean }[]
   prompts?: string[]
@@ -331,6 +333,20 @@ export type LoadJobBody = {
   target_name?: string
   variables: Record<string, string>
   visible_variables: string[]
+}
+
+// 차례 결과 표의 값(GET /api/projects/{id}/series/{첫 측정 번호}). 값은 저장된 값을 읽은 것이다.
+export type SeriesResults = {
+  project_name: string
+  first: number
+  rows: {
+    run_id: number
+    name: string
+    order: number
+    users: number | null
+    overall: LoadSummary | null
+    devices: { name: string; cpu: number | null; mem: number | null }[]
+  }[]
 }
 
 // 차례로 재기 진행 상태(GET /api/series/active). state.reason은 멈추거나 실패한 까닭이다.
@@ -427,6 +443,7 @@ export const api = {
   startSeries: (projectId: number, body: RunCreate & { users: number[]; rest_sec: number }) =>
     request<{ id: number; run_ids: number[]; total: number }>('POST', `/api/projects/${projectId}/series`, body),
   activeSeries: () => request<SeriesView | null>('GET', '/api/series/active'),
+  seriesResults: (projectId: number, first: number) => request<SeriesResults>('GET', `/api/projects/${projectId}/series/${first}`),
   stopSeries: (id: number) => request<SeriesView | null>('POST', `/api/series/${id}/stop`),
   getRun: (id: number, signal?: AbortSignal) => request<RunInfo>('GET', `/api/runs/${id}`, undefined, signal),
   getStats: (runId: number, signal?: AbortSignal) => request<RunStats>('GET', `/api/runs/${runId}/stats`, undefined, signal),

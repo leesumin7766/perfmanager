@@ -41,6 +41,7 @@ def list_runs(project_id: Id, conn: Conn):
     rows = conn.execute(
         "SELECT id, name, status, interval_sec, duration_sec, started_at, ended_at,"
         " json_extract(job, '$.type') AS job_type,"
+        " json_extract(job, '$.series.first') AS series_first,"
         f" EXISTS (SELECT 1 FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ({marks}))"
         " AS has_devices,"
         f" (SELECT COUNT(*) FROM run_targets t WHERE t.run_id = runs.id AND t.kind IN ({marks})"
@@ -173,6 +174,12 @@ def get_samples(run_id: Id, conn: Conn, target: str = Query(...), metric: str = 
 @router.get("/runs/{run_id}/stats")
 def get_stats(run_id: Id, conn: Conn, runs: RunManager = Depends(get_manager)):
     run = _run_or_404(conn, run_id)
+    return stats_of(conn, run, runs)
+
+
+def stats_of(conn, run, runs: RunManager) -> dict:
+    """측정 한 건의 통계. 저장된 값만 읽는다. 차례 결과 표도 이 함수를 쓴다."""
+    run_id = run["id"]
     # 시작하지 못한 장비(연결 안 됨, 시작하지 못함)는 그래프와 요약을 만들지 않는다
     rows = conn.execute("SELECT name, kind FROM run_targets WHERE run_id = ? AND start_result IS NULL"
                         " ORDER BY rowid", (run_id,)).fetchall()

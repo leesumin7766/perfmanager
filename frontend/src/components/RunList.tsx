@@ -238,6 +238,9 @@ export function RunList({ projectId, onNew }: { projectId: number; onNew: () => 
                           label={`${run.name} 메뉴`}
                           trigger={<Icon name="more" />}
                           items={[
+                            ...(run.series_first != null
+                              ? [{ label: '차례 결과', onSelect: () => (window.location.hash = routeHref({ name: 'seriesResult', id: run.project_id, first: run.series_first ?? 0 })) }]
+                              : []),
                             {
                               label: '삭제',
                               danger: true,

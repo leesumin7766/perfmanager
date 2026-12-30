@@ -1,6 +1,6 @@
 // 차례로 재기(사이클 17)의 순수 판단 테스트: 접속자 수 칸 검사, 쉬는 시간, 요약과 진행 글자.
 import { describe, expect, it } from 'vitest'
-import { approxText, followingAtOpen, followTarget, isSeries, parseUsers, progressText, restOf, seriesSeconds, seriesSummary } from './seriesRun'
+import { approxText, cellText, followingAtOpen, followTarget, isSeries, parseUsers, progressText, restOf, seriesSeconds, seriesSummary, seriesTable } from './seriesRun'
 
 describe('접속자 수 칸', () => {
   it('쉼표로 여러 값을 읽는다. 앞뒤 공백은 뗀다', () => {
@@ -70,5 +70,26 @@ describe('측정 화면이 차례를 따라가는 규칙', () => {
     expect(followTarget(23, [23, 24], false)).toBeNull() // 아직 끝나지 않았다
     expect(followTarget(25, [23, 24, 25], true)).toBeNull() // 이미 최근 측정이다
     expect(followTarget(99, [23, 24], true)).toBeNull() // 차례의 측정이 아니다
+  })
+})
+
+describe('차례 결과 표', () => {
+  it('행은 접속자 수, 열은 요청과 장비마다의 CPU·메모리, 없는 값은 -', () => {
+    const table = seriesTable([
+      { users: 10, overall: { count: 100, rps: 10, avg: 120, p95: 200, failure_percent: 0 }, devices: { DB: { cpu: 12.5, mem: 40 } } },
+      { users: 50, overall: null, devices: { DB: { cpu: 30, mem: 41 }, WEB: { cpu: 5, mem: 20 } } },
+    ])
+    expect(table.devices).toEqual(['DB', 'WEB'])
+    expect(table.rows[0]).toEqual({
+      users: 10, count: 100, rps: 10, avg: 120, p95: 200, failure: 0,
+      cells: { DB: { cpu: 12.5, mem: 40 }, WEB: { cpu: null, mem: null } },
+    })
+    expect(table.rows[1].count).toBeNull()
+    expect(table.rows[1].cells.WEB).toEqual({ cpu: 5, mem: 20 })
+  })
+  it('없는 값은 -로 보이고 0으로 채우지 않는다', () => {
+    expect(cellText(null)).toBe('-')
+    expect(cellText(12.345)).toBe('12.3')
+    expect(cellText(0, 0)).toBe('0')
   })
 })

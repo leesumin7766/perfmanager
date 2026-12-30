@@ -5,6 +5,7 @@ import { NotFoundPage } from './pages/NotFoundPage'
 import { RunPage } from './pages/RunPage'
 import { ProjectPage } from './pages/ProjectPage'
 import { ProjectsPage } from './pages/ProjectsPage'
+import { SeriesResultPage } from './pages/SeriesResultPage'
 
 export default function App() {
   const route = useRoute()
@@ -18,6 +19,9 @@ export default function App() {
       break
     case 'run':
       page = <RunPage key={route.id} id={route.id} view={route.view ?? null} />
+      break
+    case 'seriesResult':
+      page = <SeriesResultPage key={`${route.id}-${route.first}`} projectId={route.id} first={route.first} />
       break
     case 'compare':
       page = <ComparePage id={route.id} base={route.base} other={route.other} view={route.view ?? null} />
