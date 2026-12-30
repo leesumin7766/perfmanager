@@ -4,7 +4,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from perfmanager.jobs.simple_plan import split_url, write_plan
+from perfmanager.jobs.simple_plan import split_url, write_k6_plan, write_plan
 from test_load_api import _project, _start, _wait_done, env, files  # noqa: F401 - fixture
 
 URL = "https://10.0.0.1:9000/siiru/index.do?a=1&b=<2>"
@@ -75,7 +75,6 @@ def test_run_without_a_scenario_file(env, files, monkeypatch, temp_data_dir):  #
 @pytest.mark.parametrize("change, message", [
     ({"script_path": "C:\\a.jmx"}, "하나를 입력하세요"),
     ({"simple": None}, "하나를 입력하세요"),
-    ({"tool": "k6"}, "JMeter에서만"),
     ({"variables": {"A": "1"}}, "변수를 넣을 수 없습니다"),
     ({"simple": {"url": "http://u:secret-pw@a.test", "users": 1, "duration_sec": 5, "think_sec": 0}}, "비밀번호를 넣을 수 없습니다"),
     ({"simple": {"url": "http://a.test", "users": 1001, "duration_sec": 5, "think_sec": 0}}, ""),
@@ -86,3 +85,53 @@ def test_bad_simple_job(env, files, change, message):  # noqa: F811
     assert response.status_code == 422
     assert message in response.text
     assert "secret-pw" not in response.text
+
+
+# ---- k6 간단 시나리오(사이클 7): JMeter와 같은 조건 ----
+
+import json  # noqa: E402
+
+
+def _k6_text(tmp_path, **kwargs):
+    path = tmp_path / "scenario.js"
+    args = {"url": URL, "users": 30, "duration_sec": 120, "think_sec": 0.5}
+    args.update(kwargs)
+    write_k6_plan(path, **args)
+    return path.read_text(encoding="utf-8")
+
+
+def test_k6_plan_has_what_was_asked(tmp_path):
+    text = _k6_text(tmp_path)
+    assert "'ramping-vus'" in text
+    assert '{"duration": "10s", "target": 30}, {"duration": "110s", "target": 30}' in text  # 늘리는 10초, 그다음 유지
+    assert json.dumps("https://10.0.0.1:9000/siiru/index.do?a=1&b=%3C2%3E") in text  # 주소는 JMeter와 같다
+    assert json.dumps("GET /siiru/index.do") in text  # 요청 이름에는 질의가 없다
+    assert "{ timeout: '30s'" in text  # 응답 제한 30초
+    assert "http.expectedStatuses({ min: 200, max: 399 })" in text  # 400 이상과 연결 실패는 실패다
+    assert "sleep(0.5);" in text  # 요청 뒤에 쉰다
+
+
+def test_k6_no_pause_when_zero(tmp_path):
+    assert "sleep(" not in _k6_text(tmp_path, think_sec=0)
+
+
+def test_k6_values_are_json_quoted(tmp_path):
+    # 따옴표, 역슬래시, 꺽쇠는 퍼센트 부호화되어 코드 안에서 문자열로만 남는다
+    text = _k6_text(tmp_path, url='http://a.test/x"quoted\\back?q=<tag>')
+    assert json.dumps("http://a.test:80/x%22quoted%5Cback?q=%3Ctag%3E") in text
+    assert "</script>" not in text
+    with pytest.raises(ValueError):  # 공백이 든 주소는 막는다
+        _k6_text(tmp_path, url='http://a.test/x"); process.exit(1); //')
+
+
+def test_k6_run_without_a_scenario_file(env, files, monkeypatch, temp_data_dir):  # noqa: F811
+    app, client, fakes, clock = env
+    job = {"type": "load", "tool": "k6", "tool_path": files["k6"],
+           "simple": {"url": "http://a.test:81/x", "users": 2, "duration_sec": 5, "think_sec": 1}}
+    response = _start(client, _project(client), job)
+    assert response.status_code == 201, response.text
+    run_id = response.json()["id"]
+    info = _wait_done(client, run_id)
+    assert info["job"]["simple"] == {"url": "http://a.test:81/x", "users": 2, "duration_sec": 5, "think_sec": 1.0}
+    assert (temp_data_dir / "runs" / str(run_id) / "scenario.js").is_file()
+    assert not (temp_data_dir / "runs" / str(run_id) / "scenario.jmx").exists()

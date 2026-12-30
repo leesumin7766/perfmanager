@@ -215,8 +215,6 @@ class LoadJobIn(InputModel):
     def check_visible(self):
         if (self.script_path is None) == (self.simple is None):
             raise ValueError("시나리오 파일 경로나 간단 시나리오 가운데 하나를 입력하세요.")
-        if self.simple is not None and self.tool != "jmeter":
-            raise ValueError("간단 시나리오는 JMeter에서만 쓸 수 있습니다.")
         if self.simple is not None and self.variables:
             raise ValueError("간단 시나리오에는 변수를 넣을 수 없습니다.")
         if len(set(self.visible_variables)) != len(self.visible_variables):

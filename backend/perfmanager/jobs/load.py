@@ -25,7 +25,7 @@ from ..load_results import (Aggregator, CsvTail, GroupEvent, JMeterEvents, K6Eve
                             UsersEvent, local_time_text)
 from ..load_tools import find_java
 from .base import Job
-from .simple_plan import split_url, write_plan
+from .simple_plan import split_url, write_k6_plan, write_plan
 
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CTRL_BREAK_EVENT = 1
@@ -169,7 +169,7 @@ def prepare(tool: str, tool_path: str, script_path: str | None, variables: dict[
         raise LoadError(422, f"보이기로 한 변수 '{unknown[0]}'이(가) 변수 목록에 없습니다.")
     tool_file = validate_tool_path(tool, tool_path)
     if simple is not None:
-        script = run_dir / "scenario.jmx"
+        script = run_dir / ("scenario.js" if tool == "k6" else "scenario.jmx")
         default_target = split_url(simple["url"])[1]
     else:
         script = validate_script_path(tool, script_path)
@@ -192,7 +192,7 @@ def prepare(tool: str, tool_path: str, script_path: str | None, variables: dict[
                                    str(run_dir / "jmeter.log"), variables)]
         env = dict(os.environ)
     if simple is not None:
-        write_plan(script, **simple)
+        (write_k6_plan if tool == "k6" else write_plan)(script, **simple)
     secrets: set[str] = set()
     for name, value in variables.items():
         if name not in visible and value:

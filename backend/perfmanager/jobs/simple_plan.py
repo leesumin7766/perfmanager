@@ -1,5 +1,6 @@
 """주소, 접속자 수, 시간만으로 JMeter 시나리오(.jmx)를 만든다."""
 
+import json
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree as ET
@@ -94,3 +95,41 @@ def write_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: f
         _prop(pause, "int", "ActionProcessor.target", 0)
         _prop(pause, "string", "ActionProcessor.duration", round(think_sec * 1000))
     ET.ElementTree(root).write(path, encoding="UTF-8", xml_declaration=True)
+
+
+def write_k6_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: float) -> None:
+    """JMeter(write_plan)와 같은 조건의 k6 시나리오(scenario.js)를 쓴다.
+    값은 모두 json.dumps로 넣는다: 따옴표, 역슬래시, 줄바꿈이 있어도 코드가 바뀌지 않는다."""
+    scheme, host, port, target = split_url(url)
+    full = f"{scheme}://{host}:{port}{target}"
+    name = "GET " + target.split("?")[0]
+    ramp = ramp_seconds(duration_sec)
+    stages = [{"duration": f"{ramp}s", "target": users}] if ramp > 0 else []
+    stages.append({"duration": f"{duration_sec - ramp}s", "target": users})
+    pause = f"  sleep({round(think_sec, 3)});\n" if think_sec > 0 else ""
+    text = (
+        "// perfmanager가 주소, 접속자 수, 시간으로 만든 시나리오입니다.\n"
+        "import http from 'k6/http';\n"
+        "import { sleep } from 'k6';\n\n"
+        "export const options = {\n"
+        "  scenarios: {\n"
+        "    users: {\n"
+        "      executor: 'ramping-vus',\n"
+        "      startVUs: 0,\n"
+        f"      stages: {_json(stages)},\n"
+        "      gracefulStop: '0s',\n"
+        "    },\n"
+        "  },\n"
+        "};\n\n"
+        # 400 이상과 연결 실패(0)는 실패다. 넘겨주기는 k6가 따라간다(최대 10번). 쿠키는 가상 사용자마다 유지한다.
+        "http.setResponseCallback(http.expectedStatuses({ min: 200, max: 399 }));\n\n"
+        "export default function () {\n"
+        f"  http.get({_json(full)}, {{ timeout: '{RESPONSE_TIMEOUT_MS // 1000}s', tags: {{ name: {_json(name)} }} }});\n"
+        f"{pause}"
+        "}\n"
+    )
+    path.write_text(text, encoding="utf-8")
+
+
+def _json(value) -> str:
+    return json.dumps(value, ensure_ascii=False)
