@@ -361,7 +361,8 @@ def test_rps_uses_first_to_last_completion():
     agg = Aggregator()
     for index in range(11):
         agg.add_request(RequestEvent("a", BASE_MS + index * 100, 1.0, False))  # 1.0초 동안 11건
-    assert agg.result("k6", False, 0)["overall"]["rps"] == pytest.approx(11.0)
+    # 손 계산: 첫 요청은 끝 BASE, 걸린 시간 1ms라 시작 BASE-1ms. 마지막 끝 BASE+1000ms → 1.001초. 11 ÷ 1.001
+    assert agg.result("k6", False, 0)["overall"]["rps"] == pytest.approx(11 / 1.001)
 
 
 def test_empty_result_has_no_numbers():

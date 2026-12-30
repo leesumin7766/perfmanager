@@ -93,3 +93,19 @@ describe('차례 결과 표', () => {
     expect(cellText(0, 0)).toBe('0')
   })
 })
+
+// 측정 비교 평균의 "까지"(사이클 44 추가): 끊긴 쪽의 평균 칸에만 붙는다.
+describe('compareRows 까지 값', () => {
+  it('평균 행에만 끊긴 초를 싣고, 없는 쪽은 비운다', async () => {
+    const { compareRows } = await import('./series')
+    const summary = { count: 3, avg: 10, max: 12, p95: 11.8 }
+    const base = [{ name: '이 PC', kind: 'windows', metrics: { cpu_percent: summary }, shortUntilSec: 6 }]
+    const other = [{ name: '이 PC', kind: 'windows', metrics: { cpu_percent: summary }, shortUntilSec: null }]
+    const rows = compareRows(base, other)
+    const avg = rows.find((row) => row.metric === 'cpu_percent' && row.stat === 'avg')
+    const max = rows.find((row) => row.metric === 'cpu_percent' && row.stat === 'max')
+    expect(avg?.baseShortUntilSec).toBe(6)
+    expect(avg?.otherShortUntilSec).toBeNull()
+    expect(max?.baseShortUntilSec).toBeUndefined()
+  })
+})

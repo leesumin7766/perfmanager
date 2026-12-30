@@ -271,13 +271,16 @@ class _Second:
     users_ms: int = -1
 
 
-def _summary(durations: array, failed: int, first_ms: int | None, last_ms: int | None) -> dict:
+RATE_MIN_SEC = 1  # 이보다 짧은 시간으로 나누면 값이 과장되므로 넣지 않는다
+
+def _summary(durations: array, failed: int, rate_seconds: float | None) -> dict:
+    """요약. 초당 요청 수는 요청 수 ÷ rate_seconds다. rate_seconds는 호출하는 쪽이 정한다(기준은 측정 결과의 rate_seconds 설명을 본다)."""
     count = len(durations)
     if count == 0:
         return {"count": 0, "failed": 0, "failure_percent": None, "avg": None, "median": None,
-                "p95": None, "p99": None, "max": None, "rps": None}
+                "p95": None, "p99": None, "max": None, "rps": None, "rate_seconds": None}
     values = sorted(durations)
-    span = (last_ms - first_ms) / 1000 if first_ms is not None and last_ms is not None else 0
+    usable = rate_seconds is not None and rate_seconds >= RATE_MIN_SEC
     return {
         "count": count,
         "failed": failed,
@@ -287,7 +290,8 @@ def _summary(durations: array, failed: int, first_ms: int | None, last_ms: int |
         "p95": percentile(values, 0.95),
         "p99": percentile(values, 0.99),
         "max": values[-1],
-        "rps": count / span if span >= 1 else None,  # 1초 미만이면 넣지 않는다
+        "rps": count / rate_seconds if usable else None,
+        "rate_seconds": round(rate_seconds, 3) if usable else None,  # 초당 요청 수를 나눈 시간(초). 옛 결과에는 없다
     }
 
 
@@ -307,17 +311,28 @@ class _NameTotals:
         self.failed = 0
         self.first_ms: int | None = None
         self.last_ms: int | None = None
+        self.first_start_ms: float | None = None  # 가장 이른 요청의 시작(끝 − 걸린 시간)
+        self.last_end_ms: int | None = None  # 가장 늦은 요청의 끝
         self.codes: Counter = Counter()  # 실패한 요청의 응답 코드별 건수(요청에만 쓴다)
 
     @property
     def count(self) -> int:
         return len(self.durations)
 
-    def add(self, event: RequestEvent) -> None:
+    def add(self, event) -> None:
         self.durations.append(event.duration_ms)
         self.failed += 1 if event.failed else 0
         self.first_ms = event.end_ms if self.first_ms is None else min(self.first_ms, event.end_ms)
         self.last_ms = event.end_ms if self.last_ms is None else max(self.last_ms, event.end_ms)
+        start = event.end_ms - event.duration_ms
+        self.first_start_ms = start if self.first_start_ms is None else min(self.first_start_ms, start)
+        self.last_end_ms = event.end_ms if self.last_end_ms is None else max(self.last_end_ms, event.end_ms)
+
+    def span_seconds(self) -> float | None:
+        """첫 요청의 시작부터 마지막 요청의 끝까지(초). 요청이 없으면 None."""
+        if self.first_start_ms is None or self.last_end_ms is None:
+            return None
+        return (self.last_end_ms - self.first_start_ms) / 1000
 
 
 class Aggregator:
@@ -450,23 +465,56 @@ class Aggregator:
 
     # ---- 전체 결과 ----
 
-    def result(self, tool: str, threshold_failed: bool, unpaired: int) -> dict:
+    def result(self, tool: str, threshold_failed: bool, unpaired: int, planned_sec: float | None = None) -> dict:
+        """결과 요약. 초당 요청 수의 기준(rate_seconds):
+        - planned_sec이 있으면(주소 방식이 끝까지 돌았다): 고른 부하 시간과 (첫 요청 시작 ~ 마지막 요청 끝) 가운데 긴 쪽.
+        - 없으면(시나리오 파일, 멈춘 측정, 직접 종료): 첫 요청 시작부터 마지막 요청 끝까지.
+        k6의 이름별 값은 전체와 같은 시간으로 나눈다(이름별 합이 전체와 같게). JMeter의 이름과 묶음은 자기 첫 시작 ~ 마지막 끝이다."""
+        total = self.overall
+        groups_items = list(self._groups.items())
+        overall_durations, overall_failed, overall_span = total.durations, self._overall_failed, total.span_seconds()
+        if tool == "jmeter" and total.count == 0 and groups_items:
+            # 하위 요청 없이 묶음(트랜잭션)만 저장된 JMeter 결과: 묶음 하나를 샘플 하나로 센다
+            overall_durations, overall_failed, overall_span = _merge([t for _n, t in groups_items])
+        overall_rate = _rate(overall_span, planned_sec)
         names = []
         for name, totals in self._names.items():
-            names.append({"name": name, **_summary(totals.durations, totals.failed, totals.first_ms, totals.last_ms),
+            rate = totals.span_seconds() if tool == "jmeter" else overall_rate
+            names.append({"name": name, **_summary(totals.durations, totals.failed, rate),
                           "codes": _top_codes(totals.codes)})
-        groups = [{"name": name, **_summary(totals.durations, totals.failed, totals.first_ms, totals.last_ms)}
-                  for name, totals in self._groups.items()]
-        total = self.overall
+        groups = [{"name": name, **_summary(totals.durations, totals.failed, totals.span_seconds())}
+                  for name, totals in groups_items]
         return {
             "tool": tool,
-            "overall": _summary(total.durations, self._overall_failed, self.first_ms, self.last_ms),
+            "overall": _summary(overall_durations, overall_failed, overall_rate),
             "names": names,
             "groups": groups,
             "late_samples": self.late,
             "unpaired_requests": unpaired,
             "threshold_failed": threshold_failed,
         }
+
+
+def _rate(span: float | None, planned_sec: float | None) -> float | None:
+    if planned_sec is not None:
+        return planned_sec if span is None else max(planned_sec, span)
+    return span
+
+
+def _merge(parts: list) -> tuple[array, int, float | None]:
+    durations = array("d")
+    failed = 0
+    starts = []
+    ends = []
+    for part in parts:
+        durations.extend(part.durations)
+        failed += part.failed
+        if part.first_start_ms is not None:
+            starts.append(part.first_start_ms)
+        if part.last_end_ms is not None:
+            ends.append(part.last_end_ms)
+    span = (max(ends) - min(starts)) / 1000 if starts and ends else None
+    return durations, failed, span
 
 
 MIXED_NOTE = "이 측정은 묶음과 개별 요청을 함께 센 값일 수 있습니다. 묶음 이름의 줄을 보세요."

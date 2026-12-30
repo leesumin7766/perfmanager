@@ -50,6 +50,7 @@ function sidesOf(run: RunInfo, stats: RunStats, deviceNames: string[]): CompareS
     name: target.name,
     kind: target.kind,
     metrics: stats.targets.find((stat) => stat.name === target.name)?.metrics ?? {},
+    shortUntilSec: stats.targets.find((stat) => stat.name === target.name)?.short_until_sec ?? null,
   }))
 }
 

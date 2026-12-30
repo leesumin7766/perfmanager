@@ -283,7 +283,8 @@ export type LoadSummary = {
   p95: number | null
   p99: number | null
   max: number | null
-  rps: number | null // 첫 요청이 끝난 때부터 마지막 요청이 끝난 때까지 1초 이상일 때만
+  rps: number | null // 요청 수 ÷ rate_seconds. rate_seconds가 1초 미만이거나 없으면 null
+  rate_seconds?: number | null // 초당 요청 수를 나눈 시간(초). 옛 결과에는 이 키가 없다
 }
 
 // 요청 이름과 묶음 이름은 같은 모양이다. codes는 실패한 요청의 응답 코드별 건수(많은 순, 10가지와 "그 밖"). 옛 결과와 묶음에는 없다.

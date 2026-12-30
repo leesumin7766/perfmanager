@@ -178,6 +178,7 @@ class LoadSpec:
     env: dict | None = field(default=None, repr=False)  # None이면 perfmanager의 환경을 그대로 물려준다
     log_path: str | None = None  # 도구가 쓰는 로그(JMeter jmeter.log). 끝난 뒤 값을 가린다
     scratch: tuple[str, ...] = ()  # 측정이 끝나면 지울 파일(본문이 들어간 JMeter 시나리오)
+    planned_sec: float | None = None  # 주소 방식의 고른 부하 시간(초). 끝까지 돌면 초당 요청 수를 이 시간으로 나눈다
 
 
 def secret_forms(value: str) -> set[str]:
@@ -245,7 +246,8 @@ def prepare(tool: str, tool_path: str, script_path: str | None, variables: dict[
     spec = LoadSpec(tool=tool, target=target, argv=argv, workdir=str(script.parent), result_path=result,
                     console_path=console, secrets=tuple(sorted(secrets, key=len, reverse=True)), env=env,
                     log_path=str(run_dir / "jmeter.log") if tool == "jmeter" else None,
-                    scratch=(str(script),) if tool == "jmeter" and body is not None else ())
+                    scratch=(str(script),) if tool == "jmeter" and body is not None else (),
+                    planned_sec=float(simple["duration_sec"]) if simple is not None else None)
     job_json = json.dumps({
         "type": "load", "tool": tool, "tool_path": tool_path, "script_path": script_path,
         "target_name": target, "variables": sorted(variables),  # 이름만 남긴다
@@ -670,7 +672,9 @@ class LoadJob(Job):
                 self._fail("측정값이 없습니다.")
             return
         unpaired = self._events.unpaired() if self._events is not None else 0
-        self._result = self._aggregator.result(self._spec.tool, self._threshold_failed, unpaired)
+        # 직접 종료면 고른 시간까지 가지 않았으므로 실제 걸린 시간으로 나눈다
+        planned = None if self._stop_requested else self._spec.planned_sec
+        self._result = self._aggregator.result(self._spec.tool, self._threshold_failed, unpaired, planned_sec=planned)
         if self._stop_requested or code == 0 or self._threshold_failed:
             self._status = "completed"  # 사용자가 끝냈거나 완료다. k6의 99는 기준 미달이지 실패가 아니다
             return

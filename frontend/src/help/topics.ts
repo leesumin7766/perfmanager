@@ -529,7 +529,7 @@ export const TERMS: Term[] = [
   {
     term: '초당 요청 수',
     meaning: '1초 동안 끝난 요청의 수입니다.',
-    reading: '부하 그래프에서 높을수록 많이 처리했다는 뜻입니다.',
+    reading: '부하 그래프에서 높을수록 많이 처리했다는 뜻입니다. 요청 수를 부하를 준 시간으로 나눈 값입니다. 그 시간이 1초 미만이면 “-”입니다.',
     metrics: ['load_requests_per_sec'],
   },
   {

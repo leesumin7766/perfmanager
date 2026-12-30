@@ -86,7 +86,7 @@ def test_transaction_file_groups_are_listed_by_name_with_their_own_values():
 def test_transaction_file_has_no_overall_group_average():
     header, rows = _read_transaction()
     _, result = _aggregate(header, rows)
-    assert set(result["overall"]) == {"count", "failed", "failure_percent", "avg", "median", "p95", "p99", "max", "rps"}
+    assert set(result["overall"]) == {"count", "failed", "failure_percent", "avg", "median", "p95", "p99", "max", "rps", "rate_seconds"}
     assert result["overall"]["count"] == 9  # 묶음 5개는 전체에 들어가지 않는다
 
 
@@ -128,7 +128,7 @@ def test_group_only_file_is_a_result_with_no_individual_requests():
     rows = [[str(BASE_MS), "40", "묶음만", "", "Number of samples in transaction : 2, number of failing samples : 0", "true"]]
     aggregator, result = _aggregate(header, rows)
     assert aggregator.has_groups is True
-    assert result["overall"]["count"] == 0
+    assert result["overall"]["count"] == 1  # 하위 요청 없이 묶음만 저장된 JMeter: 묶음 하나가 샘플 하나다(사이클 44)
     assert result["groups"][0]["name"] == "묶음만" and result["groups"][0]["avg"] == 40
 
 

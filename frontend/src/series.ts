@@ -247,7 +247,7 @@ export function compareProblem(
 }
 
 type CompareSummary = { count: number; avg: number; max: number; p95: number }
-export type CompareSide = { name: string; kind: string; metrics: Record<string, CompareSummary> }
+export type CompareSide = { name: string; kind: string; metrics: Record<string, CompareSummary>; shortUntilSec?: number | null }
 export type CompareStat = 'avg' | 'max' | 'p95'
 const COMPARE_STATS: CompareStat[] = ['avg', 'max', 'p95']
 export type CompareRow = {
@@ -259,6 +259,8 @@ export type CompareRow = {
   other: number | null
   diff: number | null // 비교 − 기준, 반올림 전 값
   percent: number | null // 기준이 0이면 null
+  baseShortUntilSec?: number | null // 평균 칸에만: 기준 장비가 이 초까지만 값이 있다
+  otherShortUntilSec?: number | null // 평균 칸에만: 비교 장비가 이 초까지만 값이 있다
 }
 
 // 장비 이름과 종류가 모두 같아야 같은 장비다. 이름이 같아도 종류가 다르면 따로 적는다.
@@ -285,7 +287,10 @@ export function compareRows(base: CompareSide[], other: CompareSide[]): CompareR
         const otherValue = entry.other?.metrics[metric]?.[stat] ?? null
         const diff = baseValue !== null && otherValue !== null ? otherValue - baseValue : null
         const percent = diff !== null && baseValue !== null && baseValue !== 0 ? (diff / baseValue) * 100 : null
-        rows.push({ name: entry.name, kind: entry.kind, metric, stat, base: baseValue, other: otherValue, diff, percent })
+        const short = stat === 'avg'
+          ? { baseShortUntilSec: entry.base?.shortUntilSec ?? null, otherShortUntilSec: entry.other?.shortUntilSec ?? null }
+          : {}
+        rows.push({ name: entry.name, kind: entry.kind, metric, stat, base: baseValue, other: otherValue, diff, percent, ...short })
       }
     }
   }

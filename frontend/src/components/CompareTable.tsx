@@ -1,6 +1,6 @@
 import type { CompareRow } from '../series'
 import { deltaMark } from '../resultRules'
-import { formatDiff, formatMetricValue, formatPercentChange, metricLabel, targetLabel } from '../format'
+import { formatDiff, formatMetricValue, formatPercentChange, metricLabel, shortUntilText, targetLabel } from '../format'
 import { Tip } from './ui'
 
 // 비교 표. 값은 서버 통계를 그대로 쓰고 차이와 증감률만 계산한다. 색으로 좋고 나쁨을 나누지 않는다.
@@ -29,8 +29,14 @@ export function CompareTable({ rows, mixedMemory }: { rows: CompareRow[]; mixedM
             <tr key={`${row.kind}:${row.name}:${row.metric}:${row.stat}`}>
               <td>{rows[index - 1]?.name === row.name && rows[index - 1]?.kind === row.kind ? <span className="sr-only">{targetLabel(row)}</span> : targetLabel(row)}</td>
               <td>{metricLabel(row.metric)}</td>
-              <td className="num">{formatMetricValue(row.metric, row.base)}</td>
-              <td className="num">{formatMetricValue(row.metric, row.other)}</td>
+              <td className="num">
+                {formatMetricValue(row.metric, row.base)}
+                {row.baseShortUntilSec != null && <span className="cell-sub">{shortUntilText(row.baseShortUntilSec)}</span>}
+              </td>
+              <td className="num">
+                {formatMetricValue(row.metric, row.other)}
+                {row.otherShortUntilSec != null && <span className="cell-sub">{shortUntilText(row.otherShortUntilSec)}</span>}
+              </td>
               <td className="num">{formatDiff(row.metric, row.diff)}</td>
               <td className="num">
                 {deltaMark(row.percent)} {formatPercentChange(row.percent)}

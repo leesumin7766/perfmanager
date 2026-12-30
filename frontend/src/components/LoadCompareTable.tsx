@@ -67,7 +67,10 @@ export function LoadCompareTable({ rows }: { rows: LoadCompareRow[] }) {
               </td>
               <td className="nowrap">{row.metric}</td>
               <td className="num">{formatLoadField(row.field, row.base)}</td>
-              <td className="num">{formatLoadField(row.field, row.other)}</td>
+              <td className="num">
+                {formatLoadField(row.field, row.other)}
+                {row.basisDiffers === true && <span className="cell-sub">계산 기준이 다름</span>}
+              </td>
               <td className="num">{formatLoadDiff(row.field, row.diff)}</td>
               <td className="num">
                 {deltaMark(row.percent)} {formatPercentChange(row.percent)}

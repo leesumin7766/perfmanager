@@ -640,6 +640,7 @@ export type LoadCompareRow = {
   other: number | null
   diff: number | null // 비교 − 기준
   percent: number | null // 기준이 0이거나 한쪽이 없으면 null
+  basisDiffers?: boolean // 초당 요청 수: 한쪽은 옛 결과이고 한쪽은 새 결과라 계산 기준이 다르다
 }
 
 // 비교하는 지표. 전체와 요청 이름별 모두 이 순서다.
@@ -663,7 +664,9 @@ function compareFields(group: LoadCompareRow['group'], name: string, base: LoadS
     const o = typeof otherValue === 'number' ? otherValue : null
     const diff = b !== null && o !== null ? o - b : null
     const percent = diff !== null && b !== null && b !== 0 ? (diff / b) * 100 : null
-    return { group, name, field: key, metric: group === 'group' ? groupMetric(key, label) : label, base: b, other: o, diff, percent }
+    // 옛 결과에는 rate_seconds 키가 없다. 한쪽만 있으면 계산 기준이 다르다
+    const basisDiffers = key === 'rps' && base !== null && other !== null && ('rate_seconds' in base) !== ('rate_seconds' in other)
+    return { group, name, field: key, metric: group === 'group' ? groupMetric(key, label) : label, base: b, other: o, diff, percent, basisDiffers }
   })
 }
 
