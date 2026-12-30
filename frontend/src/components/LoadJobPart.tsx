@@ -24,6 +24,7 @@ import type { FieldErrors } from '../startForm'
 import { Field, Icon, Segmented, Skeleton, Tip } from './ui'
 import { ToolDownload } from './ToolDownload'
 import { useLoadTools } from './useLoadTools'
+import { isSeries, parseUsers } from '../seriesRun'
 
 // 측정 시작의 "부하 테스트" 부분. 도구, 주소 또는 시나리오 파일, 변수. 값은 화면 상태에만 있다(저장은 상위 화면이 한다).
 // 도구 경로와 대상 이름은 상위 화면의 "고급 설정" 자리(advancedSlot)에 그린다. 시작 검사(23·24단계)와 기억 규칙은 load.ts와 그대로 같다.
@@ -366,6 +367,8 @@ export function LoadJobPart({
 // 주소만 넣는 시험의 입력(JMeter). 서버가 이 값으로 시나리오를 만든다. 칸마다 이름표가 있다.
 function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: (next: LoadForm) => void; errors: FieldErrors }) {
   const { url, users, seconds, think } = value.simple
+  const parsedUsers = parseUsers(users)
+  const multi = parsedUsers.ok && isSeries(parsedUsers.users)
   return (
     <div className="fields">
       <div className="wide">
@@ -383,9 +386,17 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
           )}
         </Field>
       </div>
-      <Field label="동시 접속자 수" name="users" error={errors.users ?? null}>
+      <Field label="동시 접속자 수" name="users" error={errors.users ?? null} tip="한 명만 넣으면 한 번 잽니다. 쉼표로 여러 명을 넣으면(예: 10, 50, 100) 차례로 잽니다.">
         {(control) => (
-          <input {...control} type="number" min={1} max={1000} value={users} onChange={(event) => onChange(changeSimple(value, { users: event.target.value }))} />
+          <input
+            {...control}
+            type="text"
+            inputMode="numeric"
+            value={users}
+            onChange={(event) => onChange(changeSimple(value, { users: event.target.value }))}
+            placeholder="10"
+            autoComplete="off"
+          />
         )}
       </Field>
       <Field label="시험 시간(초)" name="seconds" error={errors.seconds ?? null}>
@@ -393,7 +404,7 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
           <input {...control} type="number" min={1} max={86400} value={seconds} onChange={(event) => onChange(changeSimple(value, { seconds: event.target.value }))} />
         )}
       </Field>
-      <Field label="쉬는 시간(초)" name="think" error={errors.think ?? null} tip="요청과 요청 사이에 쉬는 시간입니다. 0초면 부하가 훨씬 커집니다.">
+      <Field label="요청 사이 쉬는 시간(초)" name="think" error={errors.think ?? null} tip="요청과 요청 사이에 쉬는 시간입니다. 0초면 부하가 훨씬 커집니다.">
         {(control) => (
           <input
             {...control}
@@ -406,6 +417,20 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
           />
         )}
       </Field>
+      {multi && (
+        <Field label="측정 사이 쉬는 시간(초)" name="rest" error={errors.rest ?? null} tip="접속자 수마다 측정이 끝난 뒤 이만큼 쉬고 다음을 시작합니다.">
+          {(control) => (
+            <input
+              {...control}
+              type="number"
+              min={0}
+              max={600}
+              value={value.simple.rest}
+              onChange={(event) => onChange(changeSimple(value, { rest: event.target.value }))}
+            />
+          )}
+        </Field>
+      )}
     </div>
   )
 }

@@ -1,6 +1,7 @@
 // 부하 측정(k6·JMeter) 화면의 계산. 화면 코드는 여기 있는 함수를 부르고, 계산은 하지 않는다.
 // 서버의 검사와 같은 규칙을 먼저 보여 주되, 최종 판단은 서버가 한다.
 import type uPlot from 'uplot'
+import { isSeries, parseUsers, restOf } from './seriesRun'
 import type { LoadJobBody, LoadName, LoadResult, LoadSummary, LoadTools, RunStats, SimplePlan, ToolItem } from './api'
 
 type LoadTool = 'k6' | 'jmeter'
@@ -14,7 +15,7 @@ type LoadPaths = { toolPath: string; scriptPath: string }
 export type LoadCheck = { tool: LoadTool; toolPath: string; version: string }
 
 // 주소만 넣고 하는 시험(JMeter)의 입력. 칸에 적은 그대로의 글자다.
-type SimpleForm = { url: string; users: string; seconds: string; think: string }
+type SimpleForm = { url: string; users: string; seconds: string; think: string; rest: string }
 
 export type LoadForm = {
   tool: LoadTool
@@ -42,7 +43,7 @@ export const EMPTY_LOAD_FORM: LoadForm = {
   tool: 'k6',
   paths: { k6: EMPTY_PATHS, jmeter: EMPTY_PATHS },
   useFile: { k6: false, jmeter: false },
-  simple: { url: '', users: '10', seconds: '60', think: '1' },
+  simple: { url: '', users: '10', seconds: '60', think: '1', rest: '10' },
   targetName: '',
   variables: [],
   confirmed: false,
@@ -82,23 +83,33 @@ function simpleProblems(simple: SimpleForm): string[] {
     problems.push('주소는 http:// 또는 https://로 시작해야 하고 공백이 없어야 합니다.')
   }
   const whole = (text: string, max: number) => /^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= max
-  if (!whole(simple.users, 1000)) {
-    problems.push('동시 접속자 수는 1부터 1000까지의 정수로 입력하세요.')
+  // 접속자 수는 한 명이거나 쉼표로 나눈 여러 명(차례로 재기, 2~10개)이다
+  const users = parseUsers(simple.users)
+  if (!users.ok) {
+    problems.push(users.message)
+  } else if (isSeries(users.users) && restOf(simple.rest) === null) {
+    problems.push('측정 사이 쉬는 시간은 0초부터 600초까지 입력하세요.')
   }
   if (!whole(simple.seconds, 86400)) {
     problems.push('시험 시간은 1초부터 86400초까지의 정수로 입력하세요.')
   }
   const think = Number(simple.think)
   if (simple.think.trim() === '' || !(think >= 0 && think <= 60)) {
-    problems.push('쉬는 시간은 0초부터 60초까지 입력하세요.')
+    problems.push('요청 사이 쉬는 시간은 0초부터 60초까지 입력하세요.')
   }
   return problems
+}
+
+// 차례로 재기의 접속자 수 칸은 여러 값이다. 측정 본문에는 첫 값을 넣는다(서버가 값마다 다시 넣는다).
+function firstUsers(text: string): number {
+  const parsed = parseUsers(text)
+  return parsed.ok ? parsed.users[0] : Number(text)
 }
 
 function simpleBody(simple: SimpleForm): SimplePlan {
   return {
     url: simple.url.trim(),
-    users: Number(simple.users),
+    users: firstUsers(simple.users),
     duration_sec: Number(simple.seconds),
     think_sec: Number(simple.think),
   }
@@ -431,7 +442,7 @@ export function restorePrefs(raw: string | null): LoadPrefs | null {
     const simple = { ...EMPTY_LOAD_FORM.simple }
     if (typeof record.simple === 'object' && record.simple !== null) {
       const item = record.simple as Record<string, unknown>
-      for (const key of ['url', 'users', 'seconds', 'think'] as const) {
+      for (const key of ['url', 'users', 'seconds', 'think', 'rest'] as const) {
         const text = item[key]
         if (typeof text === 'string') {
           simple[key] = text

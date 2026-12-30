@@ -13,12 +13,12 @@ describe('부하 칸의 고칠 것을 모두 돌려준다', () => {
     const problems = loadProblems({
       ...EMPTY_LOAD_FORM,
       paths: { ...EMPTY_LOAD_FORM.paths, k6: { toolPath: 'C:\\tools\\k6\\k6.exe', scriptPath: '' } },
-      simple: { url: '', users: '0', seconds: '60', think: '' },
+      simple: { url: '', users: '0', seconds: '60', think: '', rest: '10' },
     })
     expect(problems).toEqual([
       '시험할 주소를 입력하세요.',
-      '동시 접속자 수는 1부터 1000까지의 정수로 입력하세요.',
-      '쉬는 시간은 0초부터 60초까지 입력하세요.',
+      '접속자 수는 1부터 1000까지의 정수를 쉼표로 나눠 입력하세요.',
+      '요청 사이 쉬는 시간은 0초부터 60초까지 입력하세요.',
       '부하를 줘도 되는 대상인지 확인하세요.',
     ])
   })

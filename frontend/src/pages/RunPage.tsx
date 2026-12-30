@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { api, type LlmAnswer, type RunInfo, type RunStats, type RunTarget } from '../api'
 import { messageOf } from '../errors'
+import { SeriesBar } from '../components/SeriesBar'
 import { availableDeviceMetrics, availableLoadMetrics, isLoadRun, overlayPlan, simpleText } from '../load'
 import { notStartedNote } from '../startCheck'
 import { deviceSummaryItems, llmSummaryItems, loadSummaryItems, type SummaryItem } from '../ui'
@@ -297,6 +298,7 @@ function RunScreen({
           )}
         </div>
       </div>
+      <SeriesBar key={info.id} projectId={info.project_id} followRunId={info.id} finished={finished} />
       <dl className="meta">
         <div>
           <dt>시작</dt>

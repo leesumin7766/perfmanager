@@ -32,6 +32,7 @@ import {
 } from '../startForm'
 import { STATUS_LABEL, hostText, kindText, mapKindOf, needsSetup, type MapStatus } from '../map'
 import { onlyPcOrNone, startCountOf } from '../chosen'
+import { isSeries, parseUsers, restOf, seriesSummary } from '../seriesRun'
 import { autoRunName, jobFormOf, loadFormOf, timeChoiceFor, type AgainPlan, type RecentEntry } from '../again'
 import {
   applyPrefs,
@@ -390,14 +391,19 @@ export function StartSheet({
     const snapshot: NoticeContext = { job: kind, chosen: chosenIds.join(','), script: scriptNow, simple: simpleNow, passwords }
     setBusy(true)
     try {
-      const run = await api.createRun(projectId, body)
+      // 접속자 수가 여러 개면 차례로 잰다. 첫 측정 번호로 옮긴다.
+      const series = kind === 'load' && isSimple(load) ? parseUsers(load.simple.users) : null
+      const runId =
+        series !== null && series.ok && isSeries(series.users)
+          ? (await api.startSeries(projectId, { ...body, users: series.users, rest_sec: restOf(load.simple.rest) ?? 0 })).run_ids[0]
+          : (await api.createRun(projectId, body)).id
       saveStartPrefs(store, { timed, time: timeChoice, minutes, seconds, intervalText })
       // 시작에 성공했을 때만 변수 값, 비밀번호, API 키를 비운다. 실패하면 모두 남는다.
       setLoad((current) => clearValues(current))
       setPasswords({})
       setJob((current) => ({ ...current, apiKeys: {} }))
       onClose()
-      window.location.hash = routeHref({ name: 'run', id: run.id })
+      window.location.hash = routeHref({ name: 'run', id: runId })
     } catch (caught) {
       const missing = notStartedOf(caught)
       if (missing !== null) {
@@ -421,10 +427,14 @@ export function StartSheet({
   const jmeterAddress = kind === 'load' && isSimple(load) // 주소 방식이면 시험 시간이 곧 측정 시간이다(k6, JMeter 공통)
   const timeMode = timeModeOf(kind, jmeterAddress)
   const timeOptions = timeMode === 'hidden' ? null : TIME_OPTIONS[timeMode]
+  const parsedUsers = kind === 'load' && isSimple(load) ? parseUsers(load.simple.users) : null
+  const multi = parsedUsers !== null && parsedUsers.ok && isSeries(parsedUsers.users)
   const summary =
-    timeMode === 'hidden'
-      ? addressSummaryLine(chosenCount, Number(load.simple.users) || 0, Number(load.simple.seconds) || 0)
-      : summaryLine(chosenCount, timed, minutes, seconds, timeOptions?.direct)
+    timeMode === 'hidden' && multi && parsedUsers !== null && parsedUsers.ok
+      ? `장비 ${chosenCount}대 · ${seriesSummary(parsedUsers.users, Number(load.simple.seconds) || 0, restOf(load.simple.rest) ?? 0)}`
+      : timeMode === 'hidden'
+        ? addressSummaryLine(chosenCount, Number(load.simple.users) || 0, Number(load.simple.seconds) || 0)
+        : summaryLine(chosenCount, timed, minutes, seconds, timeOptions?.direct)
 
   return (
     <>

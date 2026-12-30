@@ -66,7 +66,7 @@ describe('주소만 넣는 시험', () => {
   })
   it('다음에 다시 쓰도록 기억한다', () => {
     const back = applyPrefs(EMPTY_LOAD_FORM, restorePrefs(JSON.stringify(prefsOf(READY))))
-    expect(back.simple).toEqual({ url: URL, users: '20', seconds: '60', think: '0.5' })
+    expect(back.simple).toEqual({ url: URL, users: '20', seconds: '60', think: '0.5', rest: '10' })
     expect(back.confirmed).toBe(false)
   })
   it('전에 .jmx를 쓰던 사람은 파일 방식으로 시작한다', () => {

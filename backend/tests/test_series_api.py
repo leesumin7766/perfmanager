@@ -42,7 +42,11 @@ def _runs_of(project):
 
 
 def _series_done(client):
-    return _wait_until(lambda: client.get("/api/series/active").json() is None, 60)
+    """차례가 끝날 때까지 기다린다. 실패한 차례는 이유를 보이려고 active에 남으므로 끝난 것으로 본다."""
+    def finished():
+        active = client.get("/api/series/active").json()
+        return active is None or active["state"]["status"] not in ("running", "rest")
+    return _wait_until(finished, 60)
 
 
 def test_series_runs_each_user_count_in_turn(env, files):  # noqa: F811
@@ -68,6 +72,7 @@ def test_busy_series_refuses_other_runs_and_series_during_rest(env, files):  # n
     assert client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3])).status_code == 409
     active = client.get("/api/series/active").json()
     assert active["users"] == [2, 3] and active["state"]["status"] == "rest" and active["next_at"]
+    assert len(active["run_ids"]) == 1  # 쉬는 동안에도 지금까지 시작한 측정 번호가 남는다
     client.post(f"/api/series/{active['id']}/stop")
     assert _series_done(client)
 
@@ -156,3 +161,63 @@ def test_passwords_never_reach_the_db_responses_or_errors(env, files):  # noqa: 
                          for row in conn.execute(f"SELECT * FROM {table}"))
     assert SECRET_PASSWORD not in dump
     assert SECRET_PASSWORD not in client.get("/api/projects/%d/runs" % project).text
+
+
+def test_stop_during_the_start_of_the_next_run_ends_that_run(env, files, monkeypatch):  # noqa: F811
+    import threading
+    app, client, fakes, clock = env
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    project = _project(client)
+    entered = threading.Event()
+    gate = threading.Event()
+    calls = []
+    real_start = app.state.runs.start
+
+    def gated_start(project_id, body):
+        calls.append(body.name)
+        if len(calls) == 2:
+            monkeypatch.setenv("FAKE_MODE", "stall")  # 두 번째 측정은 스스로 끝나지 않는다
+            entered.set()
+            assert gate.wait(30)  # 시작을 붙잡아 두고, 그 사이에 멈추기를 누른다
+        return real_start(project_id, body)
+
+    monkeypatch.setattr(app.state.runs, "start", gated_start)
+    series_id = client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3])).json()["id"]
+    assert entered.wait(30)  # 두 번째 측정을 시작하는 중이다(이때 현재 측정 번호는 아직 없다)
+    assert client.post(f"/api/series/{series_id}/stop").status_code == 200
+    gate.set()  # 시작을 끝낸다. 이 측정은 바로 끝나야 한다
+    assert _series_done(client)
+    runs = _runs_of(project)
+    assert len(runs) == 2 and runs[1]["status"] != "running"
+    assert "멈춰" in app.state.series._current.reason
+
+
+def test_user_stop_is_unmarked_when_the_stop_fails(env, files, monkeypatch):  # noqa: F811
+    from perfmanager.run_active import RunStarting
+    app, client, fakes, clock = env
+    monkeypatch.setenv("FAKE_MODE", "stall")
+    project = _project(client)
+    client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3]))
+    run_id = _runs_of(project)[0]["id"]
+    assert _wait_until(lambda: app.state.runs.get(run_id) is not None, 10)
+
+    def refuse(run_id_arg, force):
+        raise RunStarting()
+
+    monkeypatch.setattr(app.state.runs, "stop", refuse)
+    assert client.post(f"/api/runs/{run_id}/stop", json={}).status_code == 409
+    assert app.state.series._current.user_stopped is False  # 끝나지 않았으니 표시를 되돌렸다
+    monkeypatch.undo()
+    client.post(f"/api/series/{app.state.series._current.id}/stop")
+    assert _series_done(client)
+
+
+def test_failed_series_stays_visible_until_the_next_start(env, files, monkeypatch):  # noqa: F811
+    app, client, fakes, clock = env
+    monkeypatch.setenv("FAKE_MODE", "empty")
+    project = _project(client)
+    client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3]))
+    assert _wait_until(lambda: (client.get("/api/series/active").json() or {}).get("state", {}).get("status") == "failed", 60)
+    active = client.get("/api/series/active").json()
+    assert active["state"]["status"] == "failed" and "실패" in active["state"]["reason"]
+    assert app.state.series.busy() is False  # 실패한 차례는 바쁜 상태가 아니다

@@ -167,6 +167,10 @@ legend { padding: 0; }
 .field-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-size: 13px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-3); min-width: 0; }
 .fields .wide { grid-column: 1 / -1; }
+/* 차례로 재기의 진행 줄: 카드처럼 테두리와 여백을 주고, 단추는 오른쪽 끝에 둔다 */
+.series-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.series-bar .series-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); flex: 1 1 auto; min-width: 0; }
+.series-bar .series-stop, .series-bar .series-close { margin-left: auto; }
 .input-group { display: flex; gap: var(--space-2); min-width: 0; }
 .input-group input { flex: 1 1 auto; min-width: 0; }
 .check { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control); cursor: pointer; }

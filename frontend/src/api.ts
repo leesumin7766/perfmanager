@@ -333,6 +333,18 @@ export type LoadJobBody = {
   visible_variables: string[]
 }
 
+// 차례로 재기 진행 상태(GET /api/series/active). state.reason은 멈추거나 실패한 까닭이다.
+export type SeriesView = {
+  id: number
+  project_id: number
+  users: number[]
+  run_ids: number[] // 지금까지 시작한 측정 번호(순서대로)
+  done: number
+  current_run_id: number | null
+  next_at: string | null
+  state: { status: 'running' | 'rest' | 'done' | 'stopped' | 'failed'; reason: string | null }
+}
+
 export type RunCreate = {
   name: string
   device_ids: number[]
@@ -412,6 +424,10 @@ export const api = {
   activeRun: () => request<RunInfo | null>('GET', '/api/runs/active'),
   listRuns: (projectId: number) => request<RunSummary[]>('GET', `/api/projects/${projectId}/runs`),
   createRun: (projectId: number, body: RunCreate) => request<RunInfo>('POST', `/api/projects/${projectId}/runs`, body),
+  startSeries: (projectId: number, body: RunCreate & { users: number[]; rest_sec: number }) =>
+    request<{ id: number; run_ids: number[]; total: number }>('POST', `/api/projects/${projectId}/series`, body),
+  activeSeries: () => request<SeriesView | null>('GET', '/api/series/active'),
+  stopSeries: (id: number) => request<SeriesView | null>('POST', `/api/series/${id}/stop`),
   getRun: (id: number, signal?: AbortSignal) => request<RunInfo>('GET', `/api/runs/${id}`, undefined, signal),
   getStats: (runId: number, signal?: AbortSignal) => request<RunStats>('GET', `/api/runs/${runId}/stats`, undefined, signal),
   // 엑셀 파일. 실패하면 서버 문장(또는 연결 안내)으로 ApiError를 던진다. 실패 본문은 파일로 저장되지 않는다.

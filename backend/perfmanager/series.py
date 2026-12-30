@@ -74,9 +74,9 @@ class SeriesManager:
     def active(self) -> dict | None:
         with self._lock:
             series = self._current
-            if series is None or series.status not in _BUSY_STATES:
+            if series is None or series.status not in _BUSY_STATES + ("failed",):
                 return None
-            return self._view(series)
+            return self._view(series)  # 실패한 차례는 이유를 보일 수 있게 다음 차례를 시작할 때까지 남는다
 
     def stop(self, series_id: int) -> dict | None:
         """남은 차례를 취소하고 지금 측정도 끝낸다. 그 번호의 차례가 없으면 None이다."""
@@ -93,12 +93,26 @@ class SeriesManager:
                 pass  # 끝내지 못해도 차례는 멈춘 것으로 두고, 측정은 그대로 끝나기를 기다린다
         return self.active() or self._final_view(series_id)
 
-    def notice_user_stop(self, run_id: int) -> None:
-        """사용자가 측정 화면에서 지금 측정을 직접 끝냈다. 그러면 남은 차례는 하지 않는다."""
+    def mark_user_stop(self, run_id: int) -> bool:
+        """사용자가 측정 화면에서 지금 측정을 직접 끝내려 한다. 종료가 끝나기 전에 표시해, 차례 스레드가
+        완료를 먼저 보고 다음 측정을 시작하지 않게 한다. 표시를 새로 했으면 True를 돌려준다."""
         with self._lock:
             series = self._current
-            if series is not None and series.current_run_id == run_id and series.status in _BUSY_STATES:
-                series.user_stopped = True
+            if series is None or series.current_run_id != run_id or series.status not in _BUSY_STATES:
+                return False
+            if series.user_stopped:
+                return False
+            series.user_stopped = True
+            return True
+
+    def unmark_user_stop(self, run_id: int, marked: bool) -> None:
+        """직접 종료가 실패했으면(끝나지 않았으면) 표시를 되돌린다. 표시를 새로 했을 때만 되돌린다."""
+        if not marked:
+            return
+        with self._lock:
+            series = self._current
+            if series is not None and series.current_run_id == run_id:
+                series.user_stopped = False
 
     def shutdown(self) -> None:
         """서버 종료: 차례를 멈추고 스레드가 끝나기를 기다린다."""
@@ -149,8 +163,17 @@ class SeriesManager:
                 with self._lock:
                     series.run_ids.append(info["id"])
                     series.current_run_id = info["id"]
+                    stop_now = series.stop_event.is_set()  # 시작하는 동안 멈추기를 눌렀을 수 있다
+                if stop_now:
+                    self._end_run(info["id"])
         except Exception:
             self._finish(series, "failed", "차례를 진행하는 중 오류가 났습니다.")
+
+    def _end_run(self, run_id: int) -> None:
+        try:
+            self._runs.stop(run_id, force=False)
+        except Exception:
+            pass  # 끝내지 못해도 차례는 멈춘 것으로 두고, 측정이 끝나기를 기다린다
 
     def _wait_finished(self, run_id: int) -> str:
         """측정이 끝날 때까지 기다리고, 끝난 뒤 DB의 상태(completed, failed 등)를 돌려준다."""
@@ -176,6 +199,7 @@ class SeriesManager:
             "id": series.id,
             "project_id": series.project_id,
             "users": list(series.users),
+            "run_ids": list(series.run_ids),  # 지금까지 시작한 측정 번호(순서대로). 화면이 따라갈 때 쓴다
             "done": series.done,
             "current_run_id": series.current_run_id,
             "next_at": next_at,

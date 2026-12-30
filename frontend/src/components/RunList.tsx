@@ -10,6 +10,7 @@ import { pickBase } from '../series'
 import { comparableRun, compareReason } from '../load'
 import { filterRuns, nextRunSort, pruneSelection, sortRuns, type RunKind, type RunSort, type SortKey } from '../runListRules'
 import { Badge, ConfirmDialog, Empty, Icon, Menu, Skeleton } from './ui'
+import { SeriesBar } from './SeriesBar'
 import { useNow } from './useNow'
 
 function elapsed(run: RunSummary, now: number): string {
@@ -255,6 +256,7 @@ export function RunList({ projectId, onNew }: { projectId: number; onNew: () => 
         </div>
       )}
 
+      <SeriesBar projectId={projectId} />
       {notice !== null && (
         <p role="status" className="field-ok">
           {notice}

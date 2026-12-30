@@ -3,6 +3,7 @@
 import type { Device, LlmModel, RunInfo } from './api'
 import { needsSetup } from './map'
 import { addVariable, EMPTY_LOAD_FORM, isSimple, updateVariable, type LoadForm } from './load'
+import { isSeries, parseUsers } from './seriesRun'
 import type { JobForm } from './llm'
 import { CUSTOM_TIME, TIME_PRESETS } from './startForm'
 
@@ -13,7 +14,7 @@ export type AgainLoad = {
   toolPath: string
   scriptPath: string
   useFile: boolean // 시나리오 파일로 시작했는지. 아니면 주소로 시작했다
-  simple: { url: string; users: string; seconds: string; think: string }
+  simple: { url: string; users: string; seconds: string; think: string; rest: string }
   targetName: string
   variables: { name: string; hide: boolean }[] // 이름과 가리기만 있다. 값은 없다
 }
@@ -81,7 +82,7 @@ export function againPlanOf(run: RunInfo, devices: Device[], models: LlmModel[])
       scriptPath: job.script_path ?? '',
       useFile: job.script_path !== undefined && job.script_path !== null,
       simple: simple
-        ? { url: simple.url, users: String(simple.users), seconds: String(simple.duration_sec), think: String(simple.think_sec) }
+        ? { url: simple.url, users: String(simple.users), seconds: String(simple.duration_sec), think: String(simple.think_sec), rest: '10' }
         : { ...EMPTY_LOAD_FORM.simple },
       targetName: job.target_name ?? '',
       variables: (job.variables ?? []).map((name) => ({ name, hide: !visible.includes(name) })),
@@ -218,7 +219,10 @@ export function autoRunName(
   if (input.kind === 'load' && input.load !== null) {
     const load = input.load
     if (isSimple(load)) {
-      body = `${hostOf(load.simple.url.trim())} ${load.simple.users}명 ${durationText(Number(load.simple.seconds) || 0)}`
+      // 접속자 수가 여러 개면 이름에 넣지 않는다. 서버가 측정마다 "{이름} {N}명"을 붙인다
+      const parsed = parseUsers(load.simple.users)
+      const usersPart = parsed.ok && isSeries(parsed.users) ? '' : ` ${load.simple.users}명`
+      body = `${hostOf(load.simple.url.trim())}${usersPart} ${durationText(Number(load.simple.seconds) || 0)}`
     } else {
       body = baseName(load.paths[load.tool].scriptPath) || '부하'
     }

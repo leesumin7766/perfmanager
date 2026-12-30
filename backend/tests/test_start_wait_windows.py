@@ -51,6 +51,17 @@ def test_run_waits_for_windows_header_before_the_measurement_starts(env, monkeyp
     assert order[0][1] == pytest.approx(run_active.WINDOWS_READY_SEC, abs=1)  # 남은 시간으로 넘긴다
 
 
+def test_interval_of_ten_seconds_or_more_starts_without_waiting(env, monkeypatch):
+    app, client, fakes, clock = env
+    waited = []
+    monkeypatch.setattr(FakeWindows, "wait_ready", lambda self, timeout_sec: waited.append(timeout_sec) or True)
+    project, device = _project(client)
+    response = client.post(f"/api/projects/{project}/runs", json={"name": "측정", "device_ids": [device], "interval_sec": 10, "duration_sec": 20})
+    assert response.status_code == 201
+    assert waited == []  # 머리글이 10초 안에 나오지 않으므로 기다리지 않는다
+    client.post(f"/api/runs/{response.json()['id']}/stop", json={})
+
+
 def test_no_header_only_delays_the_start_and_the_run_still_starts(env, monkeypatch):
     app, client, fakes, clock = env
     monkeypatch.setattr(run_active, "WINDOWS_READY_SEC", 0.3)

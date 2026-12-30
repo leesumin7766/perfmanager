@@ -21,6 +21,7 @@ export type FieldKey =
   | 'users'
   | 'seconds'
   | 'think'
+  | 'rest'
   | 'variables'
   | 'confirm'
   | 'target'
@@ -30,7 +31,7 @@ export type FieldErrors = Partial<Record<FieldKey, string>>
 // 화면 위에서 아래 순서. 오류가 여러 칸에 있으면 초점은 이 순서로 가장 앞의 칸에 간다.
 export const SCREEN_ORDER: FieldKey[] = [
   'tool', 'toolPath', 'model', 'prompt', 'repeat', 'maxTokens', 'temperature', 'timeout', 'key', 'external',
-  'script', 'url', 'users', 'seconds', 'think', 'target', 'variables', 'devices', 'name', 'duration', 'interval', 'confirm',
+  'script', 'url', 'users', 'seconds', 'think', 'rest', 'target', 'variables', 'devices', 'name', 'duration', 'interval', 'confirm',
 ]
 
 export function firstFieldOf(keys: FieldKey[]): FieldKey | null {
@@ -68,6 +69,8 @@ const RULES: [string, FieldKey][] = [
   ['주소는', 'url'],
   ['동시 접속자', 'users'],
   ['시험 시간', 'seconds'],
+  ['측정 사이 쉬는 시간', 'rest'], // 먼저 맞춰야 '쉬는 시간' 규칙에 걸리지 않는다
+  ['요청 사이 쉬는 시간', 'think'],
   ['쉬는 시간', 'think'],
   ['대상 이름', 'target'],
   ['부하를 줘도', 'confirm'],

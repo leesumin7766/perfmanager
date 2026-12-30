@@ -86,7 +86,7 @@ describe('부하 측정', () => {
       toolPath: 'C:\\tools\\k6\\k6.exe',
       scriptPath: '',
       useFile: false,
-      simple: { url: 'http://app.test/x', users: '20', seconds: '60', think: '0.5' },
+      simple: { url: 'http://app.test/x', users: '20', seconds: '60', think: '0.5', rest: '10' },
       targetName: 'app.test',
       variables: [
         { name: 'BASE', hide: false },
@@ -106,7 +106,7 @@ describe('부하 측정', () => {
     expect(plan.load?.tool).toBe('jmeter')
     expect(plan.load?.useFile).toBe(true)
     expect(plan.load?.scriptPath).toBe('D:\\plan.jmx')
-    expect(plan.load?.simple).toEqual({ url: '', users: '10', seconds: '60', think: '1' }) // 주소 칸은 기본값으로 둔다
+    expect(plan.load?.simple).toEqual({ url: '', users: '10', seconds: '60', think: '1', rest: '10' }) // 주소 칸은 기본값으로 둔다
     expect(plan.timed).toBe(true)
   })
   it('값은 저장하지 않으므로 채운 양식의 변수 값과 확인란은 비어 있다', () => {
@@ -228,5 +228,14 @@ describe('최근 조건과 자동 측정 이름', () => {
     expect(autoRunName({ ...base, kind: 'llm', deviceNames: [], modelCount: 2 }, now)).toBe('모델 2개 비교 21:30')
     expect(durationText(90)).toBe('1분 30초')
     expect(durationText(30)).toBe('30초')
+  })
+})
+
+describe('여러 접속자 수의 자동 이름', () => {
+  it('접속자 수가 여러 개면 이름에서 뺀다(서버가 측정마다 "N명"을 붙인다)', () => {
+    const load = { ...EMPTY_LOAD_FORM, simple: { ...EMPTY_LOAD_FORM.simple, url: 'http://127.0.0.1:8080/x', users: '5, 10, 20', seconds: '5' } }
+    expect(autoRunName({ kind: 'load', deviceNames: [], load, modelCount: 0, timed: false, minutes: '0', seconds: '0' }, new Date(2026, 11, 30, 22, 34))).toBe('127.0.0.1 5초 22:34')
+    const single = { ...load, simple: { ...load.simple, users: '5' } }
+    expect(autoRunName({ kind: 'load', deviceNames: [], load: single, modelCount: 0, timed: false, minutes: '0', seconds: '0' }, new Date(2026, 11, 30, 22, 34))).toBe('127.0.0.1 5명 5초 22:34')
   })
 })

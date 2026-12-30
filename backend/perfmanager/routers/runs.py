@@ -100,9 +100,18 @@ def delete_run(run_id: Id, runs: RunManager = Depends(get_manager)):
 
 @router.post("/runs/{run_id}/stop")
 def stop_run(run_id: Id, request: Request, body: RunStop | None = None, runs: RunManager = Depends(get_manager)):
+    series = request.app.state.series
+    marked = series.mark_user_stop(run_id)  # 차례 중이면 남은 차례는 하지 않는다(종료 전에 표시한다)
+    try:
+        return _stop(run_id, body, runs, request)
+    except BaseException:
+        series.unmark_user_stop(run_id, marked)  # 끝내지 못했으면 표시를 되돌린다
+        raise
+
+
+def _stop(run_id: int, body, runs: RunManager, request: Request):
     try:
         result = runs.stop(run_id, body.force if body else False)
-        request.app.state.series.notice_user_stop(run_id)  # 차례 중이면 남은 차례는 하지 않는다
     except RunStarting:
         raise HTTPException(409, "측정을 시작하는 중입니다. 시작이 끝난 뒤 다시 시도하세요.") from None
     except FinishPending as error:
