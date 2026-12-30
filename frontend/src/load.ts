@@ -50,6 +50,11 @@ export const EMPTY_LOAD_FORM: LoadForm = {
 }
 
 // 탐색기의 "경로로 복사"는 큰따옴표를 붙인다. 앞뒤의 공백과 큰따옴표를 뗀다.
+// 처음 쓰는 사람이 고를 도구. 이 PC에 JMeter만 있으면 JMeter, 둘 다 있거나 없으면 k6다.
+export function readyToolOf(tools: LoadTools): LoadTool {
+  return tools.items.jmeter.path !== null && tools.items.k6.path === null ? 'jmeter' : 'k6'
+}
+
 export function trimPath(text: string): string {
   let value = text.trim()
   for (let round = 0; round < 4 && value.length >= 2 && value.startsWith('"') && value.endsWith('"'); round += 1) {

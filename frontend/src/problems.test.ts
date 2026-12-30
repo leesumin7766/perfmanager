@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { jobProblems } from './llm'
 import { clearFieldError, firstFieldOf, type FieldErrors } from './startForm'
-import { EMPTY_LOAD_FORM, loadProblems, validateLoadForm } from './load'
+import { EMPTY_LOAD_FORM, loadProblems, readyToolOf, validateLoadForm } from './load'
+import type { LoadTools } from './api'
 import { runProblems } from './runRequest'
 
 const form = { name: '', intervalText: '0', timed: false, minutes: '0', seconds: '0' }
@@ -66,5 +67,16 @@ describe('초점과 오류 지우기', () => {
     const errors: FieldErrors = { name: '측정 이름을 입력하세요.', interval: '측정 간격은 1초부터 60초까지 입력하세요.' }
     expect(clearFieldError(errors, 'name')).toEqual({ interval: '측정 간격은 1초부터 60초까지 입력하세요.' })
     expect(errors.name).toBeDefined() // 원래 객체는 바꾸지 않는다
+  })
+})
+
+describe('처음 쓰는 사람이 고를 도구', () => {
+  const tools = (k6: string | null, jmeter: string | null) =>
+    ({ items: { k6: { path: k6 }, jmeter: { path: jmeter }, java: { path: null } } }) as unknown as LoadTools
+  it('JMeter만 있으면 JMeter, 둘 다 있거나 없으면 k6', () => {
+    expect(readyToolOf(tools(null, 'C:\\jm'))).toBe('jmeter')
+    expect(readyToolOf(tools('C:\\k6.exe', 'C:\\jm'))).toBe('k6')
+    expect(readyToolOf(tools(null, null))).toBe('k6')
+    expect(readyToolOf(tools('C:\\k6.exe', null))).toBe('k6')
   })
 })

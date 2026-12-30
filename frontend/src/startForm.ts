@@ -93,9 +93,8 @@ export function inAdvanced(key: FieldKey): boolean {
 // 종류 선택지. 값은 화면 상태의 값이다(load는 도구 이름으로 나뉜다).
 export const START_KINDS = [
   { value: 'none', label: '장비만' },
+  { value: 'load', label: '부하 테스트' },
   { value: 'llm', label: 'LLM 응답 비교' },
-  { value: 'k6', label: 'k6 부하' },
-  { value: 'jmeter', label: 'JMeter 부하' },
 ] as const
 
 export type StartKind = (typeof START_KINDS)[number]['value']

@@ -36,8 +36,8 @@ function kindText(run: RunSummary): string {
 const KIND_OPTIONS: { value: RunKind; label: string }[] = [
   { value: 'all', label: '모든 종류' },
   { value: 'devices', label: '장비만' },
-  { value: 'llm', label: 'LLM' },
-  { value: 'load', label: '부하' },
+  { value: 'load', label: '부하 테스트' },
+  { value: 'llm', label: 'LLM 응답 비교' },
 ]
 
 // 상태의 색. 뜻은 글자가 맡는다.

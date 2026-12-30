@@ -41,6 +41,7 @@ import {
   EMPTY_LOAD_FORM,
   isSimple,
   loadPrefs,
+  readyToolOf,
   savePrefs,
   toolProblem,
   TOOL_DOWNLOAD_ID,
@@ -74,7 +75,7 @@ const EMPTY_JOB: JobForm = {
   apiKeys: {},
 }
 
-const KIND_ICON: Record<StartKind, IconName> = { none: 'pc', llm: 'chat', k6: 'load', jmeter: 'load' }
+const KIND_ICON: Record<StartKind, IconName> = { none: 'pc', load: 'load', llm: 'chat' }
 
 // 연결 상태 점의 색. 색만으로 알리지 않는다: 글자는 STATUS_LABEL이 쓴다.
 function toneOf(status: MapStatus): 'ok' | 'bad' | 'warn' | 'busy' | undefined {
@@ -133,6 +134,15 @@ export function StartSheet({
   const [job, setJob] = useState<JobForm>(EMPTY_JOB)
   const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
   const [loadTools, setLoadTools] = useState<LoadTools | null>(null)
+  // 처음 쓰는 사람(저장된 값이 없음)은 이 PC에 준비된 도구를 고른다. 직접 고른 뒤에는 건드리지 않는다.
+  const [firstUse] = useState(() => loadPrefs(store) === null)
+  const toolPicked = useRef(false)
+  function onToolsLoaded(tools: LoadTools) {
+    setLoadTools(tools)
+    if (firstUse && !toolPicked.current) {
+      setLoad((current) => changeTool(current, readyToolOf(tools)))
+    }
+  }
   useEffect(() => {
     savePrefs(store, load)
   }, [store, load])
@@ -179,7 +189,7 @@ export function StartSheet({
 
 
   const selected = devices.filter((device) => chosenIds.includes(device.id))
-  const tileValue: StartKind = kind === 'load' ? load.tool : kind === 'llm' ? 'llm' : 'none'
+  const tileValue: StartKind = kind
   // 시나리오 경로와 주소만 넣기 값은 안내가 맞는지 보는 데 쓴다.
   const scriptNow = kind === 'load' ? trimPath(currentPaths(load).scriptPath) : ''
   const simpleNow = kind === 'load' ? JSON.stringify([load.useFile, load.simple]) : ''
@@ -199,12 +209,7 @@ export function StartSheet({
   function chooseKind(value: StartKind) {
     setFieldErrors({}) // 다른 종류의 오류를 남기지 않는다
     setTopError(null)
-    if (value === 'none' || value === 'llm') {
-      setKind(value)
-      return
-    }
-    setKind('load')
-    setLoad((current) => changeTool(current, value === 'jmeter' ? 'jmeter' : 'k6'))
+    setKind(value)
   }
 
   // 오류가 있는 칸으로 초점을 옮긴다. 접힌 고급 설정 안이면 펼친 뒤에 옮긴다.
@@ -422,6 +427,21 @@ export function StartSheet({
               </div>
             </fieldset>
 
+            {kind === 'load' && (
+              <Segmented
+                label="부하 도구"
+                value={load.tool}
+                options={[
+                  { value: 'k6', label: 'k6' },
+                  { value: 'jmeter', label: 'JMeter' },
+                ]}
+                onChange={(next) => {
+                  toolPicked.current = true
+                  setLoad((current) => changeTool(current, next))
+                }}
+              />
+            )}
+
             {kind === 'llm' && (
               <LlmJobPart
                 models={models}
@@ -438,7 +458,7 @@ export function StartSheet({
               <LoadJobPart
                 value={load}
                 onChange={setLoad}
-                onTools={setLoadTools}
+                onTools={onToolsLoaded}
                 errors={fieldErrors}
                 advancedSlot={advancedSlot}
                 onOpenAdvanced={() => setAdvancedOpen(true)}
