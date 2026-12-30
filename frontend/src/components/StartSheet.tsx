@@ -54,12 +54,28 @@ import {
   trimPath,
   loadProblems,
   type LoadForm,
+  toolReady,
 } from '../load'
 import { Alert, Field, Icon, Menu, Segmented, Sheet, StateDot, Tip, type IconName } from './ui'
 import { iconNameOf } from './kindIcons'
 import { LlmAdvancedFields, LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
 import { needsPassword } from './useDeviceCheck'
+
+// 부하 도구 선택지의 이름 옆 준비 상태. 칸과 같은 판정(toolReady)을 쓴다. 목록을 아직 못 받았으면 이름만 쓴다.
+function toolChoiceLabel(
+  tool: 'k6' | 'jmeter',
+  name: string,
+  load: LoadForm,
+  tools: LoadTools | null,
+  verified: { tool: 'k6' | 'jmeter'; path: string } | null,
+): string {
+  if (tools === null) {
+    return name
+  }
+  const ready = toolReady(load.paths[tool].toolPath, tools.items[tool].path, verified?.tool === tool ? verified.path : null)
+  return ready ? `${name} · 준비됨` : `${name} · 받기 필요`
+}
 
 // 저장소를 쓸 수 없으면(브라우저 설정 등) 저장하지 않는다.
 function browserStore() {
@@ -222,6 +238,7 @@ export function StartSheet({
   const [job, setJob] = useState<JobForm>(EMPTY_JOB)
   const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
   const [loadTools, setLoadTools] = useState<LoadTools | null>(null)
+  const [verifiedTool, setVerifiedTool] = useState<{ tool: 'k6' | 'jmeter'; path: string } | null>(null) // 적은 도구 경로가 서버에서 확인된 것
   // 처음 쓰는 사람(저장된 값이 없음)은 이 PC에 준비된 도구를 고른다. 직접 고른 뒤에는 건드리지 않는다.
   const [firstUse] = useState(() => loadPrefs(store) === null)
   const toolPicked = useRef(false)
@@ -638,8 +655,8 @@ export function StartSheet({
                 label="부하 도구"
                 value={load.tool}
                 options={[
-                  { value: 'k6', label: 'k6' },
-                  { value: 'jmeter', label: 'JMeter' },
+                  { value: 'k6', label: toolChoiceLabel('k6', 'k6', load, loadTools, verifiedTool) },
+                  { value: 'jmeter', label: toolChoiceLabel('jmeter', 'JMeter', load, loadTools, verifiedTool) },
                 ]}
                 onChange={(next) => {
                   toolPicked.current = true
@@ -665,6 +682,7 @@ export function StartSheet({
                 value={load}
                 onChange={setLoad}
                 onTools={onToolsLoaded}
+                onToolVerified={setVerifiedTool}
                 errors={fieldErrors}
                 advancedSlot={advancedSlot}
                 onOpenAdvanced={() => setAdvancedOpen(true)}

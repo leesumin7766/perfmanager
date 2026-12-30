@@ -14,7 +14,7 @@ export type AgainLoad = {
   toolPath: string
   scriptPath: string
   useFile: boolean // 시나리오 파일로 시작했는지. 아니면 주소로 시작했다
-  simple: { url: string; users: string; seconds: string; think: string; rest: string; method: 'GET' | 'POST'; bodyKind: 'json' | 'form'; body: string }
+  simple: { url: string; users: string; seconds: string; think: string; rest: string; method: 'GET' | 'POST'; bodyKind: 'json' | 'form'; body: string; bodyLost?: boolean }
   targetName: string
   variables: { name: string; hide: boolean }[] // 이름과 가리기만 있다. 값은 없다
 }
@@ -91,6 +91,7 @@ export function againPlanOf(run: RunInfo, devices: Device[], models: LlmModel[])
             method: simple.method === 'POST' ? 'POST' : 'GET',
             bodyKind: simple.body_kind === 'form' ? 'form' : 'json',
             body: '', // 저장된 조건에는 본문이 없다. 다시 적어야 한다
+            bodyLost: simple.method === 'POST',
           }
         : { ...EMPTY_LOAD_FORM.simple },
       targetName: job.target_name ?? '',

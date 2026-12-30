@@ -290,11 +290,30 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
     return info
 
 
+def _remove_scratch_scenario(run_id: int, job_text: str | None) -> None:
+    """측정 중에 꺼져서 남은 본문 시나리오(.jmx)를 지운다.
+    주소 방식(simple)의 JMeter 측정이 body_kind와 함께 만든 파일만 해당한다. 사용자의 시나리오 파일은 건드리지 않는다."""
+    try:
+        job = json.loads(job_text) if job_text else {}
+    except ValueError:
+        return
+    if not isinstance(job, dict) or job.get("type") != "load" or job.get("tool") != "jmeter":
+        return
+    simple = job.get("simple")
+    if job.get("script_path") is not None or not isinstance(simple, dict) or simple.get("body_kind") is None:
+        return
+    try:
+        (data_dir() / "runs" / str(run_id) / "scenario.jmx").unlink()
+    except OSError:
+        pass  # 없으면 그대로 둔다
+
+
 def recover_interrupted() -> int:
     """비정상 종료로 진행 중으로 남은 측정을 failed로 바꾼다. 이미 끝난 장비는 바꾸지 않는다."""
     with closing(connect()) as conn, conn:
-        runs = conn.execute("SELECT id, started_at FROM runs WHERE status = 'running'").fetchall()
+        runs = conn.execute("SELECT id, started_at, job FROM runs WHERE status = 'running'").fetchall()
         for run in runs:
+            _remove_scratch_scenario(run["id"], run["job"])
             last = conn.execute("SELECT MAX(time) FROM samples WHERE run_id = ?", (run["id"],)).fetchone()[0]
             for target in conn.execute(
                     "SELECT name, status, remote_info FROM run_targets WHERE run_id = ?", (run["id"],)).fetchall():

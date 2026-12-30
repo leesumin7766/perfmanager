@@ -86,7 +86,7 @@ describe('부하 측정', () => {
       toolPath: 'C:\\tools\\k6\\k6.exe',
       scriptPath: '',
       useFile: false,
-      simple: { url: 'http://app.test/x', users: '20', seconds: '60', think: '0.5', rest: '10', method: 'GET', bodyKind: 'json', body: '' },
+      simple: { url: 'http://app.test/x', users: '20', seconds: '60', think: '0.5', rest: '10', method: 'GET', bodyKind: 'json', body: '', bodyLost: false },
       targetName: 'app.test',
       variables: [
         { name: 'BASE', hide: false },

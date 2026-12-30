@@ -31,6 +31,7 @@ type SimpleForm = {
   method: 'GET' | 'POST'
   bodyKind: 'json' | 'form'
   body: string
+  bodyLost?: boolean // 다시 측정이나 최근 조건으로 불러와 본문이 빠졌다. 그때만 '다시 적으세요'를 보인다
 }
 
 const BODY_LIMIT_BYTES = 32 * 1024
@@ -72,6 +73,15 @@ export const EMPTY_LOAD_FORM: LoadForm = {
 // 처음 쓰는 사람이 고를 도구. 이 PC에 JMeter만 있으면 JMeter, 둘 다 있거나 없으면 k6다.
 export function readyToolOf(tools: LoadTools): LoadTool {
   return tools.items.jmeter.path !== null && tools.items.k6.path === null ? 'jmeter' : 'k6'
+}
+
+// 도구 준비 판정 하나. 칸과 선택지가 함께 쓴다. 적은 경로가 서버에서 확인됐거나(verified), 이 PC에서 찾은 경로와 같으면 준비됨이다.
+export function toolReady(entered: string, found: string | null, verified: string | null): boolean {
+  const path = trimPath(entered)
+  if (path === '') {
+    return false
+  }
+  return path === (verified === null ? null : trimPath(verified)) || path === (found === null ? null : trimPath(found))
 }
 
 export function trimPath(text: string): string {
@@ -125,7 +135,7 @@ function simpleProblems(simple: SimpleForm, tool: LoadTool): string[] {
 // 값은 문장에 넣지 않는다.
 function bodyProblems(simple: SimpleForm, tool: LoadTool): string[] {
   if (simple.body.trim() === '') {
-    return ['POST 본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.']
+    return [simple.bodyLost === true ? 'POST 본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.' : '본문을 적으세요.']
   }
   if (new TextEncoder().encode(simple.body).length > BODY_LIMIT_BYTES) {
     return ['본문은 32KB까지 입력할 수 있습니다.']

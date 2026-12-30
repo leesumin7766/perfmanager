@@ -25,7 +25,7 @@ describe('주소 방식의 본문', () => {
   })
 
   it('다시 측정으로 불러와 본문이 비어 있으면 시작하지 않고 다시 적으라고 한다', () => {
-    const problems = loadProblems(simpleForm('k6', { method: 'POST', bodyKind: 'form', body: '' }))
+    const problems = loadProblems(simpleForm('k6', { method: 'POST', bodyKind: 'form', body: '', bodyLost: true }))
     expect(problems).toContain('POST 본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.')
   })
 
@@ -57,5 +57,16 @@ describe('주소 방식의 본문', () => {
     expect(JSON.stringify(prefs)).not.toContain('tick')
     expect(prefs.simple.body).toBe('')
     expect(prefs.simple.method).toBe('POST')
+  })
+})
+
+describe('본문 문장은 상황에 맞게', () => {
+  it('처음 POST를 골라 비워 둔 칸은 시작할 때만 "본문을 적으세요."', () => {
+    expect(loadProblems(simpleForm('k6', { method: 'POST', bodyKind: 'json', body: '' }))).toContain('본문을 적으세요.')
+  })
+  it('다시 측정으로 불러와 본문이 빠진 칸만 "다시 적으세요"', () => {
+    expect(loadProblems(simpleForm('k6', { method: 'POST', bodyKind: 'json', body: '', bodyLost: true }))).toContain(
+      'POST 본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.',
+    )
   })
 })

@@ -12,6 +12,7 @@ import {
   changeToolPath,
   changeUseFile,
   checkFor,
+  toolReady,
   currentPaths,
   fillToolPaths,
   isSimple,
@@ -51,6 +52,7 @@ export function LoadJobPart({
   value,
   onChange,
   onTools,
+  onToolVerified,
   errors,
   advancedSlot,
   onOpenAdvanced,
@@ -58,6 +60,7 @@ export function LoadJobPart({
   value: LoadForm
   onChange: (next: LoadForm) => void
   onTools: (tools: LoadTools) => void // 도구가 있는지 읽은 결과. 시작 단추가 검사에 쓴다
+  onToolVerified?: (verified: { tool: 'k6' | 'jmeter'; path: string } | null) => void // 적은 도구 경로가 확인됐는지(null이면 확인 안 됨)
   errors: FieldErrors
   advancedSlot: HTMLElement | null
   onOpenAdvanced: () => void
@@ -106,6 +109,11 @@ export function LoadJobPart({
   })
   const paths = currentPaths(value)
   const version = checkFor(value, check)
+  // 확인이 끝난 경로를 시작 칸에 알린다(선택지의 준비 상태가 같은 판정을 쓴다)
+  const verifiedPath = version !== null ? trimPath(paths.toolPath) : null
+  useEffect(() => {
+    onToolVerified?.(verifiedPath === null ? null : { tool: value.tool, path: verifiedPath })
+  }, [onToolVerified, value.tool, verifiedPath])
   const currentKey = `${value.tool}|${trimPath(paths.toolPath)}`
   const shownError = checkKey === currentKey ? checkError : null
   const isK6 = value.tool === 'k6'
@@ -218,7 +226,7 @@ export function LoadJobPart({
           />
         ) : (
           <div className="row" data-field="tool">
-            {version !== null ? (
+            {toolReady(paths.toolPath, tools.items[value.tool].path, version !== null ? paths.toolPath : null) ? (
               <span className="field-ok">
                 <Icon name="check" /> {toolName} 준비됨
               </span>
@@ -473,17 +481,17 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
             {probe.text}
           </p>
         )}
-        <Segmented
-          label="요청 방식"
-          value={value.simple.method}
-          options={[
-            { value: 'GET', label: 'GET' },
-            { value: 'POST', label: 'POST' },
-          ]}
-          onChange={(method) => onChange(changeSimple(value, { method }))}
-        />
-        {value.simple.method === 'POST' && (
-          <>
+        <div className="request-choice">
+          <Segmented
+            label="요청 방식"
+            value={value.simple.method}
+            options={[
+              { value: 'GET', label: 'GET' },
+              { value: 'POST', label: 'POST' },
+            ]}
+            onChange={(method) => onChange(changeSimple(value, { method }))}
+          />
+          {value.simple.method === 'POST' && (
             <Segmented
               label="본문 종류"
               value={value.simple.bodyKind}
@@ -493,6 +501,10 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
               ]}
               onChange={(bodyKind) => onChange(changeSimple(value, { bodyKind }))}
             />
+          )}
+        </div>
+        {value.simple.method === 'POST' && (
+          <>
             <div className="wide">
               <Field
                 label="본문"
@@ -505,13 +517,15 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
                     {...control}
                     rows={6}
                     value={value.simple.body}
-                    onChange={(event) => onChange(changeSimple(value, { body: event.target.value }))}
+                    onChange={(event) => onChange(changeSimple(value, { body: event.target.value, bodyLost: false }))}
                     placeholder={value.simple.bodyKind === 'json' ? '{"name": "값"}' : 'a=1&b=2'}
                     spellCheck={false}
                   />
                 )}
               </Field>
-              {value.simple.body.trim() === '' && <p className="browse-note" role="status">본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.</p>}
+              {value.simple.bodyLost === true && value.simple.body.trim() === '' && (
+                <p className="browse-note" role="status">본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.</p>
+              )}
             </div>
           </>
         )}
