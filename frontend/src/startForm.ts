@@ -141,3 +141,75 @@ export function addressSummaryLine(deviceCount: number, users: number, durationS
   parts.push(timeText(Math.floor(durationSec / 60), durationSec % 60))
   return parts.join(' · ')
 }
+
+// 시간 지정의 빠른 고르기(30단계 사이클 5). 값은 선택지의 값이다. 직접 입력은 분, 초 칸을 보인다.
+export const TIME_PRESETS: { value: string; label: string; minutes: number }[] = [
+  { value: '1', label: '1분', minutes: 1 },
+  { value: '5', label: '5분', minutes: 5 },
+  { value: '10', label: '10분', minutes: 10 },
+  { value: '30', label: '30분', minutes: 30 },
+  { value: '60', label: '1시간', minutes: 60 },
+]
+export const CUSTOM_TIME = 'custom'
+export const DEFAULT_TIME_CHOICE = '5'
+
+// 선택지를 고르면 분, 초를 바꾼다. 직접 입력은 지금 값을 그대로 둔다.
+export function applyTimeChoice(choice: string, minutes: string, seconds: string): { minutes: string; seconds: string } {
+  const preset = TIME_PRESETS.find((item) => item.value === choice)
+  if (preset === undefined) {
+    return { minutes, seconds }
+  }
+  return { minutes: String(preset.minutes), seconds: '0' }
+}
+
+// 브라우저에 기억하는 시작 설정(이름, 비밀번호, 질문은 기억하지 않는다).
+export const START_PREFS_KEY = 'perfmanager.start.prefs'
+
+export type StartPrefs = { timed: boolean; time: string; minutes: string; seconds: string; intervalText: string }
+
+type PrefsStore = { getItem(key: string): string | null; setItem(key: string, value: string): void }
+
+const TIME_CHOICES = [...TIME_PRESETS.map((item) => item.value), CUSTOM_TIME]
+
+// 저장된 값이 맞지 않으면 null이다. 맞는 값만 쓴다.
+export function restoreStartPrefs(raw: string | null): StartPrefs | null {
+  if (raw === null) {
+    return null
+  }
+  try {
+    const record: unknown = JSON.parse(raw)
+    if (typeof record !== 'object' || record === null) {
+      return null
+    }
+    const item = record as Record<string, unknown>
+    const text = (key: string) => (typeof item[key] === 'string' ? (item[key] as string) : null)
+    const time = text('time')
+    const minutes = text('minutes')
+    const seconds = text('seconds')
+    const intervalText = text('intervalText')
+    if (typeof item.timed !== 'boolean' || time === null || !TIME_CHOICES.includes(time) || minutes === null || seconds === null || intervalText === null) {
+      return null
+    }
+    return { timed: item.timed, time, minutes, seconds, intervalText }
+  } catch {
+    return null
+  }
+}
+
+// 저장소를 읽지 못하면(개인 정보 보호 설정 등) 조용히 null이다.
+export function loadStartPrefs(store: PrefsStore | undefined): StartPrefs | null {
+  try {
+    return restoreStartPrefs(store ? store.getItem(START_PREFS_KEY) : null)
+  } catch {
+    return null
+  }
+}
+
+export function saveStartPrefs(store: PrefsStore | undefined, prefs: StartPrefs): void {
+  try {
+    const { timed, time, minutes, seconds, intervalText } = prefs
+    store?.setItem(START_PREFS_KEY, JSON.stringify({ timed, time, minutes, seconds, intervalText }))
+  } catch {
+    // 저장하지 못해도 측정은 된다
+  }
+}

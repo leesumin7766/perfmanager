@@ -11,12 +11,18 @@ import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../chec
 import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
 import {
   addressSummaryLine,
+  applyTimeChoice,
+  CUSTOM_TIME,
+  DEFAULT_TIME_CHOICE,
   fieldOfError,
   inAdvanced,
+  loadStartPrefs,
+  saveStartPrefs,
   sendsDuration,
   START_KINDS,
   summaryLine,
   TIME_OPTIONS,
+  TIME_PRESETS,
   timeModeOf,
   type FieldErrors,
   type FieldKey,
@@ -130,10 +136,18 @@ export function StartSheet({
   const view = pruneForm(job, models)
   const [name, setName] = useState('')
   const [nameEdited, setNameEdited] = useState(false)
-  const [timed, setTimed] = useState(false)
-  const [minutes, setMinutes] = useState('10')
-  const [seconds, setSeconds] = useState('0')
-  const [intervalText, setIntervalText] = useState('1')
+  const [startPrefs] = useState(() => loadStartPrefs(store)) // 마지막에 시작한 시간과 간격(사이클 5)
+  const [timed, setTimed] = useState(startPrefs?.timed ?? false)
+  const [timeChoice, setTimeChoice] = useState(startPrefs?.time ?? DEFAULT_TIME_CHOICE)
+  const [minutes, setMinutes] = useState(startPrefs?.minutes ?? '5')
+  const [seconds, setSeconds] = useState(startPrefs?.seconds ?? '0')
+  const [intervalText, setIntervalText] = useState(startPrefs?.intervalText ?? '1')
+  const chooseTime = (choice: string) => {
+    setTimeChoice(choice)
+    const next = applyTimeChoice(choice, minutes, seconds)
+    setMinutes(next.minutes)
+    setSeconds(next.seconds)
+  }
   const [passwords, setPasswords] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const [topError, setTopError] = useState<string | null>(null)
@@ -284,6 +298,7 @@ export function StartSheet({
     setBusy(true)
     try {
       const run = await api.createRun(projectId, body)
+      saveStartPrefs(store, { timed, time: timeChoice, minutes, seconds, intervalText })
       // 시작에 성공했을 때만 변수 값, 비밀번호, API 키를 비운다. 실패하면 모두 남는다.
       setLoad((current) => clearValues(current))
       setPasswords({})
@@ -512,14 +527,26 @@ export function StartSheet({
             </div>
             {timed && timeOptions !== null && (
               <div className="fields" data-field="duration">
-                <Field label="분">
-                  {(control) => <input {...control} type="number" min={0} value={minutes} onChange={(event) => setMinutes(event.target.value)} />}
-                </Field>
-                <Field label="초">
-                  {(control) => (
-                    <input {...control} type="number" min={0} max={59} value={seconds} onChange={(event) => setSeconds(event.target.value)} />
-                  )}
-                </Field>
+                <div className="wide">
+                  <Segmented
+                    label="지정한 시간"
+                    value={timeChoice}
+                    options={[...TIME_PRESETS.map((item) => ({ value: item.value, label: item.label })), { value: CUSTOM_TIME, label: '직접 입력' }]}
+                    onChange={chooseTime}
+                  />
+                </div>
+                {timeChoice === CUSTOM_TIME && (
+                  <>
+                    <Field label="분">
+                      {(control) => <input {...control} type="number" min={0} value={minutes} onChange={(event) => setMinutes(event.target.value)} />}
+                    </Field>
+                    <Field label="초">
+                      {(control) => (
+                        <input {...control} type="number" min={0} max={59} value={seconds} onChange={(event) => setSeconds(event.target.value)} />
+                      )}
+                    </Field>
+                  </>
+                )}
                 {fieldErrors.duration !== undefined && <p className="field-error wide" role="alert">{fieldErrors.duration}</p>}
               </div>
             )}
