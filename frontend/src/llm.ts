@@ -286,36 +286,38 @@ export function plannedRequests(form: JobForm, models: LlmModel[]): number | nul
 
 const ASCII_KEY = /^[\x21-\x7e]+$/ // 공백 없는 인쇄 가능한 ASCII
 
-export function validateJobForm(form: JobForm, models: LlmModel[]): string | null {
+// 시작 전에 고칠 것을 모두 돌려준다. 문장은 예전 것과 같다.
+export function jobProblems(form: JobForm, models: LlmModel[]): string[] {
+  const problems: string[] = []
   const ids = activeModelIds(form, models)
   const selected = models.filter((model) => ids.includes(model.id))
   if (selected.length === 0) {
-    return '모델을 하나 이상 고르세요.'
+    problems.push('모델을 하나 이상 고르세요.')
   }
   const prompts = form.prompts.map((prompt) => prompt.trim()).filter((prompt) => prompt !== '')
   if (prompts.length < 1 || prompts.length > MAX_PROMPTS) {
-    return `질문은 1개부터 ${MAX_PROMPTS}개까지 입력하세요.`
+    problems.push(`질문은 1개부터 ${MAX_PROMPTS}개까지 입력하세요.`)
   }
   if (prompts.some((prompt) => prompt.length > MAX_PROMPT_CHARS)) {
-    return `질문은 ${MAX_PROMPT_CHARS.toLocaleString('ko-KR')}자 이하로 입력하세요.`
+    problems.push(`질문은 ${MAX_PROMPT_CHARS.toLocaleString('ko-KR')}자 이하로 입력하세요.`)
   }
   if (intIn(form.repeat, 1, MAX_REPEAT) === null) {
-    return `반복 횟수는 1부터 ${MAX_REPEAT}까지 입력하세요.`
+    problems.push(`반복 횟수는 1부터 ${MAX_REPEAT}까지 입력하세요.`)
   }
   if (form.maxTokens.trim() !== '' && intIn(form.maxTokens, 1, 32768) === null) {
-    return '최대 출력 토큰은 1부터 32,768까지 입력하세요.'
+    problems.push('최대 출력 토큰은 1부터 32,768까지 입력하세요.')
   }
   if (form.temperature.trim() !== '') {
     const value = Number(form.temperature)
-    if (form.temperature.trim() === '' || Number.isNaN(value) || value < 0 || value > 2) {
-      return 'temperature는 0부터 2까지 입력하세요.'
+    if (Number.isNaN(value) || value < 0 || value > 2) {
+      problems.push('temperature는 0부터 2까지 입력하세요.')
     }
   }
   if (intIn(form.timeoutSec, MIN_TIMEOUT_SEC, MAX_TIMEOUT_SEC) === null) {
-    return `답변 제한 시간은 ${MIN_TIMEOUT_SEC}초부터 ${MAX_TIMEOUT_SEC}초까지 입력하세요.`
+    problems.push(`답변 제한 시간은 ${MIN_TIMEOUT_SEC}초부터 ${MAX_TIMEOUT_SEC}초까지 입력하세요.`)
   }
   if (needsConsent(selected) && !form.allowExternal) {
-    return '외부 서버로 질문을 보내도 된다는 확인이 필요합니다.'
+    problems.push('외부 서버로 질문을 보내도 된다는 확인이 필요합니다.')
   }
   for (const model of selected) {
     if (!model.needs_key) {
@@ -323,13 +325,16 @@ export function validateJobForm(form: JobForm, models: LlmModel[]): string | nul
     }
     const key = (form.apiKeys[model.id] ?? '').trim()
     if (key === '') {
-      return `모델 '${model.name}'의 API 키를 입력하세요.`
-    }
-    if (!ASCII_KEY.test(key)) {
-      return `모델 '${model.name}'의 API 키는 공백 없는 영문과 숫자 등으로 입력하세요.`
+      problems.push(`모델 '${model.name}'의 API 키를 입력하세요.`)
+    } else if (!ASCII_KEY.test(key)) {
+      problems.push(`모델 '${model.name}'의 API 키는 공백 없는 영문과 숫자 등으로 입력하세요.`)
     }
   }
-  return null
+  return problems
+}
+
+export function validateJobForm(form: JobForm, models: LlmModel[]): string | null {
+  return jobProblems(form, models)[0] ?? null
 }
 
 // 요청 본문. 빈 선택 항목은 빠진다: 최대 출력 토큰과 temperature가 비었으면 없고, 키가 없으면 api_keys도 없다.

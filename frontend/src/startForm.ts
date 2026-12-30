@@ -27,6 +27,23 @@ export type FieldKey =
 
 export type FieldErrors = Partial<Record<FieldKey, string>>
 
+// 화면 위에서 아래 순서. 오류가 여러 칸에 있으면 초점은 이 순서로 가장 앞의 칸에 간다.
+export const SCREEN_ORDER: FieldKey[] = [
+  'tool', 'toolPath', 'model', 'prompt', 'repeat', 'maxTokens', 'temperature', 'timeout', 'key', 'external',
+  'script', 'url', 'users', 'seconds', 'think', 'target', 'variables', 'devices', 'name', 'duration', 'interval', 'confirm',
+]
+
+export function firstFieldOf(keys: FieldKey[]): FieldKey | null {
+  return SCREEN_ORDER.find((key) => keys.includes(key)) ?? null
+}
+
+// 고친 칸의 오류만 지운다. 나머지 칸의 오류는 그대로 둔다.
+export function clearFieldError(errors: FieldErrors, key: FieldKey): FieldErrors {
+  const next: FieldErrors = { ...errors }
+  delete next[key]
+  return next
+}
+
 // 접힌 고급 설정 안에 있는 칸. 오류가 여기 있으면 고급 설정을 펼치고 초점을 옮긴다.
 export const ADVANCED_FIELDS: FieldKey[] = ['interval', 'maxTokens', 'temperature', 'timeout', 'toolPath', 'target']
 

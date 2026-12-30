@@ -35,32 +35,46 @@ export function passwordsToSend(chosen: Device[], passwords: Record<number, stri
 
 // 측정 이름, 간격, 시간, 고른 장비, 비밀번호와 작업을 한 요청으로 만든다. 문제가 있으면 한국어 문장을 돌려준다.
 // 작업(LLM, 부하)이 있으면 장비를 고르지 않아도 된다.
+// 측정을 시작하기 전에 고칠 것을 모두 돌려준다. 문장은 예전 것과 같다. deviceCount는 고른 장비 수(이 PC 포함).
+export function runProblems(form: RunFormValues, deviceCount: number, hasJob: boolean): string[] {
+  const problems: string[] = []
+  if (form.name.trim() === '') {
+    problems.push('측정 이름을 입력하세요.')
+  }
+  if (!hasJob && deviceCount === 0) {
+    problems.push(NO_DEVICE_MESSAGE)
+  }
+  const intervalSec = Number(form.intervalText)
+  const intervalOk = Number.isInteger(intervalSec) && intervalSec >= 1 && intervalSec <= 60
+  if (!intervalOk) {
+    problems.push('측정 간격은 1초부터 60초까지 입력하세요.')
+  }
+  if (form.timed) {
+    const durationSec = Number(form.minutes) * 60 + Number(form.seconds)
+    if (!Number.isInteger(durationSec) || durationSec < 1 || durationSec > 86400) {
+      problems.push('측정 시간은 1초부터 24시간까지 입력하세요.')
+    } else if (intervalOk && durationSec < intervalSec) {
+      problems.push('측정 시간은 측정 간격보다 길어야 합니다.')
+    }
+  }
+  return problems
+}
+
 export function buildRunBody(
   form: RunFormValues,
   chosen: Device[],
   passwords: Record<number, string>,
   job?: RunCreate['job'],
 ): RunBuild {
+  const problems = runProblems(form, chosen.length, job !== undefined)
+  if (problems.length > 0) {
+    return { ok: false, error: problems[0] }
+  }
   const name = form.name.trim()
-  if (name === '') {
-    return { ok: false, error: '측정 이름을 입력하세요.' }
-  }
-  if (job === undefined && chosen.length === 0) {
-    return { ok: false, error: NO_DEVICE_MESSAGE }
-  }
   const intervalSec = Number(form.intervalText)
-  if (!Number.isInteger(intervalSec) || intervalSec < 1 || intervalSec > 60) {
-    return { ok: false, error: '측정 간격은 1초부터 60초까지 입력하세요.' }
-  }
   let durationSec: number | undefined
   if (form.timed) {
     durationSec = Number(form.minutes) * 60 + Number(form.seconds)
-    if (!Number.isInteger(durationSec) || durationSec < 1 || durationSec > 86400) {
-      return { ok: false, error: '측정 시간은 1초부터 24시간까지 입력하세요.' }
-    }
-    if (durationSec < intervalSec) {
-      return { ok: false, error: '측정 시간은 측정 간격보다 길어야 합니다.' }
-    }
   }
   const body: RunCreate = { name, device_ids: chosen.map((device) => device.id), interval_sec: intervalSec }
   if (durationSec !== undefined) {

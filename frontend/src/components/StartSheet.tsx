@@ -4,9 +4,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type LoadTools, type RunCreate } from '../api'
 import { isConnectionError, messageOf } from '../errors'
-import { buildJobBody, pruneForm, validateJobForm, plannedRequests, type JobForm } from '../llm'
+import { buildJobBody, pruneForm, jobProblems, plannedRequests, type JobForm } from '../llm'
 import { routeHref } from '../route'
-import { buildRunBody, defaultRunName, passwordDevices, type RunFormValues } from '../runRequest'
+import { buildRunBody, defaultRunName, passwordDevices, runProblems, type RunFormValues } from '../runRequest'
 import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
 import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
 import {
@@ -14,7 +14,9 @@ import {
   applyTimeChoice,
   CUSTOM_TIME,
   DEFAULT_TIME_CHOICE,
+  clearFieldError,
   fieldOfError,
+  firstFieldOf,
   inAdvanced,
   loadStartPrefs,
   saveStartPrefs,
@@ -43,7 +45,7 @@ import {
   toolProblem,
   TOOL_DOWNLOAD_ID,
   trimPath,
-  validateLoadForm,
+  loadProblems,
   type LoadForm,
 } from '../load'
 import { Alert, Field, Icon, Segmented, Sheet, StateDot, Tip, type IconName } from './ui'
@@ -242,18 +244,37 @@ export function StartSheet({
     }
   }
 
-  // 오류 문장을 칸에 잇는다. 칸을 정할 수 없으면 위쪽 알림에 둔다.
+  // 고칠 것을 모두 칸에 잇는다. 칸을 정할 수 없는 문장은 위쪽 알림에 모은다. 첫 칸(화면 순서)으로 초점을 옮긴다.
+  function showProblems(problems: string[]) {
+    const errors: FieldErrors = {}
+    const loose: string[] = []
+    const keys: FieldKey[] = []
+    for (const message of problems) {
+      const key = fieldOfError(message)
+      if (key === null) {
+        loose.push(message)
+        continue
+      }
+      keys.push(key)
+      if (errors[key] === undefined) {
+        errors[key] = message
+      }
+    }
+    setFieldErrors(errors)
+    if (loose.length > 0) {
+      setTopError(loose.join(' '))
+    }
+    const first = firstFieldOf(keys)
+    if (first !== null) {
+      if (inAdvanced(first)) {
+        setAdvancedOpen(true)
+      }
+      focusField(first)
+    }
+  }
+
   function fail(message: string) {
-    const key = fieldOfError(message)
-    if (key === null) {
-      setTopError(message)
-      return
-    }
-    setFieldErrors({ [key]: message })
-    if (inAdvanced(key)) {
-      setAdvancedOpen(true)
-    }
-    focusField(key)
+    showProblems([message])
   }
 
   // 측정 시작. allowMissing이면 연결 못 한 장비가 있어도 작업을 시작하라는 뜻이다(사용자가 누른 경우만).
@@ -262,29 +283,31 @@ export function StartSheet({
     setFieldErrors({})
     setActiveId(null)
     setNotStarted(null)
-    let jobBody: LlmJobBody | LoadJobBody | undefined
+    // 시작 전에 고칠 것을 모두 모은다(종류, 도구, 장비 수, 측정 이름, 간격, 시간)
+    const problems: string[] = []
     if (kind === 'llm') {
-      const jobError = validateJobForm(view, models)
-      if (jobError !== null) {
-        fail(jobError)
-        return
-      }
-      jobBody = buildJobBody(view, models)
+      problems.push(...jobProblems(view, models))
     }
     if (kind === 'load') {
       const missingTool = toolProblem(load, loadTools)
       if (missingTool !== null) {
-        fail(missingTool)
-        return
+        problems.push(missingTool)
       }
-      const loadError = validateLoadForm(load)
-      if (loadError !== null) {
-        fail(loadError)
-        return
-      }
-      jobBody = buildLoadBody(load)
+      problems.push(...loadProblems(load))
     }
     const form: RunFormValues = { name, intervalText, timed: sendsDuration(timeMode, timed), minutes, seconds }
+    problems.push(...runProblems(form, selected.length + (pcPending && pcChosen ? 1 : 0), kind !== 'none'))
+    if (problems.length > 0) {
+      showProblems(problems)
+      return
+    }
+    let jobBody: LlmJobBody | LoadJobBody | undefined
+    if (kind === 'llm') {
+      jobBody = buildJobBody(view, models)
+    }
+    if (kind === 'load') {
+      jobBody = buildLoadBody(load)
+    }
     let pc: Device | null = null
     if (pcPending && pcChosen) {
       pc = await registerPc()
@@ -371,7 +394,7 @@ export function StartSheet({
               // 고친 칸의 오류는 바로 지운다
               const key = (event.target as HTMLElement).closest<HTMLElement>('[data-field]')?.dataset.field as FieldKey | undefined
               if (key !== undefined && fieldErrors[key] !== undefined) {
-                setFieldErrors({})
+                setFieldErrors((current) => clearFieldError(current, key))
               }
             }}
             onSubmit={(event: FormEvent) => {

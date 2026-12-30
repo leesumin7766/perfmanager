@@ -67,26 +67,27 @@ export function isSimple(form: LoadForm): boolean {
   return !form.useFile[form.tool]
 }
 
-function simpleProblem(simple: SimpleForm): string | null {
+// 주소만 넣는 시험의 칸마다 고칠 것. 주소가 비었으면 형식은 보지 않는다.
+function simpleProblems(simple: SimpleForm): string[] {
+  const problems: string[] = []
   const url = simple.url.trim()
   if (url === '') {
-    return '시험할 주소를 입력하세요.'
-  }
-  if (!/^https?:\/\/[^\s/]/i.test(url) || /\s/.test(url)) {
-    return '주소는 http:// 또는 https://로 시작해야 하고 공백이 없어야 합니다.'
+    problems.push('시험할 주소를 입력하세요.')
+  } else if (!/^https?:\/\/[^\s/]/i.test(url) || /\s/.test(url)) {
+    problems.push('주소는 http:// 또는 https://로 시작해야 하고 공백이 없어야 합니다.')
   }
   const whole = (text: string, max: number) => /^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= max
   if (!whole(simple.users, 1000)) {
-    return '동시 접속자 수는 1부터 1000까지의 정수로 입력하세요.'
+    problems.push('동시 접속자 수는 1부터 1000까지의 정수로 입력하세요.')
   }
   if (!whole(simple.seconds, 86400)) {
-    return '시험 시간은 1초부터 86400초까지의 정수로 입력하세요.'
+    problems.push('시험 시간은 1초부터 86400초까지의 정수로 입력하세요.')
   }
   const think = Number(simple.think)
   if (simple.think.trim() === '' || !(think >= 0 && think <= 60)) {
-    return '쉬는 시간은 0초부터 60초까지 입력하세요.'
+    problems.push('쉬는 시간은 0초부터 60초까지 입력하세요.')
   }
-  return null
+  return problems
 }
 
 function simpleBody(simple: SimpleForm): SimplePlan {
@@ -153,25 +154,32 @@ export function emptyValueNote(variables: LoadVariable[]): string | null {
 }
 
 // 검사: 도구 경로, 시나리오 경로, 변수, 확인란 순서로 첫 문제를 돌려준다.
-export function validateLoadForm(form: LoadForm): string | null {
+// 검사: 도구 경로, 시나리오(또는 주소), 변수, 확인란 순서로 고칠 것을 모두 돌려준다.
+export function loadProblems(form: LoadForm): string[] {
+  const problems: string[] = []
   const paths = currentPaths(form)
   if (trimPath(paths.toolPath) === '') {
-    return form.tool === 'k6' ? '도구 경로(k6.exe 파일)를 입력하세요.' : '도구 경로(JMeter 폴더)를 입력하세요.'
+    problems.push(form.tool === 'k6' ? '도구 경로(k6.exe 파일)를 입력하세요.' : '도구 경로(JMeter 폴더)를 입력하세요.')
   }
   if (isSimple(form)) {
-    return simpleProblem(form.simple) ?? (form.confirmed ? null : '부하를 줘도 되는 대상인지 확인하세요.')
-  }
-  if (trimPath(paths.scriptPath) === '') {
-    return '시나리오 파일 경로를 입력하세요.'
-  }
-  const problem = variableProblem(form.variables)
-  if (problem !== null) {
-    return problem
+    problems.push(...simpleProblems(form.simple))
+  } else {
+    if (trimPath(paths.scriptPath) === '') {
+      problems.push('시나리오 파일 경로를 입력하세요.')
+    }
+    const problem = variableProblem(form.variables)
+    if (problem !== null) {
+      problems.push(problem)
+    }
   }
   if (!form.confirmed) {
-    return '부하를 줘도 되는 대상인지 확인하세요.'
+    problems.push('부하를 줘도 되는 대상인지 확인하세요.')
   }
-  return null
+  return problems
+}
+
+export function validateLoadForm(form: LoadForm): string | null {
+  return loadProblems(form)[0] ?? null
 }
 
 // 보낼 본문. 지금 화면에 있는 행만 보낸다. 가리지 않을 이름은 지금의 변수 가운데서만 고른다.
