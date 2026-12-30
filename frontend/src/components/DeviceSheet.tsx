@@ -6,6 +6,7 @@ import { messageOf } from '../errors'
 import { formatBytes } from '../format'
 import { usesPassword, type CheckState } from '../map'
 import { afterSaveStep, connectionProblem, showSshHelp, sshHelpOf } from '../deviceRules'
+import { splitAddress } from '../addressPaste'
 import { toast } from './toastStore'
 import { Alert, Badge, Field, Icon, Segmented, Sheet } from './ui'
 import { useDeviceCheck } from './useDeviceCheck'
@@ -47,6 +48,7 @@ export function DeviceSheet({
   const [port, setPort] = useState(String(device.port ?? 22))
   const [username, setUsername] = useState(device.username ?? '')
   const [keyPath, setKeyPath] = useState(device.key_path ?? '')
+  const [pasteError, setPasteError] = useState<string | null>(null) // 붙여 넣은 주소에 비밀번호가 들어 있을 때
   const [auth, setAuth] = useState<'password' | 'key'>(device.key_path ? 'key' : 'password')
   const [osKind, setOsKind] = useState<OsKind>(device.kind === 'windows' ? 'windows_remote' : (device.kind as OsKind))
   const [saving, setSaving] = useState(false)
@@ -229,9 +231,41 @@ export function DeviceSheet({
                   onChange={setOsKind}
                 />
               </div>
-              <Field label="주소" name="host">
+              <Field label="주소" name="host" error={pasteError}>
                 {(control) => (
-                  <input {...control} value={host} onChange={(event) => setHost(event.target.value)} placeholder="예: 192.0.2.10" />
+                  <input
+                    {...control}
+                    value={host}
+                    onChange={(event) => {
+                      setPasteError(null)
+                      setHost(event.target.value)
+                    }}
+                    onPaste={(event) => {
+                      // 접속 명령을 붙여 넣으면 사용자, 주소, 포트, 키 경로 칸으로 나눈다. 나눌 수 없으면 그대로 둔다.
+                      const result = splitAddress(event.clipboardData.getData('text'))
+                      if (result === null) {
+                        return
+                      }
+                      event.preventDefault()
+                      if (!result.ok) {
+                        setPasteError(result.message)
+                        return
+                      }
+                      setPasteError(null)
+                      setHost(result.value.host)
+                      if (result.value.port !== undefined) {
+                        setPort(String(result.value.port))
+                      }
+                      if (result.value.user !== undefined) {
+                        setUsername(result.value.user)
+                      }
+                      if (result.value.keyPath !== undefined) {
+                        setKeyPath(result.value.keyPath)
+                        setAuth('key')
+                      }
+                    }}
+                    placeholder="예: 192.0.2.10 또는 root@192.0.2.10:2222"
+                  />
                 )}
               </Field>
               <Field label="포트" error={formError?.field === 'port' ? formError.text : null} name="port">
