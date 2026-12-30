@@ -3,7 +3,6 @@ import { LineChart, type BandLegendItem } from './Chart'
 import { ErrorText } from './common'
 import { Alert, Skeleton, Tip } from './ui'
 import { metricLabel, parseLocalTime } from '../format'
-import { limitOf } from '../diagnosis'
 import { isDevice } from '../kinds'
 import { useFetch, type FetchState } from '../hooks'
 import { buildGraphData, hasMixedMemory, lineStyle, WINDOWS_METRICS, type Band, type Gap, type GraphData, type GraphInput } from '../series'
@@ -64,7 +63,6 @@ function MetricGraph({
       bandLegend={legend}
       percent={metric.endsWith('_percent')}
       range={range}
-      threshold={limitOf(metric)}
     />
   )
 }

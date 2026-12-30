@@ -80,17 +80,6 @@ svg.icon.dots { stroke-width: 3.4; }
   clip: rect(0 0 0 0); white-space: nowrap;
 }
 .muted { color: var(--muted); }
-.diagnosis { display: grid; gap: var(--space-3); }
-.diagnosis-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.diagnosis-head h2 { margin: 0; }
-.diagnosis-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-.diagnosis-actions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
-.diagnosis-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: start; }
-.diagnosis-item + .diagnosis-item { border-top: 1px solid var(--line); padding-top: var(--space-3); }
-.diagnosis-toggle { justify-self: start; }
-.diagnosis-body { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
-.diagnosis-actions { padding-left: var(--space-4); list-style: decimal; }
-.diagnosis-actions li { min-width: 0; }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .spacer { flex: 1 1 auto; }

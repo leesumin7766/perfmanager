@@ -383,21 +383,6 @@ type SamplePoint = { time: string; value: number }
 type SampleList = { target: string; metric: string; samples: SamplePoint[] }
 
 export type MetricSummary = { count: number; avg: number; max: number; p95: number }
-// 진단(서버 diagnosis.py). 항목은 문제(bad), 주의(warn), 판단 못 함(unknown)이다. 조치는 1~3개다.
-export type FindingLevel = 'bad' | 'warn' | 'unknown'
-export type Finding = {
-  code: string
-  level: FindingLevel
-  target: string
-  metric: string | null
-  title: string
-  evidence: string
-  actions: string[]
-  start: string | null
-  end: string | null
-}
-export type Diagnosis = { run_id: number; level: 'bad' | 'warn' | 'ok' | 'unknown'; findings: Finding[] }
-
 export type RunStats = {
   run_id: number
   targets: { name: string; metrics: Record<string, MetricSummary>; gaps: { start: string; end: string; seconds: number }[] }[]
@@ -429,7 +414,6 @@ export const api = {
   createRun: (projectId: number, body: RunCreate) => request<RunInfo>('POST', `/api/projects/${projectId}/runs`, body),
   getRun: (id: number, signal?: AbortSignal) => request<RunInfo>('GET', `/api/runs/${id}`, undefined, signal),
   getStats: (runId: number, signal?: AbortSignal) => request<RunStats>('GET', `/api/runs/${runId}/stats`, undefined, signal),
-  getDiagnosis: (runId: number, signal?: AbortSignal) => request<Diagnosis>('GET', `/api/runs/${runId}/diagnosis`, undefined, signal),
   // 엑셀 파일. 실패하면 서버 문장(또는 연결 안내)으로 ApiError를 던진다. 실패 본문은 파일로 저장되지 않는다.
   // split이 'device'이면 장비마다 엑셀 파일을 담은 zip을 받는다. 없으면 한 파일이다.
   exportRun: async (runId: number, signal?: AbortSignal, split?: 'device'): Promise<{ blob: Blob; filename: string }> => {

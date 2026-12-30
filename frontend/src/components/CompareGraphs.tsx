@@ -6,7 +6,6 @@ import { metricLabel, parseLocalTime, targetLabel } from '../format'
 import { useFetch, type FetchState } from '../hooks'
 import { buildGraphData, LOAD_COMPARE_GRAPH_METRICS, metricsFor, WINDOWS_METRICS, type Gap, type GraphData, type GraphInput } from '../series'
 import { loadTargetName } from '../load'
-import { limitOf } from '../diagnosis'
 
 // 비교 그래프는 장비마다 따로 있으므로 색은 고정이다. 기준은 실선, 비교는 점선.
 const BASE_STROKE = '#0072B2'
@@ -123,7 +122,6 @@ function CompareGraph({
           percent={metric.endsWith('_percent')}
           range={range}
           xMode="elapsed"
-          threshold={limitOf(metric)}
         />
       )}
       {!base && <p className="muted">{labels[0]}: 값 없음</p>}

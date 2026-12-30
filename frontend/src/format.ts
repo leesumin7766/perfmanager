@@ -161,24 +161,10 @@ export function formatMetricValue(metric: string, value: number | null | undefin
   if (metric.startsWith('llm_')) {
     return formatSeconds(value)
   }
-  if (metric.startsWith('load_response_')) {
-    return formatResponseMs(value)
-  }
   return String(value)
 }
 
-// 응답 시간 글자(숫자 칸과 진행 중 숫자): 1000ms 이상은 "2.90초", 미만은 "420ms".
-export function formatResponseMs(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) {
-    return '-'
-  }
-  if (Math.round(value) >= 1000) {
-    return `${(value / 1000).toFixed(2)}초`
-  }
-  return `${Math.round(value)}ms`
-}
-
-// 부하 결과 값(표). 요청 수와 실패 수는 정수, 실패율은 %. 밀리초는 1ms 미만만 소수 둘째 자리, 그 밖은 정수(천 단위 쉼표)다.
+// 부하 결과 값. 요청 수와 실패 수는 정수, 실패율은 %, 밀리초는 소수점 둘째 자리까지.
 export function formatLoadField(field: string, value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return '-'
@@ -192,10 +178,7 @@ export function formatLoadField(field: string, value: number | null | undefined)
   if (field === 'rps') {
     return formatCount(value)
   }
-  if (Math.abs(value) < 1) {
-    return value.toFixed(2)
-  }
-  return Math.round(value).toLocaleString('ko-KR')
+  return value.toLocaleString('ko-KR', { maximumFractionDigits: 2 })
 }
 
 // 부하 결과 차이: 부호를 붙이고 반올림하면 0이 되는 값에는 부호를 붙이지 않는다.

@@ -1,31 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dashIfEmpty, formatBytes, formatDiff, formatDuration, formatElapsedTick, formatLoadField, formatMetricValue, formatPercent, formatPercentChange, formatRate, formatResponseMs, formatSeconds, metricLabel, parseLocalTime, statusLabel, targetLabel } from './format'
-
-// 사이클 11: 응답 시간 단위. 숫자 칸은 초 또는 ms, 표는 ms 정수(1ms 미만만 소수 둘째 자리).
-describe('응답 시간 글자', () => {
-  it('1000ms 이상은 초로 소수 둘째 자리, 미만은 ms 정수', () => {
-    expect(formatResponseMs(2897.42)).toBe('2.90초')
-    expect(formatResponseMs(1000)).toBe('1.00초')
-    expect(formatResponseMs(999.4)).toBe('999ms')
-    expect(formatResponseMs(999.6)).toBe('1.00초')
-    expect(formatResponseMs(420)).toBe('420ms')
-    expect(formatResponseMs(null)).toBe('-')
-  })
-})
-
-describe('표의 밀리초', () => {
-  it('정수에 쉼표를 찍고, 1ms 미만만 소수 둘째 자리', () => {
-    expect(formatLoadField('p95', 6840)).toBe('6,840')
-    expect(formatLoadField('avg', 676.06)).toBe('676')
-    expect(formatLoadField('max', 2897.42)).toBe('2,897')
-    expect(formatLoadField('median', 0.5)).toBe('0.50')
-    expect(formatLoadField('p99', null)).toBe('-')
-  })
-  it('요청 수와 실패율은 지금과 같다', () => {
-    expect(formatLoadField('count', 3100)).toBe('3,100')
-    expect(formatLoadField('failure_percent', 3.2)).toBe('3.2%')
-  })
-})
+import { dashIfEmpty, formatBytes, formatDiff, formatDuration, formatElapsedTick, formatMetricValue, formatPercent, formatPercentChange, formatRate, formatSeconds, metricLabel, parseLocalTime, statusLabel, targetLabel } from './format'
 
 describe('사용률', () => {
   it('소수점 한 자리와 %를 붙인다', () => {
