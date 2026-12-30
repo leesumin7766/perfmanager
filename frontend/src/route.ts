@@ -7,7 +7,7 @@ export const PROJECT_TABS: ProjectTab[] = ['map', 'runs', 'devices', 'llm']
 
 export type Route =
   | { name: 'home' }
-  | { name: 'project'; id: number; tab?: ProjectTab }
+  | { name: 'project'; id: number; tab?: ProjectTab; again?: number } // again: 다시 측정할 측정 번호(?again=)
   | { name: 'run'; id: number; view?: RunView }
   | { name: 'compare'; id: number; base: number | null; other: number | null; view?: CompareView }
   | { name: 'notFound' }
@@ -31,8 +31,15 @@ export function parseRoute(hash: string): Route {
     if (id === null) {
       return { name: 'notFound' }
     }
-    const tab = projectTabOf(new URLSearchParams(queryPart).get('tab'))
-    return tab === null ? { name: 'project', id } : { name: 'project', id, tab }
+    const query = new URLSearchParams(queryPart)
+    const tab = projectTabOf(query.get('tab'))
+    const again = positiveInt(query.get('again'))
+    return {
+      name: 'project',
+      id,
+      ...(tab === null ? {} : { tab }),
+      ...(again === null ? {} : { again }),
+    }
   }
   if (segments[0] === 'projects' && segments.length === 3 && segments[2] === 'compare') {
     const id = positiveInt(segments[1])
@@ -63,8 +70,17 @@ export function routeHref(route: Route): string {
   switch (route.name) {
     case 'home':
       return '#/'
-    case 'project':
-      return route.tab ? `#/projects/${route.id}?tab=${route.tab}` : `#/projects/${route.id}`
+    case 'project': {
+      const query = new URLSearchParams()
+      if (route.tab) {
+        query.set('tab', route.tab)
+      }
+      if (route.again !== undefined) {
+        query.set('again', String(route.again))
+      }
+      const text = query.toString()
+      return text === '' ? `#/projects/${route.id}` : `#/projects/${route.id}?${text}`
+    }
     case 'run':
       return route.view ? `#/runs/${route.id}?view=${route.view}` : `#/runs/${route.id}`
     case 'compare': {

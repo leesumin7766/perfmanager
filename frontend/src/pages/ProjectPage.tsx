@@ -6,6 +6,7 @@ import { MapView } from '../components/MapView'
 import { RunList } from '../components/RunList'
 import { StartSheet } from '../components/StartSheet'
 import { chosenIdsOf, pcPendingOf, touchedAfterChange, type Touched } from '../chosen'
+import { againPlanOf, type AgainPlan } from '../again'
 import { Crumbs, ErrorRetry, ErrorText, HomeLink } from '../components/common'
 import { Skeleton, Tabs } from '../components/ui'
 import { isConnectionError, messageOf } from '../errors'
@@ -25,7 +26,7 @@ function groupOf(tab: ProjectTab | undefined): Group {
 
 // 프로젝트 화면. 탭은 모두 그려 두고 숨긴다. 그래서 입력하던 값과 연결 확인 결과가 탭을 옮겨도 남는다.
 // 측정 시작 칸(StartSheet)은 이 화면이 가지고, 맵과 측정 탭이 함께 연다.
-export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
+export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; again?: number }) {
   const [project, setProject] = useState<Project | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
   const [models, setModels] = useState<LlmModel[]>([])
@@ -53,6 +54,42 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
   const chosenIds = chosenIdsOf(devices, touched)
   const setChosenIds = (ids: number[]) => setTouched((current) => touchedAfterChange(devices, chosenIds, ids, current))
   const reload = () => setVersion((value) => value + 1)
+  // 다시 측정: 주소의 ?again=가 있으면 그 측정의 조건을 읽어 새 측정 칸을 채워 연다. 없는 측정이면 빈 칸을 연다.
+  const [againPlan, setAgainPlan] = useState<{ id: number; plan: AgainPlan | null } | null>(null)
+  useEffect(() => {
+    if (again === undefined || !loaded) {
+      return
+    }
+    let cancelled = false
+    const openSheet = () => {
+      setOpenedAt(Date.now())
+      setStartOpen(true)
+    }
+    api
+      .getRun(again)
+      .then((run) => {
+        if (cancelled) {
+          return
+        }
+        const plan = run.project_id === id ? againPlanOf(run, devicesRef.current, modelsRef.current) : null
+        if (plan !== null) {
+          setTouched((current) =>
+            touchedAfterChange(devicesRef.current, chosenIdsOf(devicesRef.current, current), plan.deviceIds, current),
+          )
+        }
+        setAgainPlan({ id: again, plan })
+        openSheet()
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAgainPlan({ id: again, plan: null })
+          openSheet()
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [again, id, loaded])
 
   useEffect(() => {
     devicesRef.current = devices
@@ -218,8 +255,14 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
         statuses={statuses}
         open={startOpen}
         openedAt={openedAt}
-        onClose={() => setStartOpen(false)}
+        onClose={() => {
+          setStartOpen(false)
+          if (again !== undefined) {
+            window.location.hash = routeHref({ name: 'project', id, tab }) // 칸을 닫으면 ?again=를 뗀다
+          }
+        }}
         resetKey={group + view}
+        again={againPlan !== null && againPlan.id === again ? againPlan.plan : null}
       />
     </>
   )

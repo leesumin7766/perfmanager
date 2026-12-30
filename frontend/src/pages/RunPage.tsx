@@ -275,7 +275,12 @@ function RunScreen({
         </div>
         <div className="page-actions">
           {finished ? (
-            <ExportButton key={info.id} runId={info.id} />
+            <>
+              <a className="button" href={routeHref({ name: 'project', id: info.project_id, again: info.id })}>
+                다시 측정
+              </a>
+              <ExportButton key={info.id} runId={info.id} />
+            </>
           ) : (
             stop === 'idle' && (
               <button type="button" className="danger" onClick={() => onStop(false)}>

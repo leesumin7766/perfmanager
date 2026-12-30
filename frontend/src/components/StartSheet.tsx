@@ -32,6 +32,7 @@ import {
 } from '../startForm'
 import { STATUS_LABEL, hostText, kindText, mapKindOf, needsSetup, type MapStatus } from '../map'
 import { onlyPcOrNone, startCountOf } from '../chosen'
+import { jobFormOf, loadFormOf, timeChoiceFor, type AgainPlan } from '../again'
 import {
   applyPrefs,
   buildLoadBody,
@@ -112,6 +113,7 @@ export function StartSheet({
   openedAt,
   onClose,
   resetKey,
+  again = null,
 }: {
   projectId: number
   devices: Device[]
@@ -127,6 +129,7 @@ export function StartSheet({
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
   onClose: () => void
   resetKey: string // 화면 탭이 바뀌면 바뀐다. 바뀌면 비밀번호와 키를 지운다.
+  again?: AgainPlan | null // 다시 측정: 채울 조건. null이면 빈 칸이다
 }) {
   const store = browserStore()
   const groupName = useId()
@@ -172,12 +175,15 @@ export function StartSheet({
   // 발 바로 위의 알림이 생기면 보이는 곳으로 옮긴다(긴 양식에서 단추를 눌러도 이유를 놓치지 않게)
   const showAlert = useCallback((element: HTMLDivElement | null) => element?.scrollIntoView({ block: 'nearest' }), [])
   const [seen, setSeen] = useState({ open, resetKey, openedAt })
+  const [appliedAgain, setAppliedAgain] = useState<AgainPlan | null>(null)
+  const [droppedNotice, setDroppedNotice] = useState<string[]>([]) // 다시 측정에서 지워진 장비와 모델 이름
 
   // 닫거나 탭이 바뀌면 비밀번호와 API 키를 지운다. 나머지 값은 남는다. 열 때 이름을 채운다(고치지 않았을 때만).
   // 보이는 상태가 바뀔 때 화면을 그리면서 맞춘다(효과로 상태를 바꾸지 않는다).
   if (seen.open !== open || seen.resetKey !== resetKey || seen.openedAt !== openedAt) {
     setSeen({ open, resetKey, openedAt })
     if (!open || seen.resetKey !== resetKey) {
+      setDroppedNotice([])
       setPasswords({})
       setJob((current) => (Object.keys(current.apiKeys).length === 0 ? current : { ...current, apiKeys: {} }))
     }
@@ -187,6 +193,32 @@ export function StartSheet({
     }
   }
 
+
+  // 다시 측정의 조건을 채운다. 주는 값이 바뀔 때 한 번만 채운다(그리면서 맞춘다). 비밀번호와 키는 채우지 않는다.
+  if (again !== appliedAgain) {
+    setAppliedAgain(again)
+    if (again !== null) {
+      setKind(again.kind)
+      if (again.load !== null) {
+        const load = again.load
+        setLoad((current) => loadFormOf(current, load))
+      }
+      if (again.llm !== null) {
+        const llm = again.llm
+        setJob((current) => jobFormOf(current, llm))
+      }
+      setTimed(again.timed)
+      setTimeChoice(timeChoiceFor(again.minutes, again.seconds))
+      if (again.minutes !== null && again.seconds !== null) {
+        setMinutes(again.minutes)
+        setSeconds(again.seconds)
+      }
+      setIntervalText(again.intervalText)
+      setDroppedNotice(again.dropped)
+      setFieldErrors({})
+      setTopError(null)
+    }
+  }
 
   const selected = devices.filter((device) => chosenIds.includes(device.id))
   const tileValue: StartKind = kind
@@ -614,6 +646,7 @@ export function StartSheet({
               </div>
             </details>
 
+            {droppedNotice.length > 0 && <Alert tone="warn" title={`지워진 장비나 모델은 뺐습니다: ${droppedNotice.join(', ')}`} />}
             {topError !== null && (
               <div ref={showAlert}>
                 <Alert
