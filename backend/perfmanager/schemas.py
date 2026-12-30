@@ -368,6 +368,13 @@ class LlmCheckIn(InputModel):
         return None if value is None else _ascii_key(value)
 
 
+class LlmEstimateIn(InputModel):
+    """예상 시간: 고른 모델, 질문 수, 반복 수."""
+    model_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(min_length=1, max_length=10)
+    prompts: Annotated[StrictInt, Field(ge=1, le=20)]
+    repeat: Annotated[StrictInt, Field(ge=1, le=20)]
+
+
 class LlmModelListIn(InputModel):
     """모델 등록 칸에서 서버의 모델 목록을 불러온다. 저장하지 않는다. 키는 요청에만 쓰고 어디에도 남기지 않는다."""
     api: Literal["ollama", "openai"]

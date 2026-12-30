@@ -1,5 +1,5 @@
 import type { LlmModel } from '../api'
-import { apiLabel, changeModels, changePrompts, MAX_MODELS, MAX_PROMPTS, MAX_PROMPT_CHARS, MAX_REPEAT, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC, needsConsent, type JobForm } from '../llm'
+import { apiLabel, changeModels, changePrompts, EXAMPLE_PROMPTS, MAX_MODELS, MAX_PROMPTS, MAX_PROMPT_CHARS, MAX_REPEAT, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC, needsConsent, type JobForm } from '../llm'
 import type { FieldErrors } from '../startForm'
 import { Alert, Badge, Empty, Field, Icon } from './ui'
 
@@ -36,7 +36,7 @@ export function LlmJobPart({
         <fieldset className="group">
           <legend>비교할 모델</legend>
           {models.length === 0 ? (
-            <Empty icon="server" title="LLM 모델이 없습니다" action={{ label: '모델 등록', onClick: onRegister }} />
+            <Empty icon="server" title="LLM 모델이 없습니다" />
           ) : (
             <div className="device-lines" role="group" aria-label="비교할 모델">
               {models.map((model) => {
@@ -77,6 +77,12 @@ export function LlmJobPart({
           )}
           {errors.model !== undefined && <p className="field-error" role="alert">{errors.model}</p>}
           {errors.key !== undefined && <p className="field-error" role="alert">{errors.key}</p>}
+                  <div className="row">
+            <button type="button" onClick={onRegister}>
+              <Icon name="plus" />
+              모델 등록
+            </button>
+          </div>
         </fieldset>
       </div>
 
@@ -93,11 +99,16 @@ export function LlmJobPart({
           />
         ))}
         {errors.prompt !== undefined && <p className="field-error" role="alert">{errors.prompt}</p>}
-        <div>
+        <div className="row">
           <button type="button" disabled={value.prompts.length >= MAX_PROMPTS} onClick={() => onChange(changePrompts(value, [...value.prompts, '']))}>
             <Icon name="plus" />
             질문 추가
           </button>
+          {value.prompts.every((prompt) => prompt.trim() === '') && (
+            <button type="button" onClick={() => onChange(changePrompts(value, [...EXAMPLE_PROMPTS]))}>
+              예시 넣기
+            </button>
+          )}
         </div>
       </fieldset>
 

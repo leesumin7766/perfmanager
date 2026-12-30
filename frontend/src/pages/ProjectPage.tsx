@@ -353,6 +353,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
       {modelSheet && (
         <LlmModelSheet
           projectId={id}
+          existingNames={models.map((item) => item.name)}
           onClose={() => {
             setModelSheet(false)
             setStartOpen(true)

@@ -523,6 +523,9 @@ export const api = {
     request<LlmModel>('POST', `/api/projects/${projectId}/llm-models`, body),
   deleteLlmModel: (id: number) => request<null>('DELETE', `/api/llm-models/${id}`),
   // 서버의 모델 이름 목록(모델 등록 칸의 모델 불러오기). 저장하지 않는다. 키는 이 요청의 본문에만 들어간다.
+  // 예상 시간: 같은 모델이 이 프로젝트에서 답을 마친 요청의 지난 평균으로 계산한다. 지난 값이 없으면 seconds가 null이다.
+  estimateLlm: (projectId: number, body: { model_ids: number[]; prompts: number; repeat: number }) =>
+    request<{ seconds: number | null }>('POST', `/api/projects/${projectId}/llm-estimate`, body),
   fetchLlmModelNames: (body: { api: LlmApi; base_url: string; api_key?: string }) =>
     request<{ models: string[]; truncated: boolean }>('POST', '/api/llm-models/list-models', body),
   // 연결 확인. 키는 이 요청의 본문에만 들어간다. 키가 없으면 빈 본문을 보낸다.

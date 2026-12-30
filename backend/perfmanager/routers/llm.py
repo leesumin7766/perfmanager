@@ -8,7 +8,8 @@ from fastapi import APIRouter, HTTPException
 from ..db import Conn, now_text
 from ..llm_client import LlmError, ModelSpec, check_model, is_external, list_models as list_server_models
 from ..rules import device_names, involves_windows, model_names, name_taken
-from ..schemas import Id, LlmCheckIn, LlmModelCreate, LlmModelListIn, LlmModelOut
+from ..llm_estimate import estimate_seconds
+from ..schemas import Id, LlmCheckIn, LlmEstimateIn, LlmModelCreate, LlmModelListIn, LlmModelOut
 from .projects import get_project_or_404
 
 router = APIRouter(prefix="/api")
@@ -61,6 +62,13 @@ def delete_model(model_id: Id, conn: Conn) -> None:
             raise HTTPException(409, "진행 중인 측정이 이 모델을 쓰고 있어 삭제할 수 없습니다.")
     with conn:
         conn.execute("DELETE FROM llm_models WHERE id = ?", (model_id,))
+
+
+@router.post("/projects/{project_id}/llm-estimate")
+def llm_estimate(project_id: Id, body: LlmEstimateIn, conn: Conn):
+    """예상 시간(초)을 돌려준다. 지난 값이 없으면 null이다. 저장하지 않는다."""
+    get_project_or_404(conn, project_id)
+    return {"seconds": estimate_seconds(conn, project_id, body.model_ids, body.prompts, body.repeat)}
 
 
 @router.post("/llm-models/list-models")

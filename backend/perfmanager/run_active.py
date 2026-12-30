@@ -151,6 +151,8 @@ class ActiveRun:
         self.end_epoch: float | None = None
         self.duration_sec: int | None = None  # 고른 측정 시간(직접 종료면 None)
         self.ended_at: str | None = None
+        self._job_end_text: str | None = None  # 작업이 끝난 시각. 이 뒤의 장비 값은 저장하지 않는다
+        self._job_seen_at: float | None = None  # 측정이 작업의 끝을 처음 본 시각(감시 시계)
         self._factories = factories
         self._clock = clock
         self._watch_sec = watch_sec
@@ -426,6 +428,9 @@ class ActiveRun:
                 return
             if sample.time < self.started_at or (self.ended_at is not None and sample.time > self.ended_at):
                 return
+            job_end = self._job_end_text or (self._job.ended_at if self._job is not None else None)
+            if job_end is not None and sample.time > job_end:
+                return  # 작업이 끝난 뒤의 값은 저장하지 않는다
             if target.newest is None or sample.time > target.newest:
                 target.newest = sample.time
             target.last_at = self._clock()
@@ -516,6 +521,19 @@ class ActiveRun:
             # 장비가 모두 실패해도 작업이 진행 중이면 측정을 계속한다
             all_failed = bool(devices) and all(t.status == "failed" for t in devices) and job_done
             now = self._clock()
+            # 작업이 끝나면 그 시각까지의 장비 값이 모두 올 때까지 기다린다(한 간격 + 2초가 한도). 직접 종료와 장비 없음은 기다리지 않는다.
+            job_finished = self._job is not None and self._job.finished
+            if job_finished and self._job_end_text is None:
+                self._job_end_text = self._job.ended_at or now_text()
+                self._job_seen_at = now
+            job_wait = False
+            if job_finished and not self.stopping and self._job_seen_at is not None:
+                limit = self._job_seen_at + self.interval_sec + LATE_VALUE_GRACE_SEC
+                job_wait = now < limit and any(
+                    t.kind in STREAMING_KINDS and t.start_result is None and t.status == "running"
+                    and (t.newest is None or t.newest < self._job_end_text)
+                    for t in self.targets.values())
+            job_end = job_finished and not job_wait
             end_due = self.end_epoch is not None and now >= self.end_epoch
             # 고른 시간이면 끝난 뒤에도 늦게 온 값을 기다린다. 장비마다 한도를 채우거나 한 간격 + 2초가 지나면 끝낸다.
             quota = self._quota()
@@ -532,7 +550,6 @@ class ActiveRun:
             target.stopped = True
         self._sync_job(final=False)
         # 작업이 끝나면 측정도 자동으로 끝낸다
-        job_end = self._job is not None and self._job.finished
         if not self.finished and (all_failed or end_due or retry_due or job_end):
             self._auto_finish()
 

@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 
 class Job(ABC):
     kind: str = ""  # DB의 run_targets.kind 값과 같다
+    ended_at: str | None = None  # 작업이 끝난 시각(DB 형식). 끝날 때 작업이 채운다. 측정은 이 시각까지의 장비 값을 기다린다
 
     @abstractmethod
     def target_names(self) -> list[str]:

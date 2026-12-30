@@ -20,6 +20,7 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import quote, quote_plus
 
 from ..collectors.base import Sample
+from ..db import now_text
 from ..collectors.windows import CREATE_NO_WINDOW, _assign_to_job, _close_handle, _create_kill_on_close_job
 from ..load_results import (Aggregator, CsvTail, GroupEvent, JMeterEvents, K6Events, LoadFormatError, RequestEvent,
                             UsersEvent, local_time_text)
@@ -550,6 +551,7 @@ class LoadJob(Job):
                     os.remove(path)  # 본문이 들어 있는 시나리오 파일은 측정이 끝나면 지운다
                 except OSError:
                     pass
+            self.ended_at = now_text()  # 측정은 이 시각까지의 장비 값을 기다린 뒤 닫는다
             self._finished.set()
 
     def _mask_log(self) -> None:

@@ -1,9 +1,9 @@
 // LLM 모델 목록(28단계 파트 C). 표, 모델 등록(옆 칸), 연결 확인(키가 필요하면 키 칸 하나짜리 대화 상자), 삭제(확인).
 // API 키는 연결 확인 요청에만 쓰고 화면 메모리에만 둔다. 요청이 끝나면 비운다. 저장하지 않는다.
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, type LlmApi, type LlmCheckResult, type LlmModel } from '../api'
 import { isConnectionError, messageOf } from '../errors'
-import { addressPlaceholder, apiLabel, checkMessage } from '../llm'
+import { addressPlaceholder, apiLabel, checkMessage, modelNameFor } from '../llm'
 import { modelStatus, needsKeyForCheck } from '../deviceRules'
 import { Alert, Badge, ConfirmDialog, Dialog, Empty, Field, Icon, Menu, Segmented, Sheet, StateDot } from './ui'
 
@@ -154,6 +154,7 @@ export function LlmModelSection({
       {registering && (
         <LlmModelSheet
           projectId={projectId}
+          existingNames={models.map((item) => item.name)}
           onClose={() => setRegistering(false)}
           onCreated={() => {
             setRegistering(false)
@@ -248,27 +249,53 @@ function KeyDialog({ model, busy, onClose, onCheck }: { model: LlmModel; busy: b
 
 // 모델 등록 옆 칸. 저장한 뒤 목록을 다시 읽는다.
 // 모델 등록 칸. 새 측정 칸에서도 연다(등록되면 그 모델을 고른 채 돌아간다).
+// 순서: 종류, 주소(옆에 모델 불러오기), API 키, 모델 이름, 이름. 이름은 고치기 전까지 모델 이름을 따른다.
 export function LlmModelSheet({
   projectId,
+  existingNames,
   onClose,
   onCreated,
 }: {
   projectId: number
+  existingNames: string[]
   onClose: () => void
   onCreated: (created: LlmModel) => void
 }) {
   const [name, setName] = useState('')
+  const [nameEdited, setNameEdited] = useState(false)
   const [apiKind, setApiKind] = useState<LlmApi>('ollama')
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
   const [needsKey, setNeedsKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<{ url?: string; model?: string; name?: string }>({})
   const [listKey, setListKey] = useState('') // 모델 불러오기에만 쓴다. 저장하지 않고 이 칸을 닫으면 사라진다
   const [listing, setListing] = useState(false)
   const [listed, setListed] = useState<{ models: string[]; truncated: boolean } | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const formId = useId()
+  const listId = useId()
+  const modelInputRef = useRef<HTMLInputElement>(null)
+  // 고치지 않은 이름은 모델 이름을 따른다
+  const shownName = nameEdited ? name : modelNameFor(model, existingNames)
+  // 목록을 불러오면 모델 이름 칸으로 옮기고 목록을 펼친다(펼치기를 지원하지 않는 브라우저는 초점만)
+  useEffect(() => {
+    if (listed === null || listed.models.length === 0) {
+      return
+    }
+    const input = modelInputRef.current
+    input?.focus()
+    try {
+      input?.showPicker?.()
+    } catch {
+      // 펼칠 수 없으면 초점만 남긴다
+    }
+  }, [listed])
+  // 칸이 채워지면(자동으로 채워진 것 포함) 그 칸의 오류는 바로 지운다
+  const urlError = fieldErrors.url !== undefined && baseUrl.trim() === '' ? fieldErrors.url : null
+  const modelError = fieldErrors.model !== undefined && model.trim() === '' ? fieldErrors.model : null
+  const nameError = fieldErrors.name !== undefined && shownName.trim() === '' ? fieldErrors.name : null
 
   async function loadNames() {
     setListing(true)
@@ -290,11 +317,20 @@ export function LlmModelSheet({
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    // 빈 칸은 그 칸 아래에 알린다(다른 칸과 같은 방식)
+    const next: { url?: string; model?: string; name?: string } = {}
+    if (baseUrl.trim() === '') next.url = '주소를 입력하세요.'
+    if (model.trim() === '') next.model = '모델 이름을 입력하세요.'
+    if (shownName.trim() === '') next.name = '이름을 입력하세요.'
+    setFieldErrors(next)
+    if (Object.keys(next).length > 0) {
+      return
+    }
     setBusy(true)
     setError(null)
     try {
       const created = await api.createLlmModel(projectId, {
-        name: name.trim(),
+        name: shownName.trim(),
         api: apiKind,
         base_url: baseUrl.trim(),
         model: model.trim(),
@@ -323,11 +359,8 @@ export function LlmModelSheet({
         </>
       }
     >
-      <form id={formId} className="stack" onSubmit={submit}>
+      <form id={formId} className="stack" onSubmit={submit} noValidate>
         {error !== null && <Alert tone="bad" title={error} />}
-        <Field label="이름" name="name">
-          {(control) => <input {...control} data-autofocus value={name} onChange={(event) => setName(event.target.value)} required />}
-        </Field>
         <div className="field">
           <span className="label" aria-hidden="true">
             종류
@@ -342,20 +375,26 @@ export function LlmModelSheet({
             onChange={setApiKind}
           />
         </div>
-        <Field label="주소" name="url">
+        <Field label="주소" name="url" error={urlError}>
           {(control) => (
-            <input
-              {...control}
-              value={baseUrl}
-              placeholder={addressPlaceholder(apiKind)}
-              onChange={(event) => setBaseUrl(event.target.value)}
-              required
-            />
+            <div className="row path-row">
+              <input
+                {...control}
+                data-autofocus
+                value={baseUrl}
+                placeholder={addressPlaceholder(apiKind)}
+                onChange={(event) => setBaseUrl(event.target.value)}
+              />
+              <button type="button" onClick={() => void loadNames()} disabled={listing || baseUrl.trim() === ''}>
+                {listing ? '불러오는 중…' : '모델 불러오기'}
+              </button>
+              {listed !== null && listed.models.length > 0 && <span>{listed.models.length}개</span>}
+            </div>
           )}
         </Field>
-        <Field label="모델 이름" name="model">
-          {(control) => <input {...control} value={model} onChange={(event) => setModel(event.target.value)} required />}
-        </Field>
+        {listError !== null && <p className="field-error" role="alert">{listError}</p>}
+        {listed !== null && listed.models.length === 0 && <p>서버에 모델이 없습니다.</p>}
+        {listed?.truncated === true && <p>목록이 많아 500개까지만 보입니다.</p>}
         <label className="check">
           <input type="checkbox" checked={needsKey} onChange={(event) => setNeedsKey(event.target.checked)} />
           API 키가 필요함
@@ -373,28 +412,42 @@ export function LlmModelSheet({
             )}
           </Field>
         )}
-        <div className="row">
-          <button type="button" onClick={() => void loadNames()} disabled={listing || baseUrl.trim() === ''}>
-            {listing ? '불러오는 중…' : '모델 불러오기'}
-          </button>
-        </div>
-        {listError !== null && <p className="field-error" role="alert">{listError}</p>}
-        {listed !== null && listed.models.length === 0 && <p>서버에 모델이 없습니다.</p>}
+        <Field label="모델 이름" name="model" error={modelError}>
+          {(control) => (
+            <input
+              {...control}
+              ref={modelInputRef}
+              value={model}
+              list={listed !== null && listed.models.length > 0 ? listId : undefined}
+              onChange={(event) => {
+                setModel(event.target.value)
+                setFieldErrors((current) => ({ ...current, model: undefined }))
+              }}
+              autoComplete="off"
+            />
+          )}
+        </Field>
         {listed !== null && listed.models.length > 0 && (
-          <Field label="서버의 모델" name="listed">
-            {(control) => (
-              <select {...control} value={model} onChange={(event) => setModel(event.target.value)}>
-                <option value="">고르세요</option>
-                {listed.models.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
+          <datalist id={listId}>
+            {listed.models.map((item) => (
+              <option key={item} value={item} />
+            ))}
+          </datalist>
         )}
-        {listed?.truncated === true && <p>목록이 많아 500개까지만 보입니다.</p>}
+        <Field label="이름" name="name" error={nameError}>
+          {(control) => (
+            <input
+              {...control}
+              value={shownName}
+              onChange={(event) => {
+                setName(event.target.value)
+                setNameEdited(true)
+                setFieldErrors((current) => ({ ...current, name: undefined }))
+              }}
+              autoComplete="off"
+            />
+          )}
+        </Field>
       </form>
     </Sheet>
   )

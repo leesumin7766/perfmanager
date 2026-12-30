@@ -376,6 +376,32 @@ export function changeModels(form: JobForm, modelIds: number[]): JobForm {
   return same ? form : { ...form, modelIds, allowExternal: false }
 }
 
+// 질문이 모두 비었을 때 넣는 예시 3개: 짧은 답, 긴 답, 요약. 누를 때만 넣는다.
+export const EXAMPLE_PROMPTS = [
+  '서울의 인구는 대략 몇 명인가요? 한 문장으로 답해 주세요.',
+  '인공지능이 사회에 미치는 영향을 장점과 단점으로 나누어 자세히 설명해 주세요.',
+  '아래 글을 세 문장으로 요약해 주세요.\n\n퍼시픽 연안의 작은 마을 로이에는 백 년 된 등대가 하나 있습니다. 이 등대는 지금도 밤마다 불빛을 냅니다. 주말이면 마을 사람들은 등대 앞 바위에 모여 낚시를 하거나 바다를 바라봅니다. 최근에는 관광객이 늘어 작은 카페와 기념품 가게도 생겼습니다. 마을 의회는 등대를 지키면서도 주변 개발은 천천히 하기로 했습니다.',
+]
+
+// 예상 시간을 묻는 입력. 고른 모델이 없거나 질문이 비었으면 null이다.
+export function estimateBody(form: JobForm, models: LlmModel[]): { model_ids: number[]; prompts: number; repeat: number } | null {
+  const modelIds = activeModelIds(form, models)
+  const prompts = form.prompts.filter((prompt) => prompt.trim() !== '').length
+  const repeat = intIn(form.repeat, 1, MAX_REPEAT)
+  if (modelIds.length === 0 || prompts === 0 || repeat === null) {
+    return null
+  }
+  return { model_ids: modelIds, prompts, repeat }
+}
+
+// 예상 시간의 글자. 1분 미만은 초, 그 이상은 분으로 보인다(짧게).
+export function estimateText(seconds: number): string {
+  if (Math.round(seconds) < 60) {
+    return `약 ${Math.max(1, Math.round(seconds))}초`
+  }
+  return `약 ${Math.max(1, Math.round(seconds / 60))}분`
+}
+
 export function changePrompts(form: JobForm, prompts: string[]): JobForm {
   return { ...form, prompts, allowExternal: false }
 }
@@ -403,4 +429,21 @@ export function missingAnswerText(running: boolean, target: { status: string; er
     return '아직 받지 않았습니다.'
   }
   return '측정이 먼저 끝나 보내지 않았습니다.'
+}
+
+// 모델 이름을 따라 정하는 이름. 같은 이름이 있으면 뒤에 번호를 붙인다(장비 이름과 같은 방식).
+export function modelNameFor(model: string, existing: string[]): string {
+  const base = model.trim()
+  if (base === '') {
+    return ''
+  }
+  const taken = new Set(existing.map((name) => name.trim().toLowerCase()))
+  if (!taken.has(base.toLowerCase())) {
+    return base
+  }
+  let number = 2
+  while (taken.has(`${base} ${number}`.toLowerCase())) {
+    number += 1
+  }
+  return `${base} ${number}`
 }

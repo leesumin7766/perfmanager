@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { hostKeyInfo } from './useDeviceCheck'
 import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type LoadTools, type RunCreate } from '../api'
 import { isConnectionError, messageOf } from '../errors'
-import { buildJobBody, changeModels, pruneForm, jobProblems, plannedRequests, type JobForm } from '../llm'
+import { buildJobBody, changeModels, estimateBody, estimateText, pruneForm, jobProblems, plannedRequests, type JobForm } from '../llm'
 import { routeHref } from '../route'
 import { buildRunBody, passwordDevices, runProblems, type RunFormValues } from '../runRequest'
 import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
@@ -268,6 +268,45 @@ export function StartSheet({
     savePrefs(store, load)
   }, [store, load])
   const view = pruneForm(job, models)
+  // 예상 시간: 고른 모델, 질문 수, 반복이 바뀔 때만 다시 묻는다. 지난 값이 없으면 시간을 보이지 않는다.
+  const estimateInput = kind === 'llm' ? estimateBody(view, models) : null
+  const estimateKey = estimateInput === null ? null : JSON.stringify(estimateInput)
+  const [estimate, setEstimate] = useState<{ key: string; seconds: number | null } | null>(null)
+  useEffect(() => {
+    if (estimateKey === null) {
+      return
+    }
+    let cancelled = false
+    api.estimateLlm(projectId, JSON.parse(estimateKey)).then(
+      (result) => {
+        if (!cancelled) {
+          setEstimate({ key: estimateKey, seconds: result.seconds })
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setEstimate({ key: estimateKey, seconds: null })
+        }
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [estimateKey, projectId])
+  const shownSeconds = estimate !== null && estimate.key === estimateKey ? estimate.seconds : null
+  // 등록된 모델이 하나뿐이면 처음부터 고른다. 사용자가 뺀 뒤에는 다시 고르지 않는다.
+  const autoPicked = useRef(false)
+  useEffect(() => {
+    if (autoPicked.current || models.length !== 1) {
+      return
+    }
+    const onlyId = models[0].id
+    const timer = window.setTimeout(() => {
+      autoPicked.current = true
+      setJob((current) => (current.modelIds.length === 0 ? changeModels(current, [onlyId]) : current))
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [models])
   const [name, setName] = useState('')
   const [nameEdited, setNameEdited] = useState(false)
   const [startPrefs] = useState(() => loadStartPrefs(store)) // 마지막에 시작한 시간과 간격(사이클 5)
@@ -605,7 +644,8 @@ export function StartSheet({
             <>
               <span className="summary">
                 {summary}
-                {kind === 'llm' && ` · 요청 ${plannedRequests(view, models) ?? '-'}개`}
+                {kind === 'llm' && (plannedRequests(view, models) ?? 0) > 0 && ` · 요청 ${plannedRequests(view, models)}개`}
+                {kind === 'llm' && shownSeconds !== null && ` · ${estimateText(shownSeconds)}`}
               </span>
               <button type="button" onClick={onClose}>
                 취소

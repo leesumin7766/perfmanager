@@ -107,6 +107,7 @@ class LlmJob(Job):
                         if not self._one(model, state, prompt_index, repeat_index, prompt):
                             return
         finally:
+            self.ended_at = now_text()
             self._finished.set()
 
     def _one(self, model: ModelConfig, state: _ModelState, prompt_index: int, repeat_index: int, prompt: str) -> bool:
