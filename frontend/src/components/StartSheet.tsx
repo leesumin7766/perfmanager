@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { hostKeyInfo } from './useDeviceCheck'
 import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type LlmModel, type LoadTools, type RunCreate } from '../api'
 import { isConnectionError, messageOf } from '../errors'
-import { buildJobBody, pruneForm, jobProblems, plannedRequests, type JobForm } from '../llm'
+import { buildJobBody, changeModels, pruneForm, jobProblems, plannedRequests, type JobForm } from '../llm'
 import { routeHref } from '../route'
 import { buildRunBody, passwordDevices, runProblems, type RunFormValues } from '../runRequest'
 import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
@@ -203,6 +203,8 @@ export function StartSheet({
   fingerprintIds = [],
   onConnected,
   onAddDevice,
+  onRegisterModel,
+  pickModel = null,
   open,
   openedAt,
   onClose,
@@ -225,6 +227,8 @@ export function StartSheet({
   fingerprintIds?: number[] // 처음 보는 서버라 지문을 수락해야 하는 장비
   onConnected?: (deviceId: number) => void // 지문 수락이나 비밀번호 확인에 성공하면 맵에도 알린다
   onAddDevice?: (kind: 'windows' | 'linux' | 'mac' | 'vm') => void // 장비 추가: 만들고 그 장비의 설정 칸을 연다
+  onRegisterModel?: () => void // 모델 등록: 모델 등록 칸을 열고, 등록하면 이 칸으로 돌아온다
+  pickModel?: { id: number; n: number } | null // 방금 등록한 모델. 고른 채로 둔다
   open: boolean
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
   onClose: () => void
@@ -236,6 +240,18 @@ export function StartSheet({
   const groupName = useId()
   const [kind, setKind] = useState<'none' | 'llm' | 'load'>('none')
   const [job, setJob] = useState<JobForm>(EMPTY_JOB)
+  // 모델 등록 칸에서 막 만든 모델을 고른 채 돌아온다(값은 그대로 남는다)
+  useEffect(() => {
+    if (pickModel === null) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setJob((current) =>
+        current.modelIds.includes(pickModel.id) ? current : changeModels(current, [...current.modelIds, pickModel.id]),
+      )
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [pickModel])
   const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
   const [loadTools, setLoadTools] = useState<LoadTools | null>(null)
   const [verifiedTool, setVerifiedTool] = useState<{ tool: 'k6' | 'jmeter'; path: string } | null>(null) // 적은 도구 경로가 서버에서 확인된 것
@@ -671,6 +687,10 @@ export function StartSheet({
                 value={view}
                 onChange={setJob}
                 onRegister={() => {
+                  if (onRegisterModel !== undefined) {
+                    onRegisterModel()
+                    return
+                  }
                   onClose()
                   window.location.hash = routeHref({ name: 'project', id: projectId, tab: 'llm' })
                 }}

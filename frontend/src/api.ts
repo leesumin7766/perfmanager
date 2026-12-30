@@ -522,6 +522,9 @@ export const api = {
   createLlmModel: (projectId: number, body: LlmModelCreate) =>
     request<LlmModel>('POST', `/api/projects/${projectId}/llm-models`, body),
   deleteLlmModel: (id: number) => request<null>('DELETE', `/api/llm-models/${id}`),
+  // 서버의 모델 이름 목록(모델 등록 칸의 모델 불러오기). 저장하지 않는다. 키는 이 요청의 본문에만 들어간다.
+  fetchLlmModelNames: (body: { api: LlmApi; base_url: string; api_key?: string }) =>
+    request<{ models: string[]; truncated: boolean }>('POST', '/api/llm-models/list-models', body),
   // 연결 확인. 키는 이 요청의 본문에만 들어간다. 키가 없으면 빈 본문을 보낸다.
   checkLlmModel: (id: number, apiKey?: string) =>
     request<LlmCheckResult>('POST', `/api/llm-models/${id}/check`, apiKey ? { api_key: apiKey } : {}),

@@ -652,6 +652,15 @@ def _write_llm_answers(sheet, formats, run_id: int, run) -> None:
 NOT_STARTED_LABELS = {"not_connected": "연결 안 됨", "start_failed": "시작하지 못함"}
 
 
+def split_failure(text: str) -> tuple[str, str | None]:
+    """실패 문장을 이유와 원문으로 나눈다. 서버가 "이유 + 빈 줄 + 원문"으로 보낸 것만 나뉜다(화면의 splitFailure와 같은 규칙)."""
+    at = text.find("\n\n")
+    if at < 0:
+        return text, None
+    raw = text[at + 2:]
+    return text[:at], (raw or None)
+
+
 def simple_condition_text(simple: dict) -> str:
     """주소 방식 조건의 글자. 화면(load.ts simpleText)과 같은 모양이다. POST만 요청 방식과 본문 종류를 붙인다. 본문 내용은 없다."""
     url = simple.get("url", "")
@@ -706,7 +715,7 @@ def _write_info(info, formats, run, project_name, targets, sheet_names, memory_b
     info.write_number(row, 1, run["interval_sec"], formats["number"])
     row += 2
 
-    headers = ["장비", "종류", "상태", "오류", "측정하지 못한 항목", "값 시트"]
+    headers = ["장비", "종류", "상태", "오류", "측정하지 못한 항목", "값 시트", "도구 출력 원문"]
     for column, title in enumerate(headers):
         info.write_string(row, column, title, formats["header"])
     row += 1
@@ -719,8 +728,11 @@ def _write_info(info, formats, run, project_name, targets, sheet_names, memory_b
             info.write_string(row, 2, NOT_STARTED_LABELS.get(target["start_result"], "시작하지 못함"))
         else:
             info.write_string(row, 2, STATUS_LABELS.get(target["status"], target["status"]))
-        if target["error"]:
-            info.write_string(row, 3, xml_safe(target["error"]))
+        reason, raw = split_failure(target["error"]) if target["error"] else (None, None)
+        if reason is not None:
+            info.write_string(row, 3, xml_safe(reason))  # 이유 한 줄
+        if raw is not None:
+            info.write_string(row, 6, xml_safe(raw))  # 도구 출력 원문(화면에서는 접어 둔다)
         info.write_string(row, 4, "-" if not_started else (", ".join(METRIC_LABELS.get(item, item) for item in missing) or "없음"))
         info.write_string(row, 5, sheet_names[target["name"]] if target["name"] in with_sheet else "-")
         row += 1

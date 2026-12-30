@@ -3,6 +3,7 @@ import { changedConnectionIds, shouldApplyQuiet } from '../refresh'
 import { api, type Device, type DeviceLink, type LlmModel, type Project } from '../api'
 import { LlmModelSection } from '../components/LlmModelSection'
 import { MapView } from '../components/MapView'
+import { LlmModelSheet } from '../components/LlmModelSection'
 import { RunList } from '../components/RunList'
 import { StartSheet } from '../components/StartSheet'
 import { chosenIdsOf, pcPendingOf, touchedAfterChange, type Touched } from '../chosen'
@@ -39,6 +40,8 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
   const [reasons, setReasons] = useState<Partial<Record<number, string>>>({}) // 연결 안 된 장비의 이유(측정 시작 칸의 줄에 보인다)
   const [openDevice, setOpenDevice] = useState<{ id: number; n: number; fresh?: boolean } | null>(null) // 새 측정 칸의 설정 단추가 연 장비
   const [connected, setConnected] = useState<{ id: number; seq: number } | null>(null) // 시작 칸에서 연결이 확인된 장비. 맵이 바로 반영한다
+  const [modelSheet, setModelSheet] = useState(false) // 새 측정 칸에서 연 모델 등록 칸
+  const [pickModel, setPickModel] = useState<{ id: number; n: number } | null>(null) // 방금 등록한 모델을 측정 칸이 고른다
   const [checkSignal, setCheckSignal] = useState(0) // 측정 시작 칸을 열 때마다 바뀌어, 맵이 키 장비를 잠깐 확인하게 한다
   const openStart = () => {
     setOpenedAt(Date.now())
@@ -310,6 +313,12 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
         reasons={reasons}
         fingerprintIds={fingerprintIds}
         onConnected={(deviceId) => setConnected((prev) => ({ id: deviceId, seq: (prev?.seq ?? 0) + 1 }))}
+        onRegisterModel={() => {
+          // 새 측정 칸을 닫고 모델 등록 칸을 연다. 등록하거나 닫으면 측정 칸으로 돌아온다(값은 그대로)
+          setStartOpen(false)
+          setModelSheet(true)
+        }}
+        pickModel={pickModel}
         onAddDevice={(kind) => {
           // 새 측정 칸에서 장비를 만든다. 고른 상태로 두고, 그 장비의 설정 칸을 열며, 닫으면 여기로 돌아온다
           const base = { windows: 'Windows', linux: 'Linux', mac: 'Mac', vm: 'VM' } as const
@@ -341,6 +350,21 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
         again={againPlan !== null && againPlan.id === again ? againPlan.plan : null}
         recent={recent}
       />
+      {modelSheet && (
+        <LlmModelSheet
+          projectId={id}
+          onClose={() => {
+            setModelSheet(false)
+            setStartOpen(true)
+          }}
+          onCreated={(created) => {
+            setModelSheet(false)
+            reload()
+            setPickModel((current) => ({ id: created.id, n: (current?.n ?? 0) + 1 }))
+            setStartOpen(true)
+          }}
+        />
+      )}
     </>
   )
 }

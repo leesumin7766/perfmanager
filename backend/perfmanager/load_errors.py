@@ -6,18 +6,20 @@ import re
 
 SYNTAX = re.compile(r"SyntaxError|Unexpected token|SAXParseException|Error parsing|Invalid character", re.IGNORECASE)
 LINE_NUMBER = (
+    re.compile(r"\((?P<line>\d+):\d+\)"),  # 실제 출력: file:///C:/a/x.js: Unexpected token (3:5)
     re.compile(r"\.(?:js|ts|mjs|jmx):(?P<line>\d+)"),  # k6: scenario.js:12:5
     re.compile(r"lineNumber[:=]\s*(?P<line>\d+)", re.IGNORECASE),  # JMeter XML 오류
     re.compile(r"\bline (?P<line>\d+)", re.IGNORECASE),
 )
 MISSING = re.compile(r"no such file or directory|FileNotFoundException|cannot find the (?:file|path)|system cannot find", re.IGNORECASE)
 HOST = re.compile(r"no such host|UnknownHostException|getaddrinfo|name or service not known|nodename nor servname", re.IGNORECASE)
-REFUSED = re.compile(r"connection refused|ConnectException|actively refused|connectex", re.IGNORECASE)
+REFUSED = re.compile(r"connection refused|actively refused", re.IGNORECASE)  # 시간 초과(connectex, ConnectException)는 거절이 아니다
 
 
-def explain(output: str) -> str | None:
-    """도구 출력(가린 뒤)에서 네 가지 가운데 하나를 찾는다. 없으면 None."""
-    if SYNTAX.search(output):
+def explain(output: str, read_requests: bool = False) -> str | None:
+    """도구 출력(가린 뒤)에서 네 가지 가운데 하나를 찾는다. 없으면 None.
+    read_requests: 결과에 요청이 하나라도 있었다. 그러면 시나리오는 읽힌 것이므로 SyntaxError를 문법 오류로 말하지 않는다."""
+    if SYNTAX.search(output) and not read_requests:
         for pattern in LINE_NUMBER:
             found = pattern.search(output)
             if found:
@@ -32,9 +34,9 @@ def explain(output: str) -> str | None:
     return None
 
 
-def reason_text(output: str) -> str:
+def reason_text(output: str, read_requests: bool = False) -> str:
     """한 줄 이유와 원문을 한 문자열로 묶는다: 이유 + 빈 줄 + 원문. 이유를 가려내지 못하면 출력의 마지막 줄이다."""
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     last = lines[-1] if lines else ""
-    reason = explain(output) or last[:300] or "도구가 오류로 끝났습니다."
+    reason = explain(output, read_requests) or last[:300] or "도구가 오류로 끝났습니다."
     return f"{reason}\n\n{output}" if output else reason

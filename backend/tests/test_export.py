@@ -133,11 +133,11 @@ def test_sheet_names_order_and_info(client):
     end_row = [row for row in info if row[0] == "종료 시각"][0]
     assert end_row[1] == _dt(5)
 
-    header = ["장비", "종류", "상태", "오류", "측정하지 못한 항목", "값 시트"]
+    header = ["장비", "종류", "상태", "오류", "측정하지 못한 항목", "값 시트", "도구 출력 원문"]
     index = info.index(header)
-    assert info[index + 1] == ["PC", "Windows", "완료", None, "없음", "1_PC"]
-    assert info[index + 2] == ["DB", "Linux", "완료", None, "디스크 쓰기", "2_DB"]
-    assert info[index + 3] == ["perfmanager", "perfmanager 자체 사용량", "완료", None, "없음", "3_perfmanager"]
+    assert info[index + 1] == ["PC", "Windows", "완료", None, "없음", "1_PC", None]
+    assert info[index + 2] == ["DB", "Linux", "완료", None, "디스크 쓰기", "2_DB", None]
+    assert info[index + 3] == ["perfmanager", "perfmanager 자체 사용량", "완료", None, "없음", "3_perfmanager", None]
 
 
 def test_info_notes_appear_only_when_they_apply(client):

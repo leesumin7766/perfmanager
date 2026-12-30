@@ -503,6 +503,70 @@ def check_model(spec: ModelSpec, api_key: str | None) -> dict:
     return {"ok": True, "model_found": _model_found(spec, body)}
 
 
+MAX_LIST_NAMES = 500  # 목록은 이만큼만 보인다
+MAX_LIST_NAME_CHARS = 200
+
+
+def _read_capped(pieces, limit: int) -> bytes:
+    """한도를 넘으면 잘라 쓰지 않고 거절한다(잘린 JSON을 목록으로 착각하지 않는다)."""
+    data = bytearray()
+    for piece in pieces:
+        data += piece
+        if len(data) > limit:
+            raise LlmError("서버의 모델 목록이 너무 큽니다.")
+    return bytes(data)
+
+
+def list_models(api: str, base_url: str, api_key: str | None) -> dict:
+    """서버가 가진 모델 이름 목록을 한 번 부른다. 저장하지 않는다.
+    리디렉션은 따라가지 않는다(다른 주소로 가면 키를 보내지 않고 거절한다). 키는 응답과 오류 문장에 넣지 않는다.
+    응답은 MAX_CHECK_BYTES까지만 읽고, 이름은 MAX_LIST_NAMES개와 MAX_LIST_NAME_CHARS자까지만 쓴다."""
+    deadline = time.perf_counter() + CHECK_TIMEOUT_SEC
+    http = _Http(base_url, deadline, threading.Event())
+    path = "/api/tags" if api == "ollama" else "/models"
+    try:
+        http.connect()
+        http.send("GET", path, _headers(api_key, "application/json"))
+        status, headers = http.read_head()
+        if 300 <= status < 400:
+            raise LlmError("서버가 다른 주소로 보내려 했습니다. 목록을 가져오지 않았습니다. 주소를 확인하세요.")
+        if status >= 400:
+            raise LlmError(scrub(f"서버가 오류를 돌려주었습니다(HTTP {status}).", api_key))
+        body = _read_capped(http.body(headers), MAX_CHECK_BYTES)
+    except _Timeout:
+        raise LlmError(f"서버가 {CHECK_TIMEOUT_SEC}초 안에 답하지 않았습니다.") from None
+    except (OSError, ValueError, _Disconnected) as error:
+        raise LlmError(scrub(f"서버에 연결하지 못했습니다: {error}", api_key)) from None
+    finally:
+        http.close()
+    return _model_names(api, body)
+
+
+def _model_names(api: str, body: bytes) -> dict:
+    """응답에서 이름만 꺼낸다. 응답 내용은 오류 문장에 넣지 않는다."""
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise LlmError("서버가 모델 목록이 아닌 응답을 보냈습니다.") from None
+    items = None
+    if isinstance(data, dict):
+        items = data.get("models") if api == "ollama" else data.get("data")
+    if not isinstance(items, list):
+        raise LlmError("서버가 모델 목록이 아닌 응답을 보냈습니다.")
+    keys = ("name", "model") if api == "ollama" else ("id",)
+    names: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key in keys:
+            value = item.get(key)
+            if isinstance(value, str) and value.strip() and value.isprintable() and len(value) <= MAX_LIST_NAME_CHARS:
+                names.add(value)
+                break
+    ordered = sorted(names)
+    return {"models": ordered[:MAX_LIST_NAMES], "truncated": len(ordered) > MAX_LIST_NAMES}
+
+
 def _normal(name: str) -> str:
     return name if ":" in name else f"{name}:latest"  # Ollama는 :latest를 생략해도 같은 모델이다
 

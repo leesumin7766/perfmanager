@@ -247,7 +247,16 @@ function KeyDialog({ model, busy, onClose, onCheck }: { model: LlmModel; busy: b
 }
 
 // 모델 등록 옆 칸. 저장한 뒤 목록을 다시 읽는다.
-function LlmModelSheet({ projectId, onClose, onCreated }: { projectId: number; onClose: () => void; onCreated: () => void }) {
+// 모델 등록 칸. 새 측정 칸에서도 연다(등록되면 그 모델을 고른 채 돌아간다).
+export function LlmModelSheet({
+  projectId,
+  onClose,
+  onCreated,
+}: {
+  projectId: number
+  onClose: () => void
+  onCreated: (created: LlmModel) => void
+}) {
   const [name, setName] = useState('')
   const [apiKind, setApiKind] = useState<LlmApi>('ollama')
   const [baseUrl, setBaseUrl] = useState('')
@@ -255,21 +264,43 @@ function LlmModelSheet({ projectId, onClose, onCreated }: { projectId: number; o
   const [needsKey, setNeedsKey] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [listKey, setListKey] = useState('') // 모델 불러오기에만 쓴다. 저장하지 않고 이 칸을 닫으면 사라진다
+  const [listing, setListing] = useState(false)
+  const [listed, setListed] = useState<{ models: string[]; truncated: boolean } | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
   const formId = useId()
+
+  async function loadNames() {
+    setListing(true)
+    setListError(null)
+    try {
+      const result = await api.fetchLlmModelNames({
+        api: apiKind,
+        base_url: baseUrl.trim(),
+        ...(needsKey && listKey !== '' ? { api_key: listKey } : {}),
+      })
+      setListed(result)
+    } catch (caught) {
+      setListed(null)
+      setListError(messageOf(caught)) // 서버 문장에는 키가 없다
+    } finally {
+      setListing(false)
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      await api.createLlmModel(projectId, {
+      const created = await api.createLlmModel(projectId, {
         name: name.trim(),
         api: apiKind,
         base_url: baseUrl.trim(),
         model: model.trim(),
         needs_key: needsKey,
       })
-      onCreated()
+      onCreated(created)
     } catch (caught) {
       setError(messageOf(caught)) // 끊겼을 때의 위쪽 안내는 칸에 가려지므로 여기에도 보인다
     } finally {
@@ -329,6 +360,41 @@ function LlmModelSheet({ projectId, onClose, onCreated }: { projectId: number; o
           <input type="checkbox" checked={needsKey} onChange={(event) => setNeedsKey(event.target.checked)} />
           API 키가 필요함
         </label>
+        {needsKey && (
+          <Field label="API 키(모델 불러오기에만 씀, 저장하지 않음)" name="listKey">
+            {(control) => (
+              <input
+                {...control}
+                type="password"
+                value={listKey}
+                onChange={(event) => setListKey(event.target.value)}
+                autoComplete="new-password"
+              />
+            )}
+          </Field>
+        )}
+        <div className="row">
+          <button type="button" onClick={() => void loadNames()} disabled={listing || baseUrl.trim() === ''}>
+            {listing ? '불러오는 중…' : '모델 불러오기'}
+          </button>
+        </div>
+        {listError !== null && <p className="field-error" role="alert">{listError}</p>}
+        {listed !== null && listed.models.length === 0 && <p>서버에 모델이 없습니다.</p>}
+        {listed !== null && listed.models.length > 0 && (
+          <Field label="서버의 모델" name="listed">
+            {(control) => (
+              <select {...control} value={model} onChange={(event) => setModel(event.target.value)}>
+                <option value="">고르세요</option>
+                {listed.models.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
+        {listed?.truncated === true && <p>목록이 많아 500개까지만 보입니다.</p>}
       </form>
     </Sheet>
   )

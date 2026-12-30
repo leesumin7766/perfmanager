@@ -378,7 +378,7 @@ function RunScreen({
           <ul>
             {problems.map((item) => (
               <li key={item.name}>
-                {item.name}: {item.reason}
+                {item.name}: <FailureText text={item.reason} />
               </li>
             ))}
           </ul>

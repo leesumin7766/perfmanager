@@ -6,9 +6,9 @@ import sqlite3
 from fastapi import APIRouter, HTTPException
 
 from ..db import Conn, now_text
-from ..llm_client import LlmError, ModelSpec, check_model, is_external
+from ..llm_client import LlmError, ModelSpec, check_model, is_external, list_models as list_server_models
 from ..rules import device_names, involves_windows, model_names, name_taken
-from ..schemas import Id, LlmCheckIn, LlmModelCreate, LlmModelOut
+from ..schemas import Id, LlmCheckIn, LlmModelCreate, LlmModelListIn, LlmModelOut
 from .projects import get_project_or_404
 
 router = APIRouter(prefix="/api")
@@ -61,6 +61,15 @@ def delete_model(model_id: Id, conn: Conn) -> None:
             raise HTTPException(409, "진행 중인 측정이 이 모델을 쓰고 있어 삭제할 수 없습니다.")
     with conn:
         conn.execute("DELETE FROM llm_models WHERE id = ?", (model_id,))
+
+
+@router.post("/llm-models/list-models")
+def list_models_route(body: LlmModelListIn):
+    """모델 등록 칸의 "모델 불러오기". 누를 때만 부른다. 저장하지 않는다."""
+    try:
+        return list_server_models(body.api, body.base_url, body.api_key)
+    except LlmError as error:
+        raise HTTPException(502, str(error)) from None
 
 
 @router.post("/llm-models/{model_id}/check")

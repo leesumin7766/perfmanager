@@ -307,6 +307,26 @@ class RunCreate(InputModel):
         return self
 
 
+def clean_base_url(value: str) -> str:
+    """서버 주소 검사. 모델 등록과 모델 목록 불러오기가 같이 쓴다."""
+    value = value.strip()
+    # 요청 줄과 헤더는 우리가 직접 만든다. 공백, 줄바꿈, 제어 문자, ASCII가 아닌 글자는 요청을 깨뜨린다.
+    if not value.isascii() or any(ch.isspace() or not ch.isprintable() for ch in value):
+        raise ValueError("주소에 공백, 줄바꿈, 제어 문자, 한글 같은 글자는 쓸 수 없습니다.")
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("주소는 http:// 또는 https://로 시작하고 호스트가 있어야 합니다.")
+    if "@" in parts.netloc:
+        raise ValueError("주소에 사용자 정보(user:pass@)를 넣을 수 없습니다.")
+    if "?" in value or "#" in value:
+        raise ValueError("주소에 ?나 #을 넣을 수 없습니다.")
+    try:
+        parts.port  # 잘못된 포트는 여기서 걸린다
+    except ValueError:
+        raise ValueError("주소의 포트가 올바르지 않습니다.") from None
+    return value.rstrip("/")
+
+
 class LlmModelCreate(InputModel):
     name: Name
     api: Literal["ollama", "openai"]
@@ -324,22 +344,7 @@ class LlmModelCreate(InputModel):
     @field_validator("base_url")
     @classmethod
     def clean_url(cls, value: str) -> str:
-        value = value.strip()
-        # 요청 줄과 헤더는 우리가 직접 만든다. 공백, 줄바꿈, 제어 문자, ASCII가 아닌 글자는 요청을 깨뜨린다.
-        if not value.isascii() or any(ch.isspace() or not ch.isprintable() for ch in value):
-            raise ValueError("주소에 공백, 줄바꿈, 제어 문자, 한글 같은 글자는 쓸 수 없습니다.")
-        parts = urlsplit(value)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("주소는 http:// 또는 https://로 시작하고 호스트가 있어야 합니다.")
-        if "@" in parts.netloc:
-            raise ValueError("주소에 사용자 정보(user:pass@)를 넣을 수 없습니다.")
-        if "?" in value or "#" in value:
-            raise ValueError("주소에 ?나 #을 넣을 수 없습니다.")
-        try:
-            parts.port  # 잘못된 포트는 여기서 걸린다
-        except ValueError:
-            raise ValueError("주소의 포트가 올바르지 않습니다.") from None
-        return value.rstrip("/")
+        return clean_base_url(value)
 
 
 class LlmModelOut(BaseModel):
@@ -356,6 +361,23 @@ class LlmModelOut(BaseModel):
 
 class LlmCheckIn(InputModel):
     api_key: str | None = None
+
+    @field_validator("api_key")
+    @classmethod
+    def ascii_key(cls, value: str | None) -> str | None:
+        return None if value is None else _ascii_key(value)
+
+
+class LlmModelListIn(InputModel):
+    """모델 등록 칸에서 서버의 모델 목록을 불러온다. 저장하지 않는다. 키는 요청에만 쓰고 어디에도 남기지 않는다."""
+    api: Literal["ollama", "openai"]
+    base_url: str
+    api_key: str | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def clean_url(cls, value: str) -> str:
+        return clean_base_url(value)
 
     @field_validator("api_key")
     @classmethod

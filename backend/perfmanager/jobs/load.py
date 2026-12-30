@@ -674,4 +674,4 @@ class LoadJob(Job):
             return
         tail = mask_text(self._console_tail[-TAIL_CHARS:], self._spec.secrets).strip()
         self._status = "failed"
-        self._error = reason_text(tail) if tail else f"도구가 코드 {code}로 끝났습니다."
+        self._error = reason_text(tail, read_requests=overall > 0) if tail else f"도구가 코드 {code}로 끝났습니다."
