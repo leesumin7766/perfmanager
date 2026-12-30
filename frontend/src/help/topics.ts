@@ -518,7 +518,7 @@ export const TERMS: Term[] = [
   {
     term: '시나리오',
     meaning: '부하 도구가 실행하는 요청 순서를 적은 파일입니다.',
-    reading: 'k6는 .js, .ts, .mjs 파일이고 JMeter는 .jmx 파일입니다. k6와 JMeter는 주소만 넣으면 perfmanager가 시나리오를 만들어 줍니다.',
+    reading: 'k6는 .js, .ts, .mjs 파일이고 JMeter는 .jmx 파일입니다. k6와 JMeter는 주소만 넣으면 perfmanager가 시나리오를 만들어 줍니다. 찾아보기를 누르면 폴더를 따라 들어가 파일을 고를 수 있습니다. 파일 내용은 읽지 않고 이름만 보입니다.',
   },
   {
     term: '가상 사용자',

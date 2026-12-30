@@ -24,6 +24,13 @@ import type { FieldErrors } from '../startForm'
 import { Field, Icon, Segmented, Skeleton, Tip } from './ui'
 import { ToolDownload } from './ToolDownload'
 import { useLoadTools } from './useLoadTools'
+import { ScenarioBrowser } from './ScenarioBrowser'
+
+// 찾아보기는 고른 파일이 있는 폴더에서 시작한다(없으면 드라이브 목록)
+function parentOf(path: string): string {
+  const cut = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'))
+  return cut > 0 ? path.slice(0, cut) : ''
+}
 import { isSeries, parseUsers } from '../seriesRun'
 
 // 측정 시작의 "부하 테스트" 부분. 도구, 주소 또는 시나리오 파일, 변수. 값은 화면 상태에만 있다(저장은 상위 화면이 한다).
@@ -44,6 +51,7 @@ export function LoadJobPart({
   onOpenAdvanced: () => void
 }) {
   const [check, setCheck] = useState<LoadCheck | null>(null)
+  const [browsing, setBrowsing] = useState(false) // 시나리오 찾아보기 칸을 열었다
   const [checkError, setCheckError] = useState<string | null>(null)
   const [checkKey, setCheckKey] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -222,17 +230,35 @@ export function LoadJobPart({
         <div className="group">
           <Field label="시나리오 파일 경로" name="script" error={scriptError ?? null}>
             {(control) => (
-              <input
-                {...control}
-                value={paths.scriptPath}
-                onChange={(event) => onChange(changeScript(value, event.target.value))}
-                onBlur={() => void runScriptCheck(value)}
-                placeholder={isK6 ? 'D:\\scenario\\main.js' : 'D:\\scenario\\plan.jmx'}
-                autoComplete="off"
-                spellCheck={false}
-              />
+              <div className="row">
+                <input
+                  {...control}
+                  value={paths.scriptPath}
+                  onChange={(event) => onChange(changeScript(value, event.target.value))}
+                  onBlur={() => void runScriptCheck(value)}
+                  placeholder={isK6 ? 'D:\\scenario\\main.js' : 'D:\\scenario\\plan.jmx'}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button type="button" onClick={() => setBrowsing(true)}>
+                  찾아보기
+                </button>
+              </div>
             )}
           </Field>
+          {browsing && (
+            <ScenarioBrowser
+              tool={value.tool}
+              start={parentOf(paths.scriptPath)}
+              onClose={() => setBrowsing(false)}
+              onPick={(path) => {
+                setBrowsing(false)
+                const next = changeScript(value, path)
+                onChange(next)
+                void runScriptCheck(next) // 경로를 고르면 파일이 시작할 때와 같은 규칙으로 확인한다
+              }}
+            />
+          )}
           {shownScript !== null && shownScript.ok && (
             <span className="field-ok">
               <Icon name="check" /> 확인됨

@@ -1,3 +1,7 @@
+import os
+import string
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException, Request
 
 from ..jobs.load import LoadError, check_tool, validate_script_path
@@ -24,6 +28,50 @@ def check_load_script(body: LoadCheckScriptIn):
     except LoadError as error:
         raise HTTPException(error.status, error.detail) from None
     return {"ok": True}
+
+
+# 시나리오 파일로 보는 확장자: k6는 자바스크립트 계열, JMeter는 .jmx
+SCENARIO_EXTENSIONS = {"k6": (".js", ".ts", ".mjs"), "jmeter": (".jmx",)}
+LIST_LIMIT = 500  # 한 번에 보여 주는 파일 수
+
+
+@router.get("/load/files")
+def list_scenario_files(tool: str, folder: str = ""):
+    """시나리오 파일을 고르려고 폴더를 본다. 이름만 돌려주고 파일 내용은 읽지 않는다.
+    folder가 비면 드라이브와 문서, 바탕 화면, 다운로드 폴더를 보인다. 네트워크 경로와 읽을 수 없는 폴더는 거절한다."""
+    if tool not in SCENARIO_EXTENSIONS:
+        raise HTTPException(422, "도구는 k6 또는 jmeter여야 합니다.")
+    if folder == "":
+        home = Path.home()
+        roots = [f"{letter}:\\" for letter in string.ascii_uppercase if Path(f"{letter}:\\").exists()]
+        roots += [str(home / name) for name in ("Documents", "Desktop", "Downloads") if (home / name).is_dir()]
+        return {"folder": "", "parent": None, "roots": roots, "folders": [], "files": [], "truncated": False}
+    if folder.startswith("\\\\") or folder.startswith("//"):
+        raise HTTPException(422, "네트워크 경로는 찾아볼 수 없습니다. 이 PC의 폴더를 고르세요.")
+    path = Path(folder)
+    if not path.is_absolute():
+        raise HTTPException(422, "폴더는 전체 경로로 적어야 합니다.")
+    if not path.is_dir():
+        raise HTTPException(422, "폴더를 찾을 수 없습니다.")
+    try:
+        entries = sorted(os.scandir(path), key=lambda entry: entry.name.casefold())
+    except OSError:
+        raise HTTPException(422, "이 폴더를 읽을 수 없습니다.") from None
+    folders = []
+    files = []
+    extensions = SCENARIO_EXTENSIONS[tool]
+    for entry in entries:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                folders.append(entry.name)
+            elif entry.is_file(follow_symlinks=False) and entry.name.lower().endswith(extensions):
+                files.append(entry.name)
+        except OSError:
+            continue
+    truncated = len(files) > LIST_LIMIT
+    parent = str(path.parent) if path.parent != path else None
+    return {"folder": str(path), "parent": parent, "roots": None, "folders": folders,
+            "files": files[:LIST_LIMIT], "truncated": truncated}
 
 
 @router.get("/load/tools")

@@ -335,6 +335,16 @@ export type LoadJobBody = {
   visible_variables: string[]
 }
 
+// 시나리오 파일 찾아보기(GET /api/load/files): 폴더와 시나리오 파일 이름만. roots는 빈 폴더일 때의 시작 목록이다.
+export type LoadFilesView = {
+  folder: string
+  parent: string | null
+  roots: string[] | null
+  folders: string[]
+  files: string[]
+  truncated: boolean
+}
+
 // 차례 결과 표의 값(GET /api/projects/{id}/series/{첫 측정 번호}). 값은 저장된 값을 읽은 것이다.
 export type SeriesResults = {
   project_name: string
@@ -489,6 +499,8 @@ export const api = {
   renameRun: (id: number, name: string) => request<RunInfo>('PATCH', `/api/runs/${id}`, { name }),
   // 204면 null, 폴더를 못 지웠으면 { deleted, folder_kept: 이유 }
   deleteRun: (id: number) => request<{ deleted: boolean; folder_kept: string } | null>('DELETE', `/api/runs/${id}`),
+  loadFiles: (tool: 'k6' | 'jmeter', folder: string) =>
+    request<LoadFilesView>('GET', `/api/load/files?tool=${tool}&folder=${encodeURIComponent(folder)}`),
   sshKeys: () => request<{ paths: string[] }>('GET', '/api/ssh-keys'), // 이 PC의 개인 키 파일 경로만(내용은 없다)
   checkDevice: (id: number, body: CheckBody) => request<CheckResult>('POST', `/api/devices/${id}/check`, body),
   listLinks: (projectId: number, signal?: AbortSignal) =>
