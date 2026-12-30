@@ -5,6 +5,7 @@ import { LlmModelSection } from '../components/LlmModelSection'
 import { MapView } from '../components/MapView'
 import { RunList } from '../components/RunList'
 import { StartSheet } from '../components/StartSheet'
+import { chosenIdsOf, pcPendingOf, touchedAfterChange, type Touched } from '../chosen'
 import { Crumbs, ErrorRetry, ErrorText, HomeLink } from '../components/common'
 import { Skeleton, Tabs } from '../components/ui'
 import { isConnectionError, messageOf } from '../errors'
@@ -38,7 +39,8 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
     setStartOpen(true)
   }
   // 고른 장비는 맵과 측정 칸이 함께 쓴다. 기본은 모두 고른 것이므로 고르지 않은 장비만 기억한다.
-  const [unchosenIds, setUnchosenIds] = useState<number[]>([])
+  const [touched, setTouched] = useState<Touched>({}) // 사용자가 고르거나 뺀 장비
+  const [pcChosen, setPcChosen] = useState(true) // 아직 등록하지 않은 이 PC를 고른 채인가
   const [error, setError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState(0)
@@ -48,9 +50,8 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
   const modelsRef = useRef<LlmModel[]>([])
   const linksRef = useRef<DeviceLink[]>([])
   const versionRef = useRef(version)
-  const chosenIds = devices.filter((device) => !unchosenIds.includes(device.id)).map((device) => device.id)
-  const setChosenIds = (ids: number[]) =>
-    setUnchosenIds(devices.filter((device) => !ids.includes(device.id)).map((device) => device.id))
+  const chosenIds = chosenIdsOf(devices, touched)
+  const setChosenIds = (ids: number[]) => setTouched((current) => touchedAfterChange(devices, chosenIds, ids, current))
   const reload = () => setVersion((value) => value + 1)
 
   useEffect(() => {
@@ -210,6 +211,9 @@ export function ProjectPage({ id, tab }: { id: number; tab?: ProjectTab }) {
         models={models}
         chosenIds={chosenIds}
         onChosenChange={setChosenIds}
+        pcPending={pcPendingOf(devices)}
+        pcChosen={pcChosen}
+        onPcChosenChange={setPcChosen}
         onDevicesChanged={reload}
         statuses={statuses}
         open={startOpen}

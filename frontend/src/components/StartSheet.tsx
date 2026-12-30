@@ -10,7 +10,8 @@ import { buildRunBody, defaultRunName, passwordDevices, type RunFormValues } fro
 import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
 import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
 import { fieldOfError, inAdvanced, START_KINDS, summaryLine, type FieldErrors, type FieldKey, type StartKind } from '../startForm'
-import { STATUS_LABEL, hostText, kindText, mapKindOf, type MapStatus } from '../map'
+import { STATUS_LABEL, hostText, kindText, mapKindOf, needsSetup, type MapStatus } from '../map'
+import { onlyPcOrNone, startCountOf } from '../chosen'
 import {
   applyPrefs,
   buildLoadBody,
@@ -80,6 +81,9 @@ export function StartSheet({
   models,
   chosenIds,
   onChosenChange,
+  pcPending,
+  pcChosen,
+  onPcChosenChange,
   onDevicesChanged,
   statuses,
   open,
@@ -92,6 +96,9 @@ export function StartSheet({
   models: LlmModel[]
   chosenIds: number[]
   onChosenChange: (ids: number[]) => void
+  pcPending: boolean // 이 PC가 아직 등록되지 않았다. 첫 줄에 이 PC를 보인다
+  pcChosen: boolean // 등록되지 않은 이 PC를 고른 채인가(기본은 고른 채다)
+  onPcChosenChange: (on: boolean) => void
   onDevicesChanged: () => void // 여기서 이 PC를 넣은 뒤 장비를 다시 읽게 한다
   statuses: Partial<Record<number, MapStatus>> // 맵이 알려 준 연결 상태(점과 글자)
   open: boolean
@@ -185,24 +192,22 @@ export function StartSheet({
     }, 0)
   }
 
-  // 이 PC를 등록한다. 새 장비는 고른 것이 기본이라 바로 측정에 들어간다. 단추가 사라지므로 초점은 이 PC 줄로 옮긴다.
-  const addedRef = useRef(false)
-  async function addThisPc() {
+  // 고른 채로 시작하면 이 PC를 그때 등록한다. 한 번만 등록하고(ref), 등록만 되고 시작에 실패해도 그대로 둔다.
+  const pcRegisteredRef = useRef<Device | null>(null)
+  async function registerPc(): Promise<Device | null> {
+    if (pcRegisteredRef.current !== null) {
+      return pcRegisteredRef.current
+    }
     try {
-      await api.createDevice(projectId, { name: '이 PC', kind: 'windows' })
-      addedRef.current = true
-      setFieldErrors({})
+      const created = await api.createDevice(projectId, { name: '이 PC', kind: 'windows' })
+      pcRegisteredRef.current = created
       onDevicesChanged()
+      return created
     } catch (caught) {
       setTopError(messageOf(caught))
+      return null
     }
   }
-  useEffect(() => {
-    if (addedRef.current && devices.some((device) => device.kind === 'windows')) {
-      addedRef.current = false
-      document.querySelector<HTMLElement>('#start-form [data-field="devices"] input')?.focus()
-    }
-  }, [devices])
 
   // 오류 문장을 칸에 잇는다. 칸을 정할 수 없으면 위쪽 알림에 둔다.
   function fail(message: string) {
@@ -247,7 +252,14 @@ export function StartSheet({
       jobBody = buildLoadBody(load)
     }
     const form: RunFormValues = { name, intervalText, timed, minutes, seconds }
-    const built = buildRunBody(form, selected, passwords, jobBody)
+    let pc: Device | null = null
+    if (pcPending && pcChosen) {
+      pc = await registerPc()
+      if (pc === null) {
+        return
+      }
+    }
+    const built = buildRunBody(form, pc === null ? selected : [...selected, pc], passwords, jobBody)
     if (!built.ok) {
       fail(built.error)
       return
@@ -284,7 +296,7 @@ export function StartSheet({
     }
   }
 
-  const chosenCount = selected.length
+  const chosenCount = startCountOf(selected.map((device) => device.id), pcPending, pcChosen)
   const summary = summaryLine(chosenCount, timed, minutes, seconds)
 
   return (
@@ -374,28 +386,22 @@ export function StartSheet({
                 장비{' '}
                 <Tip label="장비">비밀번호를 비우면 그 장비는 연결하지 않고 건너뜁니다.</Tip>
               </legend>
-              {devices.length === 0 ? (
-                <div className="device-lines">
+              <div className="device-lines">
+                {pcPending && (
                   <div className="device-line">
-                    <span className="muted">장비가 없습니다</span>
-                    <span className="spacer" />
-                    <button type="button" onClick={() => void addThisPc()}>
-                      <Icon name="plus" />이 PC 넣기
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose()
-                        window.location.hash = routeHref({ name: 'project', id: projectId, tab: 'map' })
-                      }}
-                    >
-                      장비 탭으로
-                    </button>
+                    <label className="check">
+                      <input type="checkbox" checked={pcChosen} onChange={(event) => onPcChosenChange(event.target.checked)} />
+                      <span className="kind-icon windows" aria-hidden="true">
+                        <Icon name="pc" />
+                      </span>
+                      <span>
+                        이 PC
+                        <span className="cell-sub">Windows</span>
+                      </span>
+                    </label>
                   </div>
-                </div>
-              ) : (
-                <div className="device-lines">
-                  {devices.map((device) => {
+                )}
+                {devices.map((device) => {
                     const on = chosenIds.includes(device.id)
                     const status = statuses[device.id]
                     const kindKey = mapKindOf(device)
@@ -405,6 +411,7 @@ export function StartSheet({
                           <input
                             type="checkbox"
                             checked={on}
+                            disabled={needsSetup(device)}
                             onChange={(event) =>
                               onChosenChange(
                                 event.target.checked
@@ -437,15 +444,20 @@ export function StartSheet({
                       </div>
                     )
                   })}
-                  {!devices.some((device) => device.kind === 'windows') && (
-                    <div className="device-line">
-                      <button type="button" onClick={() => void addThisPc()}>
-                        <Icon name="plus" />이 PC 넣기
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
+                {onlyPcOrNone(devices) && (
+                  <div className="device-line">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose()
+                        window.location.hash = routeHref({ name: 'project', id: projectId, tab: 'map' })
+                      }}
+                    >
+                      장비 탭으로
+                    </button>
+                  </div>
+                )}
+              </div>
               {fieldErrors.devices !== undefined && <p className="field-error" role="alert">{fieldErrors.devices}</p>}
             </fieldset>
 
