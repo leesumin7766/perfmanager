@@ -1,4 +1,5 @@
 import { compareViewOf, runViewOf, type CompareView, type RunView } from './resultRules'
+import { parseUsers } from './seriesRun'
 // 주소는 #/... 형식이다. 새로 고침과 뒤로 가기가 되도록 상태를 주소에 둔다.
 
 // 프로젝트 화면의 탭. 주소의 ?tab= 값이다. 없으면 맵 탭이다(측정 탭은 ?tab=runs).
@@ -14,7 +15,8 @@ export type Route =
   | { name: 'notFound' }
 
 // 주소로 채우는 새 측정 칸(사이클 48). 시작하지 않는다. 비밀번호, 사용자 이름, 키 경로, 도구 경로, 시나리오 경로는 읽지 않는다.
-export type StartPrefill = { kind: 'none' | 'load' | 'llm'; url?: string; users?: number; seconds?: number }
+// 값의 뜻: undefined는 주소에 없다(칸의 기본값을 쓴다), null은 있는데 틀리다(칸을 비운다), 그 밖은 맞는 값이다.
+export type StartPrefill = { kind: 'none' | 'load' | 'llm'; url?: string | null; users?: number[] | null; seconds?: number | null }
 const PREFILL_KINDS: Record<string, StartPrefill['kind']> = { device: 'none', load: 'load', llm: 'llm' }
 
 // 값이 틀리면 버린다(넣지 않는다): http/https 주소만, 사용자 정보가 있는 주소는 버린다.
@@ -38,14 +40,34 @@ function boundedInt(text: string | null, max: number): number | undefined {
   return value !== null && value <= max ? value : undefined
 }
 
+// 주소 값 안에 "&"를 인코딩하지 않았으면 모르는 이름이 생긴다. 그때 주소가 잘렸을 수 있으므로 주소는 넣지 않는다.
+const PREFILL_NAMES = new Set(['new', 'kind', 'url', 'users', 'seconds', 'tab', 'again'])
+
+// 없으면 undefined(기본값), 있는데 틀리거나 버려야 하면 null(칸을 비운다), 맞으면 값이다.
+function givenValue<T>(query: URLSearchParams, name: string, drop: boolean, read: (text: string) => T | undefined): T | null | undefined {
+  if (!query.has(name)) {
+    return undefined
+  }
+  const value = drop ? undefined : read(query.get(name) ?? '')
+  return value === undefined ? null : value
+}
+
+// 접속자 수 칸과 같은 규칙(parseUsers)으로 읽는다. 쉼표로 여러 값을 받는다.
+function usersOf(text: string): number[] | undefined {
+  const parsed = parseUsers(text)
+  return parsed.ok ? parsed.users : undefined
+}
+
 export function prefillOf(query: URLSearchParams): StartPrefill | undefined {
   if (query.get('new') !== '1') {
     return undefined
   }
   const kind = PREFILL_KINDS[query.get('kind') ?? ''] ?? 'none'
-  const url = safeUrl(query.get('url'))
-  const users = boundedInt(query.get('users'), 1000)
-  const seconds = boundedInt(query.get('seconds'), 86400)
+  // 모르는 이름이 있으면 주소가 잘렸을 수 있으므로 주소만 버린다
+  const unknownName = [...query.keys()].some((name) => !PREFILL_NAMES.has(name))
+  const url = givenValue(query, 'url', unknownName, safeUrl)
+  const users = givenValue(query, 'users', false, usersOf)
+  const seconds = givenValue(query, 'seconds', false, (text) => boundedInt(text, 86400))
   return {
     kind,
     ...(url === undefined ? {} : { url }),
@@ -63,7 +85,10 @@ function positiveInt(text: string | null | undefined): number | null {
 
 export function parseRoute(hash: string): Route {
   const body = hash.startsWith('#') ? hash.slice(1) : hash
-  const [pathPart, queryPart = ''] = body.split('?')
+  // 첫 "?"에서만 나눈다. 주소(url) 안의 "?"는 값의 일부다.
+  const mark = body.indexOf('?')
+  const pathPart = mark === -1 ? body : body.slice(0, mark)
+  const queryPart = mark === -1 ? '' : body.slice(mark + 1)
   const segments = pathPart.split('/').filter((segment) => segment !== '')
   if (segments.length === 0) {
     return { name: 'home' }

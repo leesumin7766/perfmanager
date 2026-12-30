@@ -334,6 +334,27 @@ export function changeSimple(form: LoadForm, patch: Partial<SimpleForm>): LoadFo
   return { ...form, simple, confirmed: simple.url.trim() === form.simple.url.trim() ? form.confirmed : false }
 }
 
+// 주소로 연 새 측정 칸의 값(사이클 50c). undefined는 주소에 없다(기본값을 쓴다), null은 있는데 틀리다(칸을 비운다).
+export type LoadPrefillValues = { url?: string | null; users?: number[] | null; seconds?: number | null }
+
+// 주소로 채우는 것은 simple의 값과 현재 도구의 "주소" 방식뿐이다. 경로, 다른 도구의 방식, 변수, 도구, 대상 이름은 지금 값을 그대로 둔다.
+// 확인란은 푼다(대상이 바뀌었을 수 있다).
+export function applyLoadPrefill(current: LoadForm, prefill: LoadPrefillValues): LoadForm {
+  const given: Partial<SimpleForm> = { url: prefill.url ?? '' }
+  if (prefill.users !== undefined) {
+    given.users = prefill.users === null ? '' : prefill.users.join(', ')
+  }
+  if (prefill.seconds !== undefined) {
+    given.seconds = prefill.seconds === null ? '' : String(prefill.seconds)
+  }
+  return {
+    ...current,
+    useFile: { ...current.useFile, [current.tool]: false },
+    simple: { ...EMPTY_LOAD_FORM.simple, ...given },
+    confirmed: false,
+  }
+}
+
 export function changeUseFile(form: LoadForm, useFile: boolean): LoadForm {
   if (useFile === form.useFile[form.tool]) {
     return form

@@ -31,8 +31,10 @@ def test_helper_classifies_spellings():
 def test_folder_listing_rejects_network_before_touching_disk(client, monkeypatch, text):
     def no_disk(*args, **kwargs):
         raise AssertionError("파일 시스템에 닿았습니다")
-    monkeypatch.setattr(os, "scandir", no_disk)
-    response = client.get("/api/load/files", params={"tool": "k6", "folder": text})
+    # 바꾸는 범위는 요청 한 번뿐이다. 요청이 어떻게 끝나든 되돌린 뒤에 실패 보고를 한다(소켓 오류가 나도 마찬가지).
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", no_disk)
+        response = client.get("/api/load/files", params={"tool": "k6", "folder": text})
     assert response.status_code == 422
     assert "네트워크 경로" in response.json()["detail"]
 
@@ -41,7 +43,9 @@ def test_folder_listing_rejects_network_before_touching_disk(client, monkeypatch
 def test_script_check_rejects_network_before_touching_disk(client, monkeypatch, text):
     def no_disk(*args, **kwargs):
         raise AssertionError("파일 시스템에 닿았습니다")
-    monkeypatch.setattr(os, "stat", no_disk)
-    response = client.post("/api/load/check-script", json={"tool": "k6", "script_path": text + "\\main.js"})
+    # 바꾸는 범위는 요청 한 번뿐이다. 요청이 어떻게 끝나든 되돌린 뒤에 실패 보고를 한다(소켓 오류가 나도 마찬가지).
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "stat", no_disk)
+        response = client.post("/api/load/check-script", json={"tool": "k6", "script_path": text + "\\main.js"})
     assert response.status_code == 422
     assert "네트워크 경로" in response.json()["detail"]

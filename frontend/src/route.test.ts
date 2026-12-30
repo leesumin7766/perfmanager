@@ -77,7 +77,7 @@ describe('주소로 채우는 새 측정 칸', () => {
     expect(parseRoute('#/projects/3?new=1&kind=load&url=https://a.test/x&users=20&seconds=60')).toMatchObject({
       name: 'project',
       id: 3,
-      prefill: { kind: 'load', url: 'https://a.test/x', users: 20, seconds: 60 },
+      prefill: { kind: 'load', url: 'https://a.test/x', users: [20], seconds: 60 },
     })
     expect(parseRoute('#/projects/3?new=1&kind=device')).toMatchObject({ prefill: { kind: 'none' } })
     expect(parseRoute('#/projects/3?new=1&kind=llm')).toMatchObject({ prefill: { kind: 'llm' } })
@@ -85,16 +85,25 @@ describe('주소로 채우는 새 측정 칸', () => {
   it('new가 없으면 채우지 않는다', () => {
     expect(parseRoute('#/projects/3?kind=load&url=https://a.test')).not.toHaveProperty('prefill')
   })
-  it('틀린 값은 넣지 않는다(숫자가 아님, 범위 밖, http/https가 아닌 주소, 공백이 있는 주소)', () => {
+  it('틀린 값은 null로 온다(칸을 비운다). 숫자가 아님, 범위 밖, http/https가 아닌 주소, 공백이 있는 주소', () => {
     const prefill = prefillOf('#/projects/3?new=1&kind=load&url=ftp://a.test&users=abc&seconds=86401')
-    expect(prefill).toEqual({ kind: 'load' })
-    expect(prefillOf('#/projects/3?new=1&kind=load&users=0')).toEqual({ kind: 'load' })
-    expect(prefillOf('#/projects/3?new=1&kind=load&users=1001')).toEqual({ kind: 'load' })
-    expect(prefillOf('#/projects/3?new=1&kind=load&url=https%3A%2F%2Fa.test%2Fa%20b')).toEqual({ kind: 'load' })
+    expect(prefill).toEqual({ kind: 'load', url: null, users: null, seconds: null })
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=0')).toEqual({ kind: 'load', users: null })
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=1001')).toEqual({ kind: 'load', users: null })
+    expect(prefillOf('#/projects/3?new=1&kind=load&url=https%3A%2F%2Fa.test%2Fa%20b')).toEqual({ kind: 'load', url: null })
+  })
+  it('없는 값은 키를 넣지 않는다(칸의 기본값을 쓴다)', () => {
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=5')).toEqual({ kind: 'load', users: [5] })
+    expect(prefillOf('#/projects/3?new=1&kind=load')).toEqual({ kind: 'load' })
+  })
+  it('접속자 수 칸과 같은 규칙으로 여러 값을 받는다', () => {
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=5,10,20')).toEqual({ kind: 'load', users: [5, 10, 20] })
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=5,5')).toEqual({ kind: 'load', users: null })
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=1,2,3,4,5,6,7,8,9,10,11')).toEqual({ kind: 'load', users: null })
   })
   it('사용자 이름과 비밀번호가 든 주소는 받지 않는다', () => {
     const prefill = prefillOf('#/projects/3?new=1&kind=load&url=http%3A%2F%2Fuser%3Asecret-pw%40a.test')
-    expect(prefill).toEqual({ kind: 'load' })
+    expect(prefill).toEqual({ kind: 'load', url: null })
     expect(JSON.stringify(prefill)).not.toContain('secret-pw')
   })
   it('비밀번호, 키 경로, 도구 경로, 시나리오 경로는 읽지 않는다', () => {
@@ -103,5 +112,26 @@ describe('주소로 채우는 새 측정 칸', () => {
   })
   it('알 수 없는 kind는 시작 칸을 장비만으로 연다', () => {
     expect(prefillOf('#/projects/3?new=1&kind=weird')).toEqual({ kind: 'none' })
+  })
+
+  it('주소 안의 "?"는 값의 일부다. 첫 "?"에서만 나눈다', () => {
+    expect(prefillOf('#/projects/3?new=1&kind=load&url=http%3A%2F%2F127.0.0.1%3A18950%2Ffast%3Fa%3D1&users=4')).toEqual({
+      kind: 'load',
+      url: 'http://127.0.0.1:18950/fast?a=1',
+      users: [4],
+    })
+    expect(prefillOf('#/projects/3?new=1&kind=load&url=http://127.0.0.1:18950/fast?a=1&users=4')).toEqual({
+      kind: 'load',
+      url: 'http://127.0.0.1:18950/fast?a=1',
+      users: [4],
+    })
+  })
+
+  it('모르는 이름이 있으면 주소가 잘렸을 수 있으므로 주소는 넣지 않는다', () => {
+    expect(prefillOf('#/projects/3?new=1&kind=load&url=http://a.test/x?a=1&b=2&users=4')).toEqual({ kind: 'load', url: null, users: [4] })
+  })
+
+  it('kind=device와 seconds를 함께 주면 시간 지정으로 연다', () => {
+    expect(prefillOf('#/projects/3?new=1&kind=device&seconds=5')).toEqual({ kind: 'none', seconds: 5 })
   })
 })

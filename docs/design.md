@@ -1,7 +1,7 @@
 # perfmanager 설계 정리
 
 > 임시 이름 · 개인 프로젝트 · 2026.12 ~
-> 최종 정리: 2026-12-26
+> 최종 정리: 2026-12-31
 
 ## 1. 개요
 
@@ -85,9 +85,12 @@ flowchart LR
    - 연결되는지는 아이콘 옆 기호와 선의 모양으로 보인다(연결됨, 연결 안 됨, 확인 전, 설정 필요).
    - 접속하는 장비(Linux, 원격 Windows, Mac)의 주소와 사용자 이름은 비워 둘 수 있다. 맵에 먼저 그리고 나중에 접속 정보를 넣는다.
    - 장비 시트에서 OS(Windows, Linux, Mac)를 고른다. VM은 VM 표시가 붙은 접속 장비이고, 실제 OS를 같은 자리에서 고른다.
-3. **측정 시작**: 측정 이름을 적고 버튼 클릭
-4. **측정 종료**: 직접 종료하거나 지정한 시간 뒤 자동 종료
-5. **결과 확인**: 그래프, 평균·최대·95백분위, 이전 측정과 비교, 엑셀 저장
+3. **측정 시작**: "새 측정" 칸에서 종류(장비만, 부하 테스트, LLM 응답 비교)를 고르고 측정 이름을 적은 뒤 "측정 시작"을 누른다. 이 PC는 처음부터 골라져 있다.
+   - 부하 테스트는 시험 방식 "주소"(주소와 동시 접속자 수로 시나리오를 만든다) 또는 "시나리오 파일"로 준다. 두 방식 모두 k6와 JMeter로 할 수 있다.
+   - 동시 접속자 수를 쉼표로 여러 개 넣으면 수마다 같은 조건으로 차례로 잰다("차례 측정").
+   - 주소로 칸 채우기: `#/projects/번호?new=1&kind=load&url=...&users=4&seconds=60`으로 열면 새 측정 칸이 그 값으로 열린다. 시작하지는 않는다. url 값 안의 `&`, `?`는 인코딩한다. 비밀번호, 키 경로, 도구 경로는 주소로 받지 않는다.
+4. **측정 종료**: 직접 종료하거나 지정한 시간 뒤 자동 종료. 작업(부하 테스트, LLM 응답 비교)이 끝나면 측정도 끝난다.
+5. **결과 확인**: 그래프, 평균·최대·95백분위, 초당 요청 수, 차례 결과, 이전 측정과 비교, 엑셀 저장
 
 ### 지원 구성
 
@@ -119,6 +122,13 @@ flowchart LR
 - 절전이나 재부팅으로 빈 구간은 0으로 채우지 않고 "측정 공백"으로 표시한다.
 - 측정을 시작할 때 PC와 서버의 시각 차이를 확인해 그래프를 맞춘다.
 - 한글 Windows는 성능 카운터 이름이 다를 수 있으므로 함께 처리한다.
+- 측정 중에는 PC가 자동으로 절전에 들어가지 않게 막는다. 측정이 끝나거나 중단되면 막은 것을 푼다. 화면이 꺼져도 측정은 계속된다.
+- perfmanager가 측정 도중 비정상 종료되면 그 측정은 "중간에 멈춤"으로 남는다. 그때까지 받은 값은 "N분 N초까지"로 보이고, 그 뒤의 값은 없다고 표시한다.
+- **초당 요청 수**(부하 테스트) = 요청 수 ÷ 기준 시간. 기준 시간은 결과에 함께 저장한다(`rate_seconds`).
+  - 주소 방식이 끝까지 돌아 고른 시험 시간이 있으면 기준 시간은 고른 시험 시간과 (첫 요청 시작 ~ 마지막 요청 끝) 가운데 긴 쪽이다.
+  - 그 밖(시나리오 파일, 중간에 멈춘 측정)에서는 (첫 요청 시작 ~ 마지막 요청 끝)이다.
+  - 기준 시간이 1초 미만이면 초당 요청 수를 만들지 않는다.
+  - k6의 이름별 값은 전체 기준 시간을 쓰고, JMeter의 이름별 값은 그 이름의 (첫 시작 ~ 마지막 끝)을 쓴다.
 - 원본 로그는 측정마다 따로 보관한다.
 
 ### 1차에서 제외
@@ -137,6 +147,39 @@ flowchart LR
 | `metric` | 지표 | `cpu_percent` |
 | `value` | 값 | `37.5` |
 
+### API 경로
+
+모든 경로는 `/api`로 시작한다. 서버는 `127.0.0.1`에서만 열린다. 값은 JSON으로 주고받는다. 이 표는 `backend/perfmanager/routers/`의 경로와 맞춘다.
+
+| 영역 | 메서드와 경로 | 설명 |
+|---|---|---|
+| 프로젝트 | `GET /api/projects`, `POST /api/projects` | 목록, 만들기(201) |
+| 프로젝트 | `GET /api/projects/{id}`, `DELETE /api/projects/{id}` | 보기, 삭제(204) |
+| SSH 키 | `GET /api/ssh-keys` | 키 파일 목록(내용은 주지 않는다) |
+| 장비 | `GET /api/projects/{id}/devices`, `POST /api/projects/{id}/devices` | 목록, 추가(201) |
+| 장비 | `PATCH /api/devices/{id}`, `DELETE /api/devices/{id}` | 고치기, 삭제(204) |
+| 장비 | `POST /api/devices/{id}/check` | 연결 확인(지문과 전체 용량을 확인한다) |
+| 맵 선 | `GET /api/projects/{id}/links`, `POST /api/projects/{id}/links`, `DELETE /api/links/{id}` | 선 목록, 잇기(201), 삭제(204) |
+| LLM 모델 | `GET /api/projects/{id}/llm-models`, `POST /api/projects/{id}/llm-models` | 목록, 등록(201) |
+| LLM 모델 | `DELETE /api/llm-models/{id}`, `POST /api/llm-models/{id}/check` | 삭제(204), 연결 확인 |
+| LLM 모델 | `POST /api/llm-models/list-models` | 주소로 서버의 모델 이름 목록을 불러온다. 저장하지 않는다 |
+| LLM 예상 | `POST /api/projects/{id}/llm-estimate` | 고른 모델, 질문 수, 반복으로 예상 시간을 계산한다 |
+| 부하 | `POST /api/load/check` | 부하 도구가 실행되는지 확인한다(버전을 돌려준다) |
+| 부하 | `POST /api/load/probe` | 주소를 한 번 불러 상태 코드와 걸린 시간을 본다 |
+| 부하 | `POST /api/load/check-script` | 시나리오 파일이 시작할 때와 같은 규칙으로 맞는지 보고, 파일에서 찾은 변수 이름을 돌려준다(파일 내용은 돌려주지 않는다) |
+| 부하 | `GET /api/load/files` | 시나리오 파일을 고르려고 폴더를 본다(이름만 준다) |
+| 부하 | `GET /api/load/tools`, `POST /api/load/tools/download`, `POST /api/load/tools/cancel` | 도구 준비 상태, 내려받기(202), 취소 |
+| 측정 | `POST /api/projects/{id}/runs` | 측정 시작(201) |
+| 측정 | `GET /api/projects/{id}/runs`, `GET /api/runs/active` | 목록, 진행 중인 측정 |
+| 측정 | `GET /api/runs/{id}`, `PATCH /api/runs/{id}`, `DELETE /api/runs/{id}` | 정보, 이름 바꾸기(진행 중에도 된다), 삭제 |
+| 측정 | `POST /api/runs/{id}/stop` | 측정 종료 |
+| 측정 | `GET /api/runs/{id}/samples`, `GET /api/runs/{id}/stats` | 값(그래프), 통계 |
+| 측정 | `GET /api/runs/{id}/answers` | LLM 답변 목록(LLM 측정이 아니면 빈 목록) |
+| 측정 | `GET /api/runs/{id}/export` | 엑셀. `?split=device`이면 장비마다 나눈 zip |
+| 차례 | `POST /api/projects/{id}/series` | 접속자 수마다 같은 조건으로 차례 측정 시작(201) |
+| 차례 | `GET /api/projects/{id}/series/{first}` | 차례 결과 표. 첫 측정 번호로 모은다 |
+| 차례 | `GET /api/series/active`, `POST /api/series/{id}/stop` | 진행 중인 차례(쉬는 동안도), 남은 차례 취소와 지금 측정 끝내기 |
+
 ## 7. 배포
 
 1. PyInstaller로 실행 파일을 만든다. 빌드는 Windows에서 한다.
@@ -153,5 +196,5 @@ flowchart LR
 - **접속 정보**: 비밀번호는 저장하지 않는다. SSH 키를 쓰거나 매번 입력하고, 일반 계정으로 접속한다.
 - **측정 영향**: perfmanager도 자원을 쓰므로 자체 사용량을 함께 기록한다.
 - **수치 검증**: 결과를 공식 자료에 쓰기 전에 성능 모니터, `vmstat` 원본과 값을 비교하고 내부 기준을 확인한다.
-- **부하 PC 분리**: JMeter를 연동하면 부하를 주는 PC와 측정 대상을 가능한 한 나눈다.
+- **부하 PC 분리**: k6나 JMeter를 쓰면 부하를 주는 PC와 측정 대상을 가능한 한 나눈다.
 - **LLM 데이터**: 외부 LLM에 업체 자료나 민감한 내용을 보내지 않는다.

@@ -32,7 +32,7 @@ def probe(body: ProbeIn):
 
 @router.post("/load/check-script")
 def check_load_script(body: LoadCheckScriptIn):
-    """시나리오 파일이 시작할 때와 같은 규칙으로 맞는지 본다. 파일 내용은 읽지도 돌려주지도 않는다."""
+    """시나리오 파일이 시작할 때와 같은 규칙으로 맞는지 본다. 파일을 읽어 변수 이름만 돌려준다. 파일 내용과 기본값은 돌려주지 않는다."""
     try:
         names = scenario_variable_names(body.tool, body.script_path)
     except LoadError as error:

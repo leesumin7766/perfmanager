@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyPrefs, buildLoadBody, changeSimple, changeTool, changeToolPath, changeUseFile, EMPTY_LOAD_FORM, isSimple, prefsOf, restorePrefs, simpleText, validateLoadForm } from './load'
+import { applyLoadPrefill, applyPrefs, buildLoadBody, changeSimple, changeTool, changeToolPath, changeUseFile, EMPTY_LOAD_FORM, isSimple, prefsOf, restorePrefs, simpleText, validateLoadForm } from './load'
 
 const URL = 'https://app.test:9000/index.do'
 const READY = {
@@ -82,5 +82,54 @@ describe('주소만 넣는 시험', () => {
     expect(simpleText({ url: URL, users: 20, duration_sec: 60, think_sec: 0.5 })).toBe(
       `${URL} · 동시 접속자 20명 · 60초 · 요청 사이 0.5초 쉼`,
     )
+  })
+})
+
+describe('주소로 연 새 측정 칸: 경로와 변수는 그대로 둔다', () => {
+  const variables = [{ id: 1, name: 'token', value: 'x', hide: true }] as unknown as typeof EMPTY_LOAD_FORM.variables
+  const current = {
+    ...EMPTY_LOAD_FORM,
+    tool: 'k6' as const,
+    paths: { k6: { toolPath: 'C:\\k6.exe', scriptPath: 'C:\\s.js' }, jmeter: { toolPath: 'C:\\jm', scriptPath: 'C:\\p.jmx' } },
+    useFile: { k6: true, jmeter: true },
+    variables,
+    nextId: 2,
+    targetName: '내 대상',
+    confirmed: true,
+    simple: { ...EMPTY_LOAD_FORM.simple, url: 'https://old.test/', users: '4', seconds: '7', body: 'secret-body' },
+  }
+
+  it('경로, 다른 도구의 방식, 변수, 도구, 대상 이름은 지금 값을 그대로 둔다', () => {
+    const next = applyLoadPrefill(current, { url: 'https://new.test/a', users: [3], seconds: 5 })
+    expect(next.paths).toBe(current.paths)
+    expect(next.variables).toBe(current.variables)
+    expect(next.tool).toBe('k6')
+    expect(next.nextId).toBe(2)
+    expect(next.targetName).toBe('내 대상')
+    expect(next.useFile.jmeter).toBe(true)
+  })
+
+  it('현재 도구의 주소 방식을 고르고, 확인란은 푼다', () => {
+    const next = applyLoadPrefill(current, { url: 'https://new.test/a' })
+    expect(next.useFile.k6).toBe(false)
+    expect(next.confirmed).toBe(false)
+  })
+
+  it('주소, 접속자 수, 시험 시간을 채운다. 여러 접속자 수는 쉼표로 적는다', () => {
+    const next = applyLoadPrefill(current, { url: 'https://new.test/a', users: [5, 10, 20], seconds: 90 })
+    expect(next.simple.url).toBe('https://new.test/a')
+    expect(next.simple.users).toBe('5, 10, 20')
+    expect(next.simple.seconds).toBe('90')
+  })
+
+  it('주소에 없는 값은 기본값, 틀린 값(null)은 빈 칸이다', () => {
+    const missing = applyLoadPrefill(current, { url: 'https://new.test/a' })
+    expect(missing.simple.users).toBe(EMPTY_LOAD_FORM.simple.users)
+    expect(missing.simple.seconds).toBe(EMPTY_LOAD_FORM.simple.seconds)
+    const wrong = applyLoadPrefill(current, { url: null, users: null, seconds: null })
+    expect(wrong.simple.url).toBe('')
+    expect(wrong.simple.users).toBe('')
+    expect(wrong.simple.seconds).toBe('')
+    expect(wrong.paths).toBe(current.paths)
   })
 })

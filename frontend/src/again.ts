@@ -231,10 +231,13 @@ export function autoRunName(
     const load = input.load
     if (isSimple(load)) {
       // 접속자 수가 여러 개면 이름에 넣지 않는다. 서버가 측정마다 "{이름} {N}명"을 붙인다
+      // 칸이 비어 있으면 그 부분은 이름에서 뺀다(주소만 있으면 "127.0.0.1 01:46"처럼 된다)
       const parsed = parseUsers(load.simple.users)
-      const usersPart = parsed.ok && isSeries(parsed.users) ? '' : ` ${load.simple.users}명`
-      const method = load.simple.method === 'POST' ? 'POST ' : ''
-      body = `${method}${hostOf(load.simple.url.trim())}${usersPart} ${durationText(Number(load.simple.seconds) || 0)}`
+      const usersPart = parsed.ok && !isSeries(parsed.users) ? `${parsed.users[0]}명` : ''
+      const method = load.simple.method === 'POST' ? 'POST' : ''
+      const seconds = Number(load.simple.seconds) || 0
+      const parts = [`${method} ${hostOf(load.simple.url.trim())}`.trim(), usersPart, seconds > 0 ? durationText(seconds) : '']
+      body = parts.filter((part) => part !== '').join(' ') || '부하'
     } else {
       body = baseName(load.paths[load.tool].scriptPath) || '부하'
     }

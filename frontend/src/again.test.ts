@@ -238,4 +238,10 @@ describe('여러 접속자 수의 자동 이름', () => {
     const single = { ...load, simple: { ...load.simple, users: '5' } }
     expect(autoRunName({ kind: 'load', deviceNames: [], load: single, modelCount: 0, timed: false, minutes: '0', seconds: '0' }, new Date(2026, 11, 30, 22, 34))).toBe('127.0.0.1 5명 5초 22:34')
   })
+  it('비어 있는 칸은 이름에서 뺀다. 주소만 있으면 주소와 시각만 남는다', () => {
+    const load = { ...EMPTY_LOAD_FORM, simple: { ...EMPTY_LOAD_FORM.simple, url: 'http://127.0.0.1', users: '', seconds: '' } }
+    expect(autoRunName({ kind: 'load', deviceNames: [], load, modelCount: 0, timed: false, minutes: '0', seconds: '0' }, new Date(2026, 11, 30, 1, 46))).toBe('127.0.0.1 01:46')
+    const none = { ...EMPTY_LOAD_FORM, simple: { ...EMPTY_LOAD_FORM.simple, url: '', users: '', seconds: '' } }
+    expect(autoRunName({ kind: 'load', deviceNames: [], load: none, modelCount: 0, timed: false, minutes: '0', seconds: '0' }, new Date(2026, 11, 30, 1, 46))).toBe('부하 01:46')
+  })
 })

@@ -39,7 +39,6 @@ import {
   applyPrefs,
   buildLoadBody,
   changeTool,
-  changeSimple,
   clearValues,
   currentPaths,
   EMPTY_LOAD_FORM,
@@ -56,6 +55,7 @@ import {
   loadProblems,
   type LoadForm,
   toolReady,
+  applyLoadPrefill,
 } from '../load'
 import { Alert, Field, Icon, Menu, Segmented, Sheet, StateDot, Tip, type IconName } from './ui'
 import { iconNameOf } from './kindIcons'
@@ -258,28 +258,6 @@ export function StartSheet({
     return () => window.clearTimeout(timer)
   }, [pickModel])
   const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
-  // 주소로 채우기: 종류와 주소 방식의 값만 채운다. 시작은 하지 않는다
-  useEffect(() => {
-    if (prefill === null) {
-      return
-    }
-    const timer = window.setTimeout(() => {
-      setKind(prefill.kind)
-      if (prefill.kind === 'load' && prefill.url !== undefined) {
-        setLoad((current) =>
-          changeSimple(
-            { ...current, useFile: { ...current.useFile, [current.tool]: false } },
-            {
-              url: prefill.url,
-              ...(prefill.users === undefined ? {} : { users: String(prefill.users) }),
-              ...(prefill.seconds === undefined ? {} : { seconds: String(prefill.seconds) }),
-            },
-          ),
-        )
-      }
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [prefill])
   const [loadTools, setLoadTools] = useState<LoadTools | null>(null)
   const [verifiedTool, setVerifiedTool] = useState<{ tool: 'k6' | 'jmeter'; path: string } | null>(null) // 적은 도구 경로가 서버에서 확인된 것
   // 처음 쓰는 사람(저장된 값이 없음)은 이 PC에 준비된 도구를 고른다. 직접 고른 뒤에는 건드리지 않는다.
@@ -348,6 +326,34 @@ export function StartSheet({
     setMinutes(next.minutes)
     setSeconds(next.seconds)
   }
+  // 주소로 채우기: 이전에 쓰던 값이 아니라 기본값에서 시작한다. 주소가 없거나 틀린 칸은 비운다. 시작은 하지 않는다.
+  useEffect(() => {
+    if (prefill === null) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setKind(prefill.kind)
+      // 경로와 변수는 그대로 둔다. 시험 시간은 부하 주소 방식에서만 칸으로 채운다
+      const loadValues = { url: prefill.url, users: prefill.users, seconds: prefill.kind === 'load' ? prefill.seconds : undefined }
+      setLoad((current) => applyLoadPrefill(current, loadValues))
+      // 시간 지정: 초 값이 있으면 시간 지정으로 채운다. 시나리오 주소 방식은 시험 시간 칸을 쓴다.
+      const timedSeconds = prefill.kind === 'load' || prefill.seconds === undefined ? undefined : prefill.seconds
+      if (timedSeconds === undefined || timedSeconds === null) {
+        setTimed(false)
+        setTimeChoice(DEFAULT_TIME_CHOICE)
+        setMinutes('5')
+        setSeconds('0')
+      } else {
+        const minutesPart = String(Math.floor(timedSeconds / 60))
+        const secondsPart = String(timedSeconds % 60)
+        setTimed(true)
+        setTimeChoice(timeChoiceFor(minutesPart, secondsPart))
+        setMinutes(minutesPart)
+        setSeconds(secondsPart)
+      }
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [prefill])
   const [passwords, setPasswords] = useState<Record<number, string>>({})
   // 비밀번호 장비의 줄 확인 결과. 칸을 벗어날 때 한 번 확인하고, 닫으면 지운다(비밀번호는 저장하지 않는다).
   const [rowChecks, setRowChecks] = useState<Record<number, { state: 'checking' | 'ok' | 'failed'; reason?: string; fingerprint?: string }>>({})

@@ -9,6 +9,7 @@
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from pathlib import Path
 
 SOCKET_MARKS = ("WinError 10014", "WinError 10022")
 SEQUENTIAL = "test_run_real"  # 실제 측정 간격을 보므로 다른 테스트와 함께 돌리지 않는다
+SUMMARY = re.compile(r"^(?:\d+ \w+|no tests ran).* in \d+(?:\.\d+)?s\b")  # pytest 요약 줄: "N passed, M skipped in 12.3s"
 
 
 SOCKET_RETRY = Path(__file__).resolve().parent / "socket-retry"  # 10014로 실패한 소켓 호출만 다시 부르는 장치
@@ -38,8 +40,20 @@ def run_once(ids, folder, tag, timeout):
         return {}, f"{timeout}초 안에 끝나지 않음"
     if not report.exists():
         return {}, output[-400:]
+    # 온전히 끝난 실행만 쓴다: pytest 종료 코드(0 또는 1), 마지막 요약 줄, 이름 있는 testcase
+    if done.returncode not in (0, 1):
+        return {}, f"pytest 종료 코드 {done.returncode}"
+    # 요약 줄은 어디에 있어도 된다(끝난 뒤 인터프리터가 낸 경고가 뒤에 붙을 수 있다)
+    if not any(SUMMARY.search(line) for line in output.splitlines()):
+        return {}, "요약 줄이 없음"
+    try:
+        tree = ET.parse(report)
+    except ET.ParseError:
+        return {}, "결과 파일을 읽지 못함"
     results = {}
-    for case in ET.parse(report).iter("testcase"):
+    for case in tree.iter("testcase"):
+        if not case.get("name"):
+            return {}, "이름 없는 testcase가 있음"
         name = f"{case.get('file', '').replace(chr(92), '/')}::{case.get('name')}"
         bad = [item for item in case if item.tag in ("failure", "error")]
         if any(item.tag == "skipped" for item in case):
@@ -68,18 +82,23 @@ def main():
     started = time.time()
     folder = Path(tempfile.mkdtemp(prefix="perfmanager-tests-"))
 
+    completed = set()  # 한 번이라도 온전히 끝난 파일
+
     def lane(tag, paths):
         for path in paths:
             pending = [path.as_posix()]
             for number in range(options.rounds):
                 results, crash = run_once(pending, folder, f"{tag}-{path.stem}-{number}", options.timeout)
-                with lock:
-                    if crash:
+                if crash:
+                    # 끊긴 실행의 값은 버리고, 같은 파일 전체를 다음 차례에 다시 돌린다
+                    with lock:
                         crashes.append((path.name, crash))
+                    pending = [path.as_posix()]
+                    continue
+                with lock:
+                    completed.add(path.name)
                     for name, result in results.items():
                         history[name].append(result)
-                if crash and not results:
-                    continue
                 pending = [name for name, (kind, _) in results.items() if kind in ("socket", "other")]
                 if not pending:
                     break
@@ -99,7 +118,7 @@ def main():
     skipped = [n for n, runs in history.items() if any(k == "skip" for k, _ in runs)]
     others = [(n, reason) for n, runs in history.items() for k, reason in runs if k == "other"]
     sockets = sum(k == "socket" for runs in history.values() for k, _ in runs)
-    missing = [p.name for p in files if not any(p.name in name for name in history)]
+    missing = [p.name for p in files if p.name not in completed]
     print(f"테스트 {len(history)}개, 첫 실행에서 통과 {sum(r[0][0] == 'pass' for r in history.values())}개, "
           f"소켓 오류 실패 {sockets}번, {time.time() - started:.0f}초")
     for title, rows in (("한 번도 통과하지 못함", never), ("건너뜀", skipped), ("실행되지 않은 파일", missing),
