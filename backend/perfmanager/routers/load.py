@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 
-from ..jobs.load import LoadError, check_tool, validate_script_path
+from ..jobs.load import LoadError, check_tool, scenario_variable_names, validate_script_path
 from ..load_tools import ToolError, describe
 from ..schemas import LoadCheckIn, LoadCheckScriptIn, ToolDownloadIn
 
@@ -24,10 +24,10 @@ def check_load_tool(body: LoadCheckIn):
 def check_load_script(body: LoadCheckScriptIn):
     """시나리오 파일이 시작할 때와 같은 규칙으로 맞는지 본다. 파일 내용은 읽지도 돌려주지도 않는다."""
     try:
-        validate_script_path(body.tool, body.script_path)
+        names = scenario_variable_names(body.tool, body.script_path)
     except LoadError as error:
         raise HTTPException(error.status, error.detail) from None
-    return {"ok": True}
+    return {"ok": True, "variables": names}
 
 
 # 시나리오 파일로 보는 확장자: k6는 자바스크립트 계열, JMeter는 .jmx

@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type LoadTools } from '../api'
 import { isConnectionError, messageOf } from '../errors'
 import {
   addVariable,
   changeScript,
+  RECENT_SCENARIOS_KEY,
+  readRecentScenarios,
+  withFoundNames,
   changeSimple,
   changeToolPath,
   changeUseFile,
@@ -25,6 +28,15 @@ import { Field, Icon, Segmented, Skeleton, Tip } from './ui'
 import { ToolDownload } from './ToolDownload'
 import { useLoadTools } from './useLoadTools'
 import { ScenarioBrowser } from './ScenarioBrowser'
+
+// 브라우저에 남긴 최근 시나리오 목록을 읽는다. 저장소를 쓸 수 없으면 빈 목록이다.
+function recentStored(): string | null {
+  try {
+    return window.localStorage.getItem(RECENT_SCENARIOS_KEY)
+  } catch {
+    return null
+  }
+}
 
 // 찾아보기는 고른 파일이 있는 폴더에서 시작한다(없으면 드라이브 목록)
 function parentOf(path: string): string {
@@ -83,9 +95,14 @@ export function LoadJobPart({
   // 시나리오 파일 확인: 경로 칸을 벗어날 때, 도구나 방식을 바꿀 때, 양식을 열 때 확인한다. 비어 있으면 확인하지 않는다.
   const [scriptCheck, setScriptCheck] = useState<{ key: string; ok: boolean; error: string | null } | null>(null)
   const scriptRequest = useRef<string | null>(null) // 마지막으로 보낸 확인. 늦게 온 다른 경로의 답은 버린다
+  const dismissedNames = useRef<string[]>([]) // 사용자가 지운 변수 이름. 다시 찾아도 넣지 않는다
+  const recentListId = useId()
+  const [recent] = useState(() => readRecentScenarios(recentStored()))
   const latest = useRef(value)
+  const changeRef = useRef(onChange) // 확인이 끝났을 때 최신 바꾸기 함수를 부른다
   useEffect(() => {
     latest.current = value
+    changeRef.current = onChange
   })
   const paths = currentPaths(value)
   const version = checkFor(value, check)
@@ -122,9 +139,17 @@ export function LoadJobPart({
     const key = scriptCheckKey(form.tool, path)
     scriptRequest.current = key
     try {
-      await api.checkLoadScript({ tool: form.tool, script_path: path })
+      const result = await api.checkLoadScript({ tool: form.tool, script_path: path })
       if (scriptRequest.current === key) {
         setScriptCheck({ key, ok: true, error: null })
+        // 파일에서 찾은 변수 이름 가운데 아직 없는 것만 빈 값으로 넣는다
+        const now = latest.current
+        if (now.tool === form.tool && trimPath(currentPaths(now).scriptPath) === path) {
+          const next = withFoundNames(now, result.variables, dismissedNames.current)
+          if (next !== now) {
+            changeRef.current(next)
+          }
+        }
       }
     } catch (caught) {
       if (scriptRequest.current !== key) {
@@ -236,6 +261,7 @@ export function LoadJobPart({
                   value={paths.scriptPath}
                   onChange={(event) => onChange(changeScript(value, event.target.value))}
                   onBlur={() => void runScriptCheck(value)}
+                  list={recentListId}
                   placeholder={isK6 ? 'D:\\scenario\\main.js' : 'D:\\scenario\\plan.jmx'}
                   autoComplete="off"
                   spellCheck={false}
@@ -243,6 +269,11 @@ export function LoadJobPart({
                 <button type="button" onClick={() => setBrowsing(true)}>
                   찾아보기
                 </button>
+                <datalist id={recentListId}>
+                  {recent[value.tool].map((path) => (
+                    <option key={path} value={path} />
+                  ))}
+                </datalist>
               </div>
             )}
           </Field>
@@ -326,7 +357,13 @@ export function LoadJobPart({
                             className="icon-only ghost"
                             aria-label={`변수 ${index + 1} 삭제`}
                             title={`변수 ${index + 1} 삭제`}
-                            onClick={() => onChange(removeVariable(value, variable.id))}
+                            onClick={() => {
+                              const name = variable.name.trim()
+                              if (name !== '') {
+                                dismissedNames.current = [...dismissedNames.current, name]
+                              }
+                              onChange(removeVariable(value, variable.id))
+                            }}
                           >
                             <Icon name="trash" />
                           </button>

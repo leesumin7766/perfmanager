@@ -48,6 +48,9 @@ import {
   savePrefs,
   toolProblem,
   TOOL_DOWNLOAD_ID,
+  RECENT_SCENARIOS_KEY,
+  readRecentScenarios,
+  rememberScenario,
   trimPath,
   loadProblems,
   type LoadForm,
@@ -482,6 +485,15 @@ export function StartSheet({
           ? (await api.startSeries(projectId, { ...body, users: series.users, rest_sec: restOf(load.simple.rest) ?? 0 })).run_ids[0]
           : (await api.createRun(projectId, body)).id
       saveStartPrefs(store, { timed, time: timeChoice, minutes, seconds, intervalText })
+      // 시작에 성공한 시나리오 경로만 도구마다 최근 목록에 남긴다(이 브라우저에만)
+      if (kind === 'load' && !isSimple(load) && store !== undefined) {
+        try {
+          const recent = rememberScenario(readRecentScenarios(store.getItem(RECENT_SCENARIOS_KEY)), load.tool, currentPaths(load).scriptPath)
+          store.setItem(RECENT_SCENARIOS_KEY, JSON.stringify(recent))
+        } catch {
+          // 저장이 안 되어도 측정은 이미 시작되었다
+        }
+      }
       // 시작에 성공했을 때만 변수 값, 비밀번호, API 키를 비운다. 실패하면 모두 남는다.
       setLoad((current) => clearValues(current))
       setPasswords({})

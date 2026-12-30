@@ -523,7 +523,7 @@ export const api = {
     request<{ tool: string; version: string }>('POST', '/api/load/check', body, signal),
   // 시나리오 파일이 시작할 때와 같은 규칙으로 맞는지만 본다. 파일 내용은 읽지 않는다.
   checkLoadScript: (body: { tool: 'k6' | 'jmeter'; script_path: string }, signal?: AbortSignal) =>
-    request<{ ok: boolean }>('POST', '/api/load/check-script', body, signal),
+    request<{ ok: boolean; variables: string[] }>('POST', '/api/load/check-script', body, signal),
   // 부하 도구가 이 PC에 있는지와 내려받기 진행 상태
   loadTools: (signal?: AbortSignal) => request<LoadTools>('GET', '/api/load/tools', undefined, signal),
   downloadTools: (items: ToolItem[]) => request<LoadTools>('POST', '/api/load/tools/download', { items }),

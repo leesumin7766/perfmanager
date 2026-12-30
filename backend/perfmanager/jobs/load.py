@@ -111,6 +111,34 @@ def validate_variables(variables: dict[str, str]) -> None:
             raise LoadError(422, "변수 값에는 줄바꿈이나 NUL 문자를 넣을 수 없습니다.")
 
 
+# ---- 시나리오 변수 이름 찾기(사이클 28) ----
+
+SCENARIO_READ_LIMIT = 1024 * 1024  # 이 크기까지만 읽는다
+MAX_FOUND_NAMES = 100
+K6_VARIABLE_REFS = (
+    re.compile(r"__ENV\.([A-Za-z_][A-Za-z0-9_]*)"),
+    re.compile(r"__ENV\[\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]\s*\]"),
+)
+JMETER_VARIABLE_REFS = (re.compile(r"\$\{__(?:P|property)\(\s*([A-Za-z_][A-Za-z0-9_.]*)"),)
+
+
+def scenario_variable_names(tool: str, script_path: str) -> list[str]:
+    """시나리오가 읽는 변수 이름만 돌려준다. 기본값과 파일 내용은 돌려주지 않는다."""
+    path = validate_script_path(tool, script_path)
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(SCENARIO_READ_LIMIT)
+    except OSError:
+        raise LoadError(422, "시나리오 파일을 읽지 못했습니다.") from None
+    text = raw.decode("utf-8", errors="replace")
+    refs = K6_VARIABLE_REFS if tool == "k6" else JMETER_VARIABLE_REFS
+    names: set[str] = set()
+    for pattern in refs:
+        names.update(match.group(1) for match in pattern.finditer(text))
+    valid = sorted(name for name in names if VARIABLE_NAME.fullmatch(name))
+    return valid[:MAX_FOUND_NAMES]
+
+
 # ---- 명령 ----
 
 def k6_args(script: str, out_csv: str, variables: dict[str, str]) -> list[str]:

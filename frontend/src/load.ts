@@ -851,3 +851,61 @@ export const OVERLAY_SYNC_KEY = 'perfmanager-load-overlay'
 export function isLoadRun(job: { type?: string } | null | undefined): boolean {
   return job?.type === 'load'
 }
+
+// ---- 최근 시나리오(사이클 27): 도구마다 5개까지, 시작에 성공한 경로만 브라우저에 남긴다 ----
+
+export const RECENT_SCENARIOS_KEY = 'perfmanager.scenario.recent'
+export const RECENT_SCENARIO_LIMIT = 5
+export type RecentScenarios = Record<LoadTool, string[]>
+
+const NO_RECENT: RecentScenarios = { k6: [], jmeter: [] }
+
+function pathList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim() !== '' && item.length <= 1000)
+    .slice(0, RECENT_SCENARIO_LIMIT)
+}
+
+// 저장된 값이 깨졌으면 빈 목록으로 본다.
+export function readRecentScenarios(raw: string | null): RecentScenarios {
+  if (raw === null) {
+    return NO_RECENT
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) {
+      return NO_RECENT
+    }
+    const record = parsed as Record<string, unknown>
+    return { k6: pathList(record.k6), jmeter: pathList(record.jmeter) }
+  } catch {
+    return NO_RECENT
+  }
+}
+
+// 가장 최근 경로를 맨 앞에 둔다. 같은 경로는 한 번만 남는다.
+export function rememberScenario(list: RecentScenarios, tool: LoadTool, path: string): RecentScenarios {
+  const clean = trimPath(path)
+  if (clean === '') {
+    return list
+  }
+  const rest = list[tool].filter((item) => item !== clean)
+  return { ...list, [tool]: [clean, ...rest].slice(0, RECENT_SCENARIO_LIMIT) }
+}
+
+// ---- 시나리오 변수 이름 채우기(사이클 28): 아직 없는 이름만 빈 값으로 넣는다 ----
+
+// dismissed는 사용자가 지운 이름이다. 다시 찾아도 넣지 않는다.
+export function withFoundNames(form: LoadForm, names: string[], dismissed: string[]): LoadForm {
+  const have = new Set(form.variables.map((variable) => variable.name.trim()))
+  const add = names.filter((name) => !have.has(name) && !dismissed.includes(name))
+  if (add.length === 0) {
+    return form
+  }
+  let nextId = form.nextId
+  const rows: LoadVariable[] = add.map((name) => ({ id: nextId++, name, value: '', hide: true }))
+  return { ...form, variables: [...form.variables, ...rows], nextId }
+}
