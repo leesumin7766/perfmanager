@@ -333,6 +333,31 @@ export function MapView({
     returnFocusRef.current?.focus()
   }
 
+  // 장비 복사: 종류, 포트, 사용자 이름, 키 경로, VM을 넣은 새 장비를 만들고 그 설정 칸을 연다.
+  // 주소와 비밀번호는 복사하지 않는다(같은 설정의 다른 서버는 주소만 넣으면 된다).
+  async function copyDevice(device: Device) {
+    const base = device.kind === 'windows_remote' ? 'Windows' : device.kind === 'mac' ? 'Mac' : device.is_vm ? 'VM' : 'Linux'
+    const name = nextName(base, devices.map((item) => item.name))
+    const spot = freeSpot(mapDevices.map((item) => ratioOf(item.id)), size)
+    try {
+      const created = await api.createDevice(projectId, {
+        name,
+        kind: device.kind,
+        port: device.port ?? undefined,
+        username: device.username ?? undefined,
+        key_path: device.key_path ?? undefined,
+        is_vm: device.is_vm,
+        map_x: spot.x,
+        map_y: spot.y,
+      })
+      setSelected(created.id)
+      setNotice(null)
+      onChanged()
+    } catch (caught) {
+      setNotice(isConnectionError(caught) ? null : messageOf(caught))
+    }
+  }
+
   // 장비 추가 메뉴의 항목을 만든다. VM은 Linux로 만들고 OS는 장비 시트에서 고른다.
   async function addDevice(kind: Exclude<AddKind, 'pc'>) {
     const known = mapDevices.map((device) => ratioOf(device.id))
@@ -868,6 +893,10 @@ export function MapView({
                   onChosenChange(on ? [...chosenIds, menu.id] : chosenIds.filter((id) => id !== menu.id))
                 }}
                 onDelete={() => askDelete(byId.get(menu.id) as Device)}
+                onCopy={() => {
+                  closeMenu()
+                  void copyDevice(byId.get(menu.id) as Device)
+                }}
               />
             )}
             {menu.kind === 'link' && (
@@ -982,6 +1011,7 @@ export function MapView({
 
 // 맵의 장비 메뉴(우클릭, Shift+F10)
 function DeviceMenuItems({
+  onCopy,
   device,
   measured,
   onSettings,
@@ -991,6 +1021,7 @@ function DeviceMenuItems({
 }: {
   device: Device
   measured: boolean
+  onCopy: () => void
   onSettings: () => void
   onCheck: () => void
   onMeasured: (on: boolean) => void
@@ -1006,6 +1037,9 @@ function DeviceMenuItems({
       </button>
       <button type="button" role="menuitem" onClick={() => onMeasured(!measured)}>
         {measured ? '측정에서 빼기' : '측정에 넣기'}
+      </button>
+      <button type="button" role="menuitem" onClick={onCopy}>
+        복사
       </button>
       <button type="button" role="menuitem" className="danger" aria-label={`${device.name} 삭제`} onClick={onDelete}>
         삭제
