@@ -1,4 +1,5 @@
 import re
+import json
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -187,11 +188,32 @@ class LlmJobIn(InputModel):
 
 
 class SimplePlanIn(InputModel):
-    """시나리오 파일 대신 쓰는 간단한 조건(JMeter)."""
+    """시나리오 파일 대신 쓰는 간단한 조건(k6, JMeter)."""
     url: str = Field(min_length=1, max_length=2000)
     users: Annotated[StrictInt, Field(ge=1, le=1000)]
     duration_sec: Annotated[StrictInt, Field(ge=1, le=86400)]
     think_sec: float = Field(ge=0, le=60, allow_inf_nan=False)
+    method: Literal["GET", "POST"] = "GET"
+    body_kind: Literal["json", "form"] | None = None
+    # 본문은 측정 기록(DB)에 남기지 않는다. 측정 중에만 쓰고, 다시 측정하면 다시 적어야 한다.
+    body: str | None = None  # 크기는 아래에서 바이트로 본다
+
+    @model_validator(mode="after")
+    def check_body(self):
+        if self.method == "GET":
+            if self.body_kind is not None or self.body is not None:
+                raise ValueError("GET 방식에는 본문을 넣을 수 없습니다.")
+            return self
+        if self.body_kind is None or not self.body:
+            raise ValueError("POST 방식은 본문 종류와 본문이 필요합니다.")
+        if len(self.body.encode("utf-8")) > 32 * 1024:
+            raise ValueError("본문은 32KB까지 넣을 수 있습니다.")
+        if self.body_kind == "json":
+            try:
+                json.loads(self.body)
+            except ValueError:
+                raise ValueError("JSON 본문이 올바르지 않습니다.") from None
+        return self
 
     @field_validator("url")
     @classmethod

@@ -321,7 +321,16 @@ export type LlmJobBody = {
 }
 
 // 시나리오 파일 대신 쓰는 간단한 조건(JMeter)
-export type SimplePlan = { url: string; users: number; duration_sec: number; think_sec: number }
+// method, body_kind, body: POST일 때만 보낸다. 기록에는 본문이 없으므로 저장된 조건에서는 body가 없다
+export type SimplePlan = {
+  url: string
+  users: number
+  duration_sec: number
+  think_sec: number
+  method?: 'GET' | 'POST'
+  body_kind?: 'json' | 'form' | null
+  body?: string
+}
 
 // 부하 작업 본문. 변수 값은 보내지만 서버는 이름만 저장한다. visible_variables는 가리지 않을 이름이다.
 export type LoadJobBody = {

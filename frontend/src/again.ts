@@ -14,7 +14,7 @@ export type AgainLoad = {
   toolPath: string
   scriptPath: string
   useFile: boolean // 시나리오 파일로 시작했는지. 아니면 주소로 시작했다
-  simple: { url: string; users: string; seconds: string; think: string; rest: string }
+  simple: { url: string; users: string; seconds: string; think: string; rest: string; method: 'GET' | 'POST'; bodyKind: 'json' | 'form'; body: string }
   targetName: string
   variables: { name: string; hide: boolean }[] // 이름과 가리기만 있다. 값은 없다
 }
@@ -82,7 +82,16 @@ export function againPlanOf(run: RunInfo, devices: Device[], models: LlmModel[])
       scriptPath: job.script_path ?? '',
       useFile: job.script_path !== undefined && job.script_path !== null,
       simple: simple
-        ? { url: simple.url, users: String(simple.users), seconds: String(simple.duration_sec), think: String(simple.think_sec), rest: '10' }
+        ? {
+            url: simple.url,
+            users: String(simple.users),
+            seconds: String(simple.duration_sec),
+            think: String(simple.think_sec),
+            rest: '10',
+            method: simple.method === 'POST' ? 'POST' : 'GET',
+            bodyKind: simple.body_kind === 'form' ? 'form' : 'json',
+            body: '', // 저장된 조건에는 본문이 없다. 다시 적어야 한다
+          }
         : { ...EMPTY_LOAD_FORM.simple },
       targetName: job.target_name ?? '',
       variables: (job.variables ?? []).map((name) => ({ name, hide: !visible.includes(name) })),

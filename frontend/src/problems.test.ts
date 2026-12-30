@@ -13,7 +13,7 @@ describe('부하 칸의 고칠 것을 모두 돌려준다', () => {
     const problems = loadProblems({
       ...EMPTY_LOAD_FORM,
       paths: { ...EMPTY_LOAD_FORM.paths, k6: { toolPath: 'C:\\tools\\k6\\k6.exe', scriptPath: '' } },
-      simple: { url: '', users: '0', seconds: '60', think: '', rest: '10' },
+      simple: { url: '', users: '0', seconds: '60', think: '', rest: '10', method: 'GET', bodyKind: 'json', body: '' },
     })
     expect(problems).toEqual([
       '시험할 주소를 입력하세요.',

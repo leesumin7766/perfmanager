@@ -21,7 +21,19 @@ type LoadPaths = { toolPath: string; scriptPath: string }
 export type LoadCheck = { tool: LoadTool; toolPath: string; version: string }
 
 // 주소만 넣고 하는 시험(JMeter)의 입력. 칸에 적은 그대로의 글자다.
-type SimpleForm = { url: string; users: string; seconds: string; think: string; rest: string }
+// method, bodyKind, body: 주소 방식의 GET/POST와 본문. 본문은 저장하지 않는다(기록, 최근 조건, 저장 칸에 남기지 않는다)
+type SimpleForm = {
+  url: string
+  users: string
+  seconds: string
+  think: string
+  rest: string
+  method: 'GET' | 'POST'
+  bodyKind: 'json' | 'form'
+  body: string
+}
+
+const BODY_LIMIT_BYTES = 32 * 1024
 
 export type LoadForm = {
   tool: LoadTool
@@ -49,7 +61,7 @@ export const EMPTY_LOAD_FORM: LoadForm = {
   tool: 'k6',
   paths: { k6: EMPTY_PATHS, jmeter: EMPTY_PATHS },
   useFile: { k6: false, jmeter: false },
-  simple: { url: '', users: '10', seconds: '60', think: '1', rest: '10' },
+  simple: { url: '', users: '10', seconds: '60', think: '1', rest: '10', method: 'GET', bodyKind: 'json', body: '' },
   targetName: '',
   variables: [],
   confirmed: false,
@@ -80,7 +92,7 @@ export function isSimple(form: LoadForm): boolean {
 }
 
 // 주소만 넣는 시험의 칸마다 고칠 것. 주소가 비었으면 형식은 보지 않는다.
-function simpleProblems(simple: SimpleForm): string[] {
+function simpleProblems(simple: SimpleForm, tool: LoadTool): string[] {
   const problems: string[] = []
   const url = simple.url.trim()
   if (url === '') {
@@ -103,7 +115,32 @@ function simpleProblems(simple: SimpleForm): string[] {
   if (simple.think.trim() === '' || !(think >= 0 && think <= 60)) {
     problems.push('요청 사이 쉬는 시간은 0초부터 60초까지 입력하세요.')
   }
+  if (simple.method === 'POST') {
+    problems.push(...bodyProblems(simple, tool))
+  }
   return problems
+}
+
+// POST 본문 검사. 다시 측정으로 불러온 칸은 본문이 비어 있으므로 다시 적으라고 알린다(빈 본문으로 조용히 재지 않는다).
+// 값은 문장에 넣지 않는다.
+function bodyProblems(simple: SimpleForm, tool: LoadTool): string[] {
+  if (simple.body.trim() === '') {
+    return ['POST 본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.']
+  }
+  if (new TextEncoder().encode(simple.body).length > BODY_LIMIT_BYTES) {
+    return ['본문은 32KB까지 입력할 수 있습니다.']
+  }
+  if (simple.bodyKind === 'json') {
+    try {
+      JSON.parse(simple.body)
+    } catch {
+      return ['JSON 본문이 올바르지 않습니다.']
+    }
+  }
+  if (tool === 'jmeter' && simple.body.includes('${')) {
+    return ['JMeter 본문에는 ${ 를 넣을 수 없습니다.']
+  }
+  return []
 }
 
 // 차례로 재기의 접속자 수 칸은 여러 값이다. 측정 본문에는 첫 값을 넣는다(서버가 값마다 다시 넣는다).
@@ -113,12 +150,18 @@ function firstUsers(text: string): number {
 }
 
 function simpleBody(simple: SimpleForm): SimplePlan {
-  return {
+  const plan: SimplePlan = {
     url: simple.url.trim(),
     users: firstUsers(simple.users),
     duration_sec: Number(simple.seconds),
     think_sec: Number(simple.think),
+    method: simple.method,
   }
+  if (simple.method === 'POST') {
+    plan.body_kind = simple.bodyKind
+    plan.body = simple.body
+  }
+  return plan
 }
 
 // 측정 결과에 보일 시험 조건
@@ -186,7 +229,7 @@ export function loadProblems(form: LoadForm): string[] {
     problems.push(form.tool === 'k6' ? '도구 경로(k6.exe 파일)를 입력하세요.' : '도구 경로(JMeter 폴더)를 입력하세요.')
   }
   if (isSimple(form)) {
-    problems.push(...simpleProblems(form.simple))
+    problems.push(...simpleProblems(form.simple, form.tool))
   } else {
     if (trimPath(paths.scriptPath) === '') {
       problems.push('시나리오 파일 경로를 입력하세요.')
@@ -386,7 +429,7 @@ export function prefsOf(form: LoadForm): LoadPrefs {
     tool: form.tool,
     paths,
     useFile: form.useFile,
-    simple: { ...form.simple, url: form.simple.url.trim() },
+    simple: { ...form.simple, url: form.simple.url.trim(), body: '' }, // 본문은 저장하지 않는다
     variables: form.variables
       .filter((variable) => variable.name.trim() !== '')
       .map((variable) => ({ name: variable.name.trim(), hide: variable.hide })),

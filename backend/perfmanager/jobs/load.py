@@ -25,7 +25,7 @@ from ..load_results import (Aggregator, CsvTail, GroupEvent, JMeterEvents, K6Eve
                             UsersEvent, local_time_text)
 from ..load_tools import find_java
 from .base import Job
-from .simple_plan import split_url, write_k6_plan, write_plan
+from .simple_plan import BODY_ENV, split_url, write_k6_plan, write_plan
 
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CTRL_BREAK_EVENT = 1
@@ -175,6 +175,7 @@ class LoadSpec:
     secrets: tuple[str, ...] = ()  # 가릴 값의 모든 꼴. 어디에도 그대로 남지 않는다
     env: dict | None = field(default=None, repr=False)  # None이면 perfmanager의 환경을 그대로 물려준다
     log_path: str | None = None  # 도구가 쓰는 로그(JMeter jmeter.log). 끝난 뒤 값을 가린다
+    scratch: tuple[str, ...] = ()  # 측정이 끝나면 지울 파일(본문이 들어간 JMeter 시나리오)
 
 
 def secret_forms(value: str) -> set[str]:
@@ -203,6 +204,9 @@ def prepare(tool: str, tool_path: str, script_path: str | None, variables: dict[
     if unknown:
         raise LoadError(422, f"보이기로 한 변수 '{unknown[0]}'이(가) 변수 목록에 없습니다.")
     tool_file = validate_tool_path(tool, tool_path)
+    body = simple.get("body") if simple is not None else None
+    if body is not None and tool == "jmeter" and "${" in body:
+        raise LoadError(422, "JMeter 본문에는 ${ 를 넣을 수 없습니다.")  # JMeter가 값을 바꿔 버린다
     if simple is not None:
         script = run_dir / ("scenario.js" if tool == "k6" else "scenario.jmx")
         default_target = split_url(simple["url"])[1]
@@ -226,20 +230,25 @@ def prepare(tool: str, tool_path: str, script_path: str | None, variables: dict[
         argv = [java, *jmeter_args(str(tool_file / "bin" / "ApacheJMeter.jar"), str(script), result,
                                    str(run_dir / "jmeter.log"), variables)]
         env = dict(os.environ)
+    if simple is not None and tool == "k6" and body is not None:
+        env = {**env, BODY_ENV: body}
     if simple is not None:
         (write_k6_plan if tool == "k6" else write_plan)(script, **simple)
     secrets: set[str] = set()
     for name, value in variables.items():
         if name not in visible and value:
             secrets |= secret_forms(value)
+    if body is not None:
+        secrets |= secret_forms(body)  # 본문이 로그나 오류에 나와도 가린다
     spec = LoadSpec(tool=tool, target=target, argv=argv, workdir=str(script.parent), result_path=result,
                     console_path=console, secrets=tuple(sorted(secrets, key=len, reverse=True)), env=env,
-                    log_path=str(run_dir / "jmeter.log") if tool == "jmeter" else None)
+                    log_path=str(run_dir / "jmeter.log") if tool == "jmeter" else None,
+                    scratch=(str(script),) if tool == "jmeter" and body is not None else ())
     job_json = json.dumps({
         "type": "load", "tool": tool, "tool_path": tool_path, "script_path": script_path,
         "target_name": target, "variables": sorted(variables),  # 이름만 남긴다
         "visible_variables": sorted(visible),
-        **({"simple": simple} if simple is not None else {}),
+        **({"simple": {k: v for k, v in simple.items() if k != "body"}} if simple is not None else {}),  # 본문은 DB에 남기지 않는다
     }, ensure_ascii=False)
     return spec, job_json
 
@@ -535,6 +544,11 @@ class LoadJob(Job):
                 self._console_file.close()
             if self._spec.tool == "jmeter":
                 self._mask_log()  # 도구가 끝났으므로 로그를 가린 파일로 바꾼다
+            for path in self._spec.scratch:
+                try:
+                    os.remove(path)  # 본문이 들어 있는 시나리오 파일은 측정이 끝나면 지운다
+                except OSError:
+                    pass
             self._finished.set()
 
     def _mask_log(self) -> None:

@@ -473,6 +473,48 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
             {probe.text}
           </p>
         )}
+        <Segmented
+          label="요청 방식"
+          value={value.simple.method}
+          options={[
+            { value: 'GET', label: 'GET' },
+            { value: 'POST', label: 'POST' },
+          ]}
+          onChange={(method) => onChange(changeSimple(value, { method }))}
+        />
+        {value.simple.method === 'POST' && (
+          <>
+            <Segmented
+              label="본문 종류"
+              value={value.simple.bodyKind}
+              options={[
+                { value: 'json', label: 'JSON' },
+                { value: 'form', label: '폼' },
+              ]}
+              onChange={(bodyKind) => onChange(changeSimple(value, { bodyKind }))}
+            />
+            <div className="wide">
+              <Field
+                label="본문"
+                name="body"
+                error={null}
+                tip="본문은 저장하지 않습니다. 측정이 끝나면 시나리오 파일도 지웁니다."
+              >
+                {(control) => (
+                  <textarea
+                    {...control}
+                    rows={6}
+                    value={value.simple.body}
+                    onChange={(event) => onChange(changeSimple(value, { body: event.target.value }))}
+                    placeholder={value.simple.bodyKind === 'json' ? '{"name": "값"}' : 'a=1&b=2'}
+                    spellCheck={false}
+                  />
+                )}
+              </Field>
+              {value.simple.body.trim() === '' && <p className="browse-note" role="status">본문을 다시 적으세요. 저장하지 않은 본문은 불러올 수 없습니다.</p>}
+            </div>
+          </>
+        )}
       </div>
       <Field label="동시 접속자 수" name="users" error={errors.users ?? null} tip="한 명만 넣으면 한 번 잽니다. 쉼표로 여러 명을 넣으면(예: 10, 50, 100) 차례로 잽니다.">
         {(control) => (

@@ -86,7 +86,7 @@ describe('부하 측정', () => {
       toolPath: 'C:\\tools\\k6\\k6.exe',
       scriptPath: '',
       useFile: false,
-      simple: { url: 'http://app.test/x', users: '20', seconds: '60', think: '0.5', rest: '10' },
+      simple: { url: 'http://app.test/x', users: '20', seconds: '60', think: '0.5', rest: '10', method: 'GET', bodyKind: 'json', body: '' },
       targetName: 'app.test',
       variables: [
         { name: 'BASE', hide: false },
@@ -106,7 +106,7 @@ describe('부하 측정', () => {
     expect(plan.load?.tool).toBe('jmeter')
     expect(plan.load?.useFile).toBe(true)
     expect(plan.load?.scriptPath).toBe('D:\\plan.jmx')
-    expect(plan.load?.simple).toEqual({ url: '', users: '10', seconds: '60', think: '1', rest: '10' }) // 주소 칸은 기본값으로 둔다
+    expect(plan.load?.simple).toEqual({ url: '', users: '10', seconds: '60', think: '1', rest: '10', method: 'GET', bodyKind: 'json', body: '' }) // 주소 칸은 기본값으로 둔다
     expect(plan.timed).toBe(true)
   })
   it('값은 저장하지 않으므로 채운 양식의 변수 값과 확인란은 비어 있다', () => {

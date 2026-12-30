@@ -49,7 +49,12 @@ def _element(tree, tag: str, gui: str, name: str):
     return item, ET.SubElement(tree, "hashTree")
 
 
-def write_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: float) -> None:
+BODY_ENV = "PERFMANAGER_BODY"  # k6 본문은 환경 변수로 넘긴다. 시나리오 파일에는 쓰지 않는다
+CONTENT_TYPES = {"json": "application/json", "form": "application/x-www-form-urlencoded"}
+
+
+def write_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: float,
+               method: str = "GET", body_kind: str | None = None, body: str | None = None) -> None:
     scheme, host, port, target = split_url(url)
     root = ET.Element("jmeterTestPlan", version="1.2", properties="5.0", jmeter="5.6.3")
     top = ET.SubElement(root, "hashTree")
@@ -74,15 +79,28 @@ def write_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: f
     _prop(cookies, "bool", "CookieManager.controlledByThreadGroup", False)
 
     # 결과의 요청 이름에는 질의를 넣지 않는다
-    sampler, _ = _element(inside, "HTTPSamplerProxy", "HttpTestSampleGui", "GET " + target.split("?")[0])
+    sampler, sampler_tree = _element(inside, "HTTPSamplerProxy", "HttpTestSampleGui", method + " " + target.split("?")[0])
     arguments = ET.SubElement(sampler, "elementProp", name="HTTPsampler.Arguments", elementType="Arguments",
                               guiclass="HTTPArgumentsPanel", testclass="Arguments", enabled="true")
-    ET.SubElement(arguments, "collectionProp", name="Arguments.arguments")
+    collection = ET.SubElement(arguments, "collectionProp", name="Arguments.arguments")
+    if body is not None:
+        # 본문은 한 값으로 그대로 보낸다(인코딩하지 않는다). XML 특수 문자는 ElementTree가 이스케이프한다
+        arg = ET.SubElement(collection, "elementProp", name="", elementType="HTTPArgument")
+        ET.SubElement(arg, "boolProp", name="HTTPArgument.always_encode").text = "false"
+        ET.SubElement(arg, "stringProp", name="Argument.value").text = body
+        ET.SubElement(arg, "stringProp", name="Argument.metadata").text = "="
     _prop(sampler, "string", "HTTPSampler.domain", host)
     _prop(sampler, "string", "HTTPSampler.port", port)
     _prop(sampler, "string", "HTTPSampler.protocol", scheme)
     _prop(sampler, "string", "HTTPSampler.path", target)
-    _prop(sampler, "string", "HTTPSampler.method", "GET")
+    _prop(sampler, "string", "HTTPSampler.method", method)
+    _prop(sampler, "bool", "HTTPSampler.postBodyRaw", body is not None)
+    if body_kind is not None:
+        header, _ = _element(sampler_tree, "HeaderManager", "HeaderPanel", "헤더")
+        headers = ET.SubElement(header, "collectionProp", name="HeaderManager.headers")
+        item = ET.SubElement(headers, "elementProp", name="", elementType="Header")
+        ET.SubElement(item, "stringProp", name="Header.name").text = "Content-Type"
+        ET.SubElement(item, "stringProp", name="Header.value").text = CONTENT_TYPES[body_kind]
     _prop(sampler, "bool", "HTTPSampler.follow_redirects", True)
     _prop(sampler, "bool", "HTTPSampler.use_keepalive", True)
     _prop(sampler, "string", "HTTPSampler.connect_timeout", CONNECT_TIMEOUT_MS)
@@ -97,7 +115,8 @@ def write_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: f
     ET.ElementTree(root).write(path, encoding="UTF-8", xml_declaration=True)
 
 
-def write_k6_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: float) -> None:
+def write_k6_plan(path: Path, url: str, users: int, duration_sec: int, think_sec: float,
+                  method: str = "GET", body_kind: str | None = None, body: str | None = None) -> None:
     """JMeter(write_plan)와 같은 조건의 k6 시나리오(scenario.js)를 쓴다.
     값은 모두 json.dumps로 넣는다: 따옴표, 역슬래시, 줄바꿈이 있어도 코드가 바뀌지 않는다."""
     scheme, host, port, target = split_url(url)
@@ -105,7 +124,16 @@ def write_k6_plan(path: Path, url: str, users: int, duration_sec: int, think_sec
     # 기본 포트는 주소에 붙이지 않는다. 붙이면 Host 헤더가 example.com:443이 되어 사이트에 따라 다르게 응답한다
     authority = host if port == default_port else f"{host}:{port}"
     full = f"{scheme}://{authority}{target}"
-    name = "GET " + target.split("?")[0]
+    name = method + " " + target.split("?")[0]
+    # body는 파일에 쓰지 않는다. 실행할 때 환경 변수로 넘긴다(LoadJob이 준비한다)
+    timeout = f"'{RESPONSE_TIMEOUT_MS // 1000}s'"
+    name_tag = f"{{ name: {_json(name)} }}"
+    if method == "GET":
+        call = f"http.get({_json(full)}, {{ timeout: {timeout}, tags: {name_tag} }})"
+    else:
+        content_type = _json(CONTENT_TYPES[body_kind])
+        call = (f"http.post({_json(full)}, __ENV.{BODY_ENV}, "
+                f"{{ headers: {{ 'Content-Type': {content_type} }}, timeout: {timeout}, tags: {name_tag} }})")
     ramp = ramp_seconds(duration_sec)
     # 늘릴 시간이 없으면 처음부터 users명이어야 한다(JMeter와 같다)
     start_vus = 0 if ramp > 0 else users
@@ -129,7 +157,7 @@ def write_k6_plan(path: Path, url: str, users: int, duration_sec: int, think_sec
         # 400 이상과 연결 실패(0)는 실패다. 넘겨주기는 k6가 따라간다(최대 10번). 쿠키는 가상 사용자마다 유지한다.
         "http.setResponseCallback(http.expectedStatuses({ min: 200, max: 399 }));\n\n"
         "export default function () {\n"
-        f"  http.get({_json(full)}, {{ timeout: '{RESPONSE_TIMEOUT_MS // 1000}s', tags: {{ name: {_json(name)} }} }});\n"
+        f"  {call};\n"
         f"{pause}"
         "}\n"
     )

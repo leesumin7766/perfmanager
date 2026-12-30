@@ -98,10 +98,36 @@ def _trust(server) -> None:
                      time.monotonic() + 30, known_hosts_path()).close()
 
 
-def _typeperf_count() -> int:
-    done = subprocess.run(["tasklist", "/FI", "IMAGENAME eq typeperf.exe", "/FO", "CSV", "/NH"],
-                          capture_output=True, text=True, check=False)
-    return sum(1 for line in done.stdout.splitlines() if line.lower().startswith('"typeperf.exe"'))
+def count_typeperf_under(process_table: str, roots: list[int]) -> int:
+    """process_table은 "pid,부모pid,이름" 줄들이다. roots(이 시험이 띄운 명령)와 그 자손 가운데
+    typeperf.exe만 센다. 같은 PC의 다른 typeperf는 세지 않는다. 부모가 먼저 끝났어도 자식은 부모 번호로 찾는다."""
+    children: dict[int, list[tuple[int, str]]] = {}
+    for line in process_table.splitlines():
+        parts = line.strip().split(",", 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append((int(parts[0]), parts[2].lower()))
+    seen: set[int] = set()
+    stack = list(roots)
+    count = 0
+    while stack:
+        for pid, name in children.get(stack.pop(), []):
+            if pid in seen:
+                continue
+            seen.add(pid)
+            stack.append(pid)
+            if name == "typeperf.exe":
+                count += 1
+    return count
+
+
+def _typeperf_under(roots: list[int]) -> int:
+    if not roots:
+        return 0
+    listing = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId),$($_.ParentProcessId),$($_.Name)\" }"],
+        capture_output=True, text=True, check=False)
+    return count_typeperf_under(listing.stdout, roots)
 
 
 def _alive(pid: int) -> bool:
@@ -135,7 +161,7 @@ def test_unknown_host_key_is_reported_with_fingerprint_not_connected(temp_data_d
 
 def test_collects_six_metrics_then_stops_and_leaves_no_process(temp_data_dir, exec_server, tmp_path):
     _trust(exec_server)
-    before = _typeperf_count()
+    before = _typeperf_under(exec_server.children)
     samples = []
     collector = WindowsRemoteCollector("원격 PC", _target(exec_server), tmp_path / "w.log",
                                        samples.append, 1, duration_sec=4, known_hosts=known_hosts_path())
@@ -152,9 +178,9 @@ def test_collects_six_metrics_then_stops_and_leaves_no_process(temp_data_dir, ex
     assert (tmp_path / "w.log").stat().st_size > 0  # 원본 줄은 로그에 남는다
     # 채널을 닫은 뒤 시험 서버가 프로세스 트리를 끝낸다. 15초 안에 남지 않아야 한다.
     end = time.monotonic() + 15
-    while time.monotonic() < end and (_typeperf_count() > before or any(_alive(p) for p in exec_server.children)):
+    while time.monotonic() < end and (_typeperf_under(exec_server.children) > before or any(_alive(p) for p in exec_server.children)):
         time.sleep(0.3)
-    assert _typeperf_count() <= before  # 이 시험이 남긴 typeperf는 없다
+    assert _typeperf_under(exec_server.children) <= before  # 이 시험이 남긴 typeperf는 없다
     assert not any(_alive(pid) for pid in exec_server.children)  # 명령의 프로세스도 남지 않는다
 
 
@@ -270,3 +296,18 @@ def test_header_without_the_cpu_column_uses_the_checked_header(monkeypatch, tmp_
     collector.stop()
     assert session.follows == 1  # 다시 실행하지 않는다
     assert {s.metric: s.value for s in samples} == {"cpu_percent": 12.5, "mem_percent": 50.0}
+
+
+def test_count_only_counts_typeperf_under_this_tests_commands():
+    table = "\n".join([
+        "100,1,cmd.exe",          # 이 시험이 띄운 명령
+        "200,100,typeperf.exe",   # 그 자손: 센다
+        "300,1,typeperf.exe",     # 관계없는 typeperf: 세지 않는다
+        "400,200,conhost.exe",
+        "500,100,typeperf.exe",   # 그 자손: 센다
+        "600,999,typeperf.exe",   # 명령(999)은 이미 끝났지만 자식은 남았다: 센다
+    ])
+    assert count_typeperf_under(table, [100, 999]) == 3
+    assert count_typeperf_under(table, [100]) == 2
+    assert count_typeperf_under(table, []) == 0
+    assert count_typeperf_under("garbage line\n300,1,typeperf.exe", [1]) == 1

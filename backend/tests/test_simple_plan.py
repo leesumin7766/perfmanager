@@ -67,7 +67,8 @@ def test_run_without_a_scenario_file(env, files, monkeypatch, temp_data_dir):  #
     assert response.status_code == 201, response.text
     run_id = response.json()["id"]
     info = _wait_done(client, run_id)
-    assert info["job"]["simple"] == {"url": "http://a.test:81/x", "users": 2, "duration_sec": 5, "think_sec": 1.0}
+    assert info["job"]["simple"] == {"url": "http://a.test:81/x", "users": 2, "duration_sec": 5, "think_sec": 1.0,
+                                     "method": "GET", "body_kind": None}  # 본문은 DB에 남지 않는다
     assert info["job"]["target_name"] == "a.test"
     assert (temp_data_dir / "runs" / str(run_id) / "scenario.jmx").is_file()
 
@@ -132,7 +133,8 @@ def test_k6_run_without_a_scenario_file(env, files, monkeypatch, temp_data_dir):
     assert response.status_code == 201, response.text
     run_id = response.json()["id"]
     info = _wait_done(client, run_id)
-    assert info["job"]["simple"] == {"url": "http://a.test:81/x", "users": 2, "duration_sec": 5, "think_sec": 1.0}
+    assert info["job"]["simple"] == {"url": "http://a.test:81/x", "users": 2, "duration_sec": 5, "think_sec": 1.0,
+                                     "method": "GET", "body_kind": None}  # 본문은 DB에 남지 않는다
     assert (temp_data_dir / "runs" / str(run_id) / "scenario.js").is_file()
     assert not (temp_data_dir / "runs" / str(run_id) / "scenario.jmx").exists()
 
