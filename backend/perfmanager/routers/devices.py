@@ -1,4 +1,6 @@
+import re
 import sqlite3
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
@@ -15,6 +17,29 @@ from ..ssh import HostKeyError, SshTarget, known_hosts_path
 from .projects import get_project_or_404
 
 router = APIRouter(prefix="/api")
+
+# 개인 키의 첫 줄: -----BEGIN OPENSSH PRIVATE KEY----- 같은 모양
+_PRIVATE_KEY_LINE = re.compile(rb"^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----$")
+
+
+@router.get("/ssh-keys")
+def ssh_keys():
+    """이 PC 사용자의 .ssh 폴더(하위 폴더는 보지 않는다)에 있는 개인 키 파일의 경로만 돌려준다.
+    내용은 읽어 내보내지 않는다. 첫 줄만 보고 개인 키인지 정한다."""
+    folder = Path.home() / ".ssh"
+    paths = []
+    if folder.is_dir():
+        for child in sorted(folder.iterdir()):
+            if not child.is_file():
+                continue
+            try:
+                with child.open("rb") as handle:
+                    first = handle.readline(256).strip()
+            except OSError:
+                continue
+            if _PRIVATE_KEY_LINE.match(first):
+                paths.append(str(child))
+    return {"paths": paths}
 
 # 접속하는 장비의 연결 확인. 종류마다 확인하는 명령이 다르다.
 CHECKERS = {"linux": check_linux, "windows_remote": check_windows_remote, "mac": check_mac}

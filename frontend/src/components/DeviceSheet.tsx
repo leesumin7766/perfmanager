@@ -1,6 +1,6 @@
 // 장비 설정 옆 칸(28단계 파트 C). 맵의 장비를 누르거나 목록의 이름을 누르면 연다. 이 PC는 SelfSheet다.
 // 저장하고 연결 확인: 방금 저장한 값으로 확인한다. 비밀번호는 화면 상태에만 있고, 칸을 닫거나 성공하면 비운다.
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { api, type Device, type DevicePatch } from '../api'
 import { messageOf } from '../errors'
 import { formatBytes } from '../format'
@@ -54,6 +54,27 @@ export function DeviceSheet({
   const [keyPath, setKeyPath] = useState(device.key_path ?? '')
   const [nameEdited, setNameEdited] = useState(!fresh) // 새 장비의 이름은 고치기 전까지 주소를 따른다
   const hostRef = useRef<HTMLInputElement>(null)
+  const keyListId = useId()
+  const [keyPaths, setKeyPaths] = useState<string[]>([]) // 이 PC에서 찾은 개인 키 경로
+  useEffect(() => {
+    let cancelled = false
+    api.sshKeys().then(
+      (found) => {
+        if (cancelled) {
+          return
+        }
+        setKeyPaths(found.paths)
+        // 키가 하나뿐이고 칸이 비었으면 채운다
+        if (found.paths.length === 1) {
+          setKeyPath((current) => (current === '' ? found.paths[0] : current))
+        }
+      },
+      () => undefined,
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [])
   useEffect(() => {
     if (!fresh) {
       return
@@ -325,9 +346,18 @@ export function DeviceSheet({
               />
             </div>
             {auth === 'key' ? (
+              <>
               <Field label="SSH 키 파일 경로" name="key" error={formError?.field === 'key' ? formError.text : null}>
-                {(control) => <input {...control} value={keyPath} onChange={(event) => setKeyPath(event.target.value)} />}
+                {(control) => (
+                  <input {...control} list={keyListId} value={keyPath} onChange={(event) => setKeyPath(event.target.value)} />
+                )}
               </Field>
+              <datalist id={keyListId}>
+                {keyPaths.map((path) => (
+                  <option key={path} value={path} />
+                ))}
+              </datalist>
+              </>
             ) : (
               <Field label="로그인 비밀번호" name="password">
                 {(control) => (
