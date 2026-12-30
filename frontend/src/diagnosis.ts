@@ -1,6 +1,21 @@
 // 진단 카드의 판단. 계산은 서버(diagnosis.py)가 하고, 여기서는 글자와 순서만 정한다(vitest로 확인한다).
 import type { Diagnosis, Finding } from './api'
 
+// 그래프의 기준선(%). 서버 diagnosis.py의 HIGH_LIMIT과 cpu_high, mem_high의 기준과 같다. 바꾸면 서버도 바꾼다.
+export const CPU_LIMIT = 90
+export const MEM_LIMIT = 90
+
+// CPU와 메모리 그래프에만 기준선을 긋는다. 그 밖의 지표에는 없다.
+export function limitOf(metric: string): number | undefined {
+  if (metric === 'cpu_percent') {
+    return CPU_LIMIT
+  }
+  if (metric === 'mem_percent') {
+    return MEM_LIMIT
+  }
+  return undefined
+}
+
 // 머리 줄의 결론. 문제와 주의를 센다. 둘 다 없을 때만 ok와 unknown을 가른다.
 export function conclusionOf(diagnosis: Diagnosis): string {
   const problems = diagnosis.findings.filter((finding) => finding.level === 'bad').length

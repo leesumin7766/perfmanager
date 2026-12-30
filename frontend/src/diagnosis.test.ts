@@ -1,7 +1,17 @@
 // 진단 카드의 판단: 결론 글자, 판단 못 함의 글자, 처음 펼친 항목, `` ` `` 나누기.
 import { describe, expect, it } from 'vitest'
 import type { Diagnosis, Finding } from './api'
-import { badgeLabel, badgeTone, conclusionOf, conclusionTone, openByDefault, splitCode } from './diagnosis'
+import { badgeLabel, badgeTone, conclusionOf, conclusionTone, CPU_LIMIT, limitOf, MEM_LIMIT, openByDefault, splitCode } from './diagnosis'
+
+describe('그래프 기준선', () => {
+  it('CPU와 메모리에만 90%를 긋는다', () => {
+    expect(limitOf('cpu_percent')).toBe(CPU_LIMIT)
+    expect(limitOf('mem_percent')).toBe(MEM_LIMIT)
+    expect(CPU_LIMIT).toBe(90)
+    expect(limitOf('disk_read_bytes_per_sec')).toBeUndefined()
+    expect(limitOf('load_response_avg_ms')).toBeUndefined()
+  })
+})
 
 function finding(level: Finding['level'], title = '제목'): Finding {
   return { code: 'cpu_high', level, target: '서버', metric: 'cpu_percent', title, evidence: '근거', actions: ['조치'], start: null, end: null }

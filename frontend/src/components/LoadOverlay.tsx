@@ -6,6 +6,7 @@ import { Alert, Skeleton, Tip } from './ui'
 import { metricLabel, parseLocalTime } from '../format'
 import { useFetch, type FetchState } from '../hooks'
 import { isDevice } from '../kinds'
+import { limitOf } from '../diagnosis'
 import {
   availableDeviceMetrics,
   availableLoadMetrics,
@@ -133,6 +134,7 @@ function DeviceMetricGraph({
       syncKey={OVERLAY_SYNC_KEY}
       zoom={zoom}
       onZoomChange={onScale}
+      threshold={limitOf(metric)}
     />
   )
 }

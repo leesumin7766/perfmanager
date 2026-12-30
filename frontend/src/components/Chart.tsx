@@ -27,6 +27,31 @@ const BAND_COLOR = 'rgba(120, 120, 120, 0.16)' // 측정 공백 배경
 // plain이면 바이트 단위 없이 그냥 숫자로 보인다(개수, 밀리초).
 // onZoomChange가 있으면 확대 모드다. 가로축을 고정 범위로 두지 않아 끌어서 확대하고 두 번 눌러 되돌릴 수 있다.
 // 확대 모드의 현재 확대 범위(zoom)는 그래프를 만들 때 적용하고, 확대가 바뀔 때마다 onZoomChange로 알린다.
+// 기준선: 가는 점선과 오른쪽 끝의 글자. 색은 index.css의 경고 색 변수를 읽는다(캔버스는 변수를 직접 못 읽는다).
+function drawThreshold(u: uPlot, limit: number) {
+  const { left, top, width, height } = u.bbox
+  const y = u.valToPos(limit, 'y', true)
+  if (y < top || y > top + height) {
+    return
+  }
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--warn').trim() || 'CanvasText'
+  u.ctx.save()
+  u.ctx.strokeStyle = color
+  u.ctx.fillStyle = color
+  u.ctx.lineWidth = 1
+  u.ctx.setLineDash([4, 4])
+  u.ctx.beginPath()
+  u.ctx.moveTo(left, y)
+  u.ctx.lineTo(left + width, y)
+  u.ctx.stroke()
+  u.ctx.setLineDash([])
+  u.ctx.font = '12px system-ui, sans-serif'
+  u.ctx.textAlign = 'right'
+  u.ctx.textBaseline = 'bottom'
+  u.ctx.fillText(`${limit}%`, left + width - 4, y - 2)
+  u.ctx.restore()
+}
+
 export function LineChart({
   data,
   lines,
@@ -40,6 +65,7 @@ export function LineChart({
   zoom = null,
   onZoomChange,
   label,
+  threshold,
 }: {
   data: uPlot.AlignedData
   lines: ChartLine[]
@@ -53,6 +79,7 @@ export function LineChart({
   plain?: boolean
   zoom?: [number, number] | null
   onZoomChange?: (min: number, max: number) => void
+  threshold?: number // 기준선(%). 있으면 가는 점선과 끝의 글자로 긋는다
 }) {
   const zoomMode = onZoomChange !== undefined
   const zoomRef = useRef(zoom)
@@ -67,6 +94,7 @@ export function LineChart({
     xMode,
     syncKey ?? '',
     plain ? 'plain' : '',
+    threshold === undefined ? '' : `limit${threshold}`,
   ].join('#')
 
   useEffect(() => {
@@ -149,6 +177,7 @@ export function LineChart({
       ],
       hooks: {
         ...zoomHooks,
+        draw: threshold === undefined ? [] : [(u: uPlot) => drawThreshold(u, threshold)],
         drawClear: [
           (u: uPlot) => {
             const { left, top, width, height } = u.bbox
