@@ -42,8 +42,8 @@ METRIC_LABELS = {
     "llm_tokens_per_sec": "생성 속도",
     "llm_load_sec": "모델 불러오기",
     "load_requests_per_sec": "초당 요청 수",
-    "load_response_avg_ms": "평균 응답 시간",
-    "load_response_p95_ms": "95백분위 응답 시간",
+    "load_response_avg_ms": "초별 평균 응답 시간",  # 통계 시트의 평균은 초별 평균들의 평균이다
+    "load_response_p95_ms": "초별 95백분위 응답 시간",  # 통계 시트의 값은 초별 95백분위들의 평균이다
     "load_error_percent": "실패율",
     "load_users": "동시 사용자 수",
 }

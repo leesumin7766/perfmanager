@@ -371,11 +371,7 @@ function RunScreen({
         </Alert>
       )}
       {stop === 'idle' && <ErrorText message={stopError} />}
-      {info.interrupted === true && (
-        <Alert tone="info" title={`중간에 멈춤 · ${interruptedUntilText(info.interrupted_until_sec ?? 0)}`}>
-          <span>측정은 중단되었고, 그때까지의 값은 그대로 보입니다.</span>
-        </Alert>
-      )}
+      {info.interrupted === true && <Alert tone="info" title={`중간에 멈춤 · ${interruptedUntilText(info.interrupted_until_sec ?? 0)}`} />}
       {problems.length > 0 && info.interrupted !== true && (
         <Alert
           tone="bad"

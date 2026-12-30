@@ -142,3 +142,24 @@ describe('엑셀 저장 요청', () => {
     expect(seen).not.toContain(false) // 응답 머리는 받았으므로 true만 올 수 있다
   })
 })
+
+describe('연결 오류 다시 보내기', () => {
+  it('읽기(GET)는 연결 오류일 때 한 번 더 보낸다', async () => {
+    let calls = 0
+    vi.stubGlobal('fetch', () => {
+      calls += 1
+      return calls === 1 ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response('null', { status: 200 }))
+    })
+    await expect(api.activeRun()).resolves.toBeNull()
+    expect(calls).toBe(2)
+  })
+  it('쓰기(DELETE 등)는 연결 오류여도 다시 보내지 않는다', async () => {
+    let calls = 0
+    vi.stubGlobal('fetch', () => {
+      calls += 1
+      return Promise.reject(new TypeError('Failed to fetch'))
+    })
+    await expect(api.deleteDevice(1)).rejects.toBeInstanceOf(ApiError)
+    expect(calls).toBe(1)
+  })
+})

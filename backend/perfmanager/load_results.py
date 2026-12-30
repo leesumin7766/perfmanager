@@ -336,7 +336,11 @@ class _NameTotals:
 
 
 class Aggregator:
-    def __init__(self):
+    def __init__(self, group_seconds: bool = False):
+        # JMeter: 그 측정에서 개별 요청을 하나도 못 봤으면 묶음 줄을 초별 값에 요청처럼 넣는다.
+        # 하위 요청이 있는 측정에서는 묶음이 초별 값에 들어가지 않으므로 두 번 세지 않는다(하위 요청 줄이 묶음보다 먼저 온다).
+        self._group_seconds = group_seconds
+        self._request_seen = False
         self._seconds: dict[int, _Second] = {}
         self._activity: list[int] = []  # 결과(요청이나 vus)가 있는 초, 정렬된 목록
         self._activity_set: set[int] = set()
@@ -367,24 +371,30 @@ class Aggregator:
         totals.add(event)
         if event.failed:
             totals.codes[event.code[:CODE_MAX] or NO_CODE] += 1
-        second = event.end_ms // 1000
+        self._request_seen = True
+        self._add_second(event.end_ms, event.failed, event.duration_ms)
+
+    def _add_second(self, end_ms: int, failed: bool, duration_ms: float) -> None:
+        second = end_ms // 1000
         if self._closed(second):
             self.late += 1
             return
         bucket = self._seconds.setdefault(second, _Second())
         bucket.count += 1
-        bucket.failed += 1 if event.failed else 0
-        bucket.durations.append(event.duration_ms)
+        bucket.failed += 1 if failed else 0
+        bucket.durations.append(duration_ms)
         self._mark(second)
 
     def add_group(self, event: GroupEvent) -> None:
-        """묶음 줄. 전체 값과 초별 값에는 넣지 않는다. 묶음 이름만 따로 센다."""
+        """묶음 줄. 이름별 묶음 값에 센다. 개별 요청을 아직 못 봤고 JMeter이면 초별 값에도 하나의 요청으로 넣는다."""
         self._group_events += 1
         key = event.name
         if key not in self._groups:
             key = key if len(self._groups) < MAX_NAMES else OTHER_NAME
             self._groups.setdefault(key, _NameTotals())
         self._groups[key].add(event)
+        if self._group_seconds and not self._request_seen:
+            self._add_second(event.end_ms, event.failed, event.duration_ms)
 
     @property
     def has_groups(self) -> bool:
@@ -544,7 +554,7 @@ def read_partial_result(tool: str, path) -> dict | None:
         return None
     reader = CsvTail(path)
     events = None
-    aggregator = Aggregator()
+    aggregator = Aggregator(group_seconds=(tool == "jmeter"))
     try:
         for batch in reader.batches(final=False):
             for row in batch:

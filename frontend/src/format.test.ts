@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dashIfEmpty, formatBytes, formatDiff, formatDuration, formatElapsedTick, formatMetricValue, formatPercent, formatPercentChange, formatRate, formatSeconds, metricLabel, parseLocalTime, statusLabel, targetLabel } from './format'
+import { dashIfEmpty, formatBytes, formatDiff, formatDuration, formatElapsedTick, formatLoadField, formatMetricValue, formatPercent, formatPercentChange, formatRate, formatSeconds, metricLabel, parseLocalTime, statusLabel, targetLabel } from './format'
 
 describe('사용률', () => {
   it('소수점 한 자리와 %를 붙인다', () => {
@@ -169,5 +169,15 @@ describe('대상 이름 표시: 종류마다 따로, 모르는 종류는 Linux�
   it('모르는 종류는 Linux가 아니라 그 종류로 보인다', () => {
     expect(targetLabel({ name: '이상한 것', kind: 'mystery' })).toBe('이상한 것 (mystery)')
     expect(targetLabel({ name: '빈 종류', kind: '' })).toBe('빈 종류 (알 수 없는 종류)')
+  })
+})
+
+// 같은 값은 화면 어디서나 같은 글자(사이클 46): 부하 값은 formatLoadField 하나로 보인다.
+describe('같은 값의 글자', () => {
+  it('부하 평균과 95백분위는 둘째 자리까지, 초당 요청 수는 소수 첫째 자리까지(0이면 생략)', () => {
+    expect(formatLoadField('avg', 13.75)).toBe('13.75')
+    expect(formatLoadField('p95', 14)).toBe('14')
+    expect(formatLoadField('rps', 2.5)).toBe('2.5')
+    expect(formatLoadField('rps', 3)).toBe('3')
   })
 })

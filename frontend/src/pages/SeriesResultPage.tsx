@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { api, type SeriesResults } from '../api'
 import { Crumbs } from '../components/common'
 import { messageOf } from '../errors'
-import { interruptedUntilText } from '../format'
+import { formatLoadField, interruptedUntilText } from '../format'
 import { routeHref } from '../route'
 import { cellText, seriesTable, type SeriesRowInput } from '../seriesRun'
 
@@ -116,9 +116,9 @@ export function SeriesResultPage({ projectId, first }: { projectId: number; firs
                     )}
                   </td>
                   <td className="num">{row.count ?? '-'}</td>
-                  <td className="num">{cellText(row.rps)}</td>
-                  <td className="num">{cellText(row.avg)}</td>
-                  <td className="num">{cellText(row.p95)}</td>
+                  <td className="num">{formatLoadField('rps', row.rps)}</td>
+                  <td className="num">{formatLoadField('avg', row.avg)}</td>
+                  <td className="num">{formatLoadField('p95', row.p95)}</td>
                   <td className="num">{cellText(row.failure)}</td>
                   {table.devices.map((name) => (
                     <td key={`cpu-${name}`} className="num">

@@ -451,7 +451,7 @@ class LoadJob(Job):
         self._console_tail = ""
         self._reader: CsvTail = CsvTail(spec.result_path)
         self._events = None
-        self._aggregator = Aggregator()
+        self._aggregator = Aggregator(group_seconds=(spec.tool == "jmeter"))
         self._status: str | None = None  # completed 또는 failed
         self._error: str | None = None
         self._threshold_failed = False
@@ -672,8 +672,9 @@ class LoadJob(Job):
                 self._fail("측정값이 없습니다.")
             return
         unpaired = self._events.unpaired() if self._events is not None else 0
-        # 직접 종료면 고른 시간까지 가지 않았으므로 실제 걸린 시간으로 나눈다
-        planned = None if self._stop_requested else self._spec.planned_sec
+        # 고른 시간까지 끝까지 돈 경우에만 고른 시간으로 나눈다(code 0, k6의 기준 미달 99). 그 밖(직접 종료, 오류)은 실제 걸린 시간으로 나눈다.
+        finished_normally = code == 0 or (self._spec.tool == "k6" and code == 99)
+        planned = self._spec.planned_sec if finished_normally and not self._stop_requested else None
         self._result = self._aggregator.result(self._spec.tool, self._threshold_failed, unpaired, planned_sec=planned)
         if self._stop_requested or code == 0 or self._threshold_failed:
             self._status = "completed"  # 사용자가 끝냈거나 완료다. k6의 99는 기준 미달이지 실패가 아니다

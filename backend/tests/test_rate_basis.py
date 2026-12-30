@@ -84,12 +84,60 @@ def test_jmeter_group_only_counts_each_transaction_once():
     assert result["overall"]["failed"] == 1
 
 
-def test_group_only_jmeter_summary_has_requests_but_the_per_second_graph_is_empty():
-    # 확인 결과(알려진 한계): 묶음 줄은 초별 그래프에 들어가지 않는다. 요약은 묶음을 요청으로 세므로 둘이 다르다.
-    aggregator = Aggregator()
+def _per_second_total(aggregator):
+    values = aggregator.flush(10_000.0, final=True)
+    return sum(row[2] for row in values if row[1] == "load_requests_per_sec")
+
+
+def test_group_only_jmeter_per_second_sum_equals_the_summary():
+    aggregator = Aggregator(group_seconds=True)
     aggregator.add_group(GroupEvent("묶음", 1000, 50.0, False))
     aggregator.add_group(GroupEvent("묶음", 2000, 70.0, False))
     result = aggregator.result("jmeter", False, 0)
     assert result["overall"]["count"] == 2
-    values = aggregator.flush(10_000.0, final=True)
-    assert [row for row in values if row[1] == "load_requests_per_sec" and row[2] > 0] == []
+    assert _per_second_total(aggregator) == 2  # 묶음 2개는 초별 값에도 요청 2개로 들어간다
+
+
+def test_jmeter_with_sub_requests_per_second_sum_equals_the_summary_no_double_count():
+    aggregator = Aggregator(group_seconds=True)
+    for end, duration in ((1000, 100.0), (1100, 120.0), (1500, 140.0)):  # 하위 요청이 묶음 줄보다 먼저 온다
+        aggregator.add_request(RequestEvent("하위", end, duration, False))
+    aggregator.add_group(GroupEvent("묶음", 1500, 500.0, False))
+    result = aggregator.result("jmeter", False, 0)
+    assert result["overall"]["count"] == 3
+    assert _per_second_total(aggregator) == 3  # 묶음은 초별 값에 들어가지 않는다
+
+
+def test_k6_group_only_per_second_is_zero():
+    aggregator = Aggregator(group_seconds=False)
+    aggregator.add_group(GroupEvent("묶음", 1000, 50.0, False))
+    assert _per_second_total(aggregator) == 0
+
+
+def test_planned_time_is_used_only_for_a_normal_end(tmp_path):
+    """오류로 2초째에 끝난 주소 방식(고른 시간 30초)은 실제 걸린 시간으로 나눈다. 끝까지 돌았을 때만 30초로 나눈다."""
+    from types import SimpleNamespace
+    from perfmanager.jobs.load import LoadJob
+
+    def decided(code):
+        job = LoadJob.__new__(LoadJob)
+        job._spec = SimpleNamespace(tool="k6", planned_sec=30.0, secrets=set())
+        job._aggregator = Aggregator()
+        for index in range(1, 7):  # 6건, 끝 400ms~2400ms, 걸린 시간 100ms → 첫 시작 300ms ~ 마지막 끝 2400ms
+            job._aggregator.add_request(RequestEvent("page", index * 400, 100.0, False))
+        job._events = SimpleNamespace(unpaired=lambda: 0, saw_http=True)
+        job._error = None
+        job._stop_requested = False
+        job._threshold_failed = False
+        job._console_tail = ""
+        job._status = None
+        job._result = None
+        job._decide(code)
+        return job._result["overall"]
+
+    failed_early = decided(1)
+    assert failed_early["rate_seconds"] == 2.1  # 손 계산: 2400 − 300 = 2100ms
+    assert math.isclose(failed_early["rps"], 6 / 2.1, rel_tol=1e-9)
+    finished = decided(0)
+    assert finished["rate_seconds"] == 30.0  # 끝까지 돌았으므로 고른 30초
+    assert math.isclose(finished["rps"], 6 / 30, rel_tol=1e-9)

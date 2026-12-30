@@ -5,6 +5,24 @@
     <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>perfmanager</title>
+    <script>
+      // 화면 파일(스크립트, 스타일)을 받지 못하면 이 탭에서 한 번만 다시 불러온다. 그래도 안 되면 반복하지 않고 안내만 한다.
+      (function () {
+        var KEY = 'perfmanager.reloaded';
+        window.addEventListener('error', function (event) {
+          var tag = event.target && event.target.tagName;
+          if (tag !== 'SCRIPT' && tag !== 'LINK') return;
+          var reloaded = null;
+          try { reloaded = sessionStorage.getItem(KEY); } catch (e) { reloaded = '1'; }
+          if (reloaded === null) {
+            try { sessionStorage.setItem(KEY, '1'); } catch (e) { /* 저장 불가: 아래 안내로 간다 */ }
+            location.reload();
+            return;
+          }
+          document.getElementById('root').textContent = '화면 파일을 불러오지 못했습니다. perfmanager를 다시 켜 주세요.';
+        }, true);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

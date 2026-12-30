@@ -145,24 +145,32 @@ function reportConnection(online: boolean): void {
 
 // 요청을 보내고 응답 머리를 받는다. 연결이 안 되면 연결 실패로 알린다.
 // 화면을 떠나 취소한 요청(AbortError)은 연결 문제가 아니므로 그대로 던진다.
+const RETRY_DELAY_MS = 300
+
+// 연결 오류(요청이 서버에 닿지 않음)일 때만 다시 보낸다. 읽기(GET)는 한 번 더, 쓰기는 다시 보내지 않는다(두 번 저장되는 것을 막는다).
 async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
-  let response: Response
-  try {
-    response = await fetch(path, {
-      method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    })
-  } catch (caught) {
-    if (signal?.aborted) {
-      throw caught
+  const attempts = method === 'GET' ? 2 : 1
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
     }
-    reportConnection(false)
-    throw new ApiError(0, CONNECTION_LOST, null)
+    try {
+      const response = await fetch(path, {
+        method,
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      })
+      reportConnection(true)
+      return response
+    } catch (caught) {
+      if (signal?.aborted) {
+        throw caught
+      }
+    }
   }
-  reportConnection(true)
-  return response
+  reportConnection(false)
+  throw new ApiError(0, CONNECTION_LOST, null)
 }
 
 // 실패 응답 본문에서 detail을 꺼내 한국어 문장으로 만든다. 본문이 JSON이 아니면 일반 안내다.
