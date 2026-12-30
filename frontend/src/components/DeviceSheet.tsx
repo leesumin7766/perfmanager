@@ -7,6 +7,7 @@ import { formatBytes } from '../format'
 import { usesPassword, type CheckState } from '../map'
 import { afterSaveStep, connectionProblem, showSshHelp, sshHelpOf } from '../deviceRules'
 import { splitAddress } from '../addressPaste'
+import { fieldOfConnectionError } from '../connectionField'
 import { toast } from './toastStore'
 import { Alert, Badge, Field, Icon, Segmented, Sheet } from './ui'
 import { useDeviceCheck } from './useDeviceCheck'
@@ -174,6 +175,7 @@ export function DeviceSheet({
     check.busy || check.result !== null || check.changed || check.fingerprint !== null || outcome?.unknown
       ? null
       : check.error ?? (outcome !== null && !outcome.ok && !outcome.fingerprintNeeded ? outcome.reason ?? '연결하지 못했습니다.' : null)
+  const failureField = failure !== null ? fieldOfConnectionError(failure, auth === 'key') : null // 칸 아래에 잇는 연결 실패
   const passwordEmpty = check.password === ''
 
   const nameField = (
@@ -246,7 +248,7 @@ export function DeviceSheet({
               {passwordNeeded && passwordEmpty && <span>비밀번호 칸에 비밀번호를 입력한 뒤 수락하세요.</span>}
             </Alert>
           )}
-          {failure !== null && (
+          {failure !== null && failureField === null && (
             <Alert tone="bad" title={failure}>
               {showSshHelp(failure) && (
                 <>
@@ -285,7 +287,7 @@ export function DeviceSheet({
                   onChange={setOsKind}
                 />
               </div>
-              <Field label="주소" name="host" error={pasteError}>
+              <Field label="주소" name="host" error={pasteError ?? (failureField === 'host' ? failure : null)}>
                 {(control) => (
                   <input
                     {...control}
@@ -347,7 +349,7 @@ export function DeviceSheet({
             </div>
             {auth === 'key' ? (
               <>
-              <Field label="SSH 키 파일 경로" name="key" error={formError?.field === 'key' ? formError.text : null}>
+              <Field label="SSH 키 파일 경로" name="key" error={formError?.field === 'key' ? formError.text : failureField === 'key' ? failure : null}>
                 {(control) => (
                   <input {...control} list={keyListId} value={keyPath} onChange={(event) => setKeyPath(event.target.value)} />
                 )}
@@ -359,7 +361,7 @@ export function DeviceSheet({
               </datalist>
               </>
             ) : (
-              <Field label="로그인 비밀번호" name="password">
+              <Field label="로그인 비밀번호" name="password" error={failureField === 'password' ? failure : null}>
                 {(control) => (
                   <input
                     {...control}
