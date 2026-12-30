@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from .. import export
 from ..db import Conn, connect
 from ..run_active import FinishPending, RunError, RunStarting
+from ..diagnosis import build_diagnosis
 from ..rules import DEVICE_KINDS, placeholders
 from ..runs import RunManager, get_run_info
 from ..schemas import Id, RunCreate, RunStop
@@ -122,6 +123,20 @@ def get_samples(run_id: Id, conn: Conn, target: str = Query(...), metric: str = 
     rows = conn.execute(sql, args).fetchall()
     return {"target": target, "metric": metric,
             "samples": [{"time": row["time"], "value": row["value"]} for row in rows]}
+
+
+@router.get("/runs/{run_id}/diagnosis")
+def get_diagnosis(run_id: Id, conn: Conn):
+    """CPU와 메모리 진단. 장비만 보고(시작하지 못한 장비와 자체 사용량은 뺀다), 계산은 diagnosis.py가 한다."""
+    run = _run_or_404(conn, run_id)
+    marks = placeholders(DEVICE_KINDS)
+    targets = [dict(row) for row in conn.execute(
+        f"SELECT name, kind, start_result FROM run_targets WHERE run_id = ? AND kind IN ({marks})"
+        " AND start_result IS NULL ORDER BY rowid", (run_id, *DEVICE_KINDS))]
+    samples = [(row["target"], row["metric"], row["time"], row["value"]) for row in conn.execute(
+        "SELECT target, metric, time, value FROM samples WHERE run_id = ? AND metric IN (?, ?)",
+        (run_id, "cpu_percent", "mem_percent"))]
+    return build_diagnosis(dict(run), targets, samples)
 
 
 @router.get("/runs/{run_id}/stats")
