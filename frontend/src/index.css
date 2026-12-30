@@ -155,7 +155,7 @@ textarea { padding: var(--space-2) 10px; width: 100%; resize: vertical; }
 input::placeholder, textarea::placeholder { color: #767680; }
 input[type='checkbox'], input[type='radio'] { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
 input:disabled, select:disabled, textarea:disabled { color: var(--muted); background: var(--subtle); }
-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+fieldset { position: relative; min-width: 0; margin: 0; padding: 0; border: 0; } /* 숨긴 범례(sr-only)가 칸 밖으로 나가 가로 스크롤을 만들지 않게 */
 legend { padding: 0; }
 
 /* 칸 하나: 이름표, 입력, 오류. 설명 문장은 두지 않고 꼭 필요하면 (?)에 넣는다. */
