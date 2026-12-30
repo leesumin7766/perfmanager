@@ -105,6 +105,7 @@ export function MapView({
   onStatusChange,
   pcChosen = true,
   checkSignal = 0,
+  openDevice = null,
 }: {
   projectId: number
   devices: Device[]
@@ -120,6 +121,7 @@ export function MapView({
   onStatusChange?: (statuses: Partial<Record<number, MapStatus>>, reasons: Partial<Record<number, string>>) => void // 장비마다 연결 상태와 연결 안 된 이유
   pcChosen?: boolean // 아직 등록하지 않은 이 PC를 새 측정 칸에서 고른 채인가(맵의 표시와 같게 한다)
   checkSignal?: number // 측정 시작 칸을 열 때마다 바뀐다. 잠깐 자동 확인을 돌린다(탭이 안 보여도)
+  openDevice?: { id: number; n: number } | null // 새 측정 칸의 설정 단추가 연 장비(신호 번호가 바뀌면 연다)
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -215,6 +217,13 @@ export function MapView({
 
   // 측정 시작 칸을 열면 잠깐(BURST_MS) 자동 확인을 돌린다. 키 장비의 확인은 맵과 같은 규칙이다.
   const [burstUntil, setBurstUntil] = useState(0)
+  useEffect(() => {
+    if (openDevice === null) {
+      return
+    }
+    const timer = window.setTimeout(() => setSelected(openDevice.id), 0)
+    return () => window.clearTimeout(timer)
+  }, [openDevice])
   useEffect(() => {
     if (checkSignal === 0) {
       return

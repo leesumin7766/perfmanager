@@ -36,6 +36,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
   const [openedAt, setOpenedAt] = useState(0)
   // 측정 시작 칸을 여는 곳(맵, 측정 목록, 장비 목록)은 이 함수를 쓴다. 누른 시각을 함께 정한다.
   const [reasons, setReasons] = useState<Partial<Record<number, string>>>({}) // 연결 안 된 장비의 이유(측정 시작 칸의 줄에 보인다)
+  const [openDevice, setOpenDevice] = useState<{ id: number; n: number } | null>(null) // 새 측정 칸의 설정 단추가 연 장비
   const [checkSignal, setCheckSignal] = useState(0) // 측정 시작 칸을 열 때마다 바뀌어, 맵이 키 장비를 잠깐 확인하게 한다
   const openStart = () => {
     setOpenedAt(Date.now())
@@ -273,6 +274,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
           onViewChange={(next) => goTab(next === 'list' ? 'devices' : 'map')}
           resetSignal={resetSignal}
           onOpenStart={openStart}
+          openDevice={openDevice}
           onStatusChange={(next, reasons) => {
             setStatuses(next)
             setReasons(reasons)
@@ -302,6 +304,10 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
         onDevicesChanged={reload}
         statuses={statuses}
         reasons={reasons}
+        onOpenDevice={(deviceId) => {
+          setOpenDevice((current) => ({ id: deviceId, n: (current?.n ?? 0) + 1 }))
+          goTab('devices') // 장비 설정 칸은 장비 탭 안에 있으므로 그 탭으로 옮긴다(새 측정 칸은 그대로 둔다)
+        }}
         open={startOpen}
         openedAt={openedAt}
         onClose={() => {

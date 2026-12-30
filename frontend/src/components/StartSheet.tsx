@@ -111,6 +111,7 @@ export function StartSheet({
   onDevicesChanged,
   statuses,
   reasons = {},
+  onOpenDevice,
   open,
   openedAt,
   onClose,
@@ -129,6 +130,7 @@ export function StartSheet({
   onDevicesChanged: () => void // 여기서 이 PC를 넣은 뒤 장비를 다시 읽게 한다
   statuses: Partial<Record<number, MapStatus>> // 맵이 알려 준 연결 상태(점과 글자)
   reasons?: Partial<Record<number, string>> // 연결 안 된 장비의 이유 한 줄
+  onOpenDevice?: (id: number) => void // 설정 단추: 장비 설정 칸을 이 칸 위에 연다(닫으면 여기로 돌아온다)
   open: boolean
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
   onClose: () => void
@@ -625,6 +627,11 @@ export function StartSheet({
                             onChange={(event) => setPasswords((list) => ({ ...list, [device.id]: event.target.value }))}
                             onBlur={() => checkRow(device)}
                           />
+                        )}
+                        {onOpenDevice !== undefined && (status === 'needs_setup' || status === 'not_connected') && (
+                          <button type="button" aria-label={`${device.name} 설정`} onClick={() => onOpenDevice(device.id)}>
+                            설정
+                          </button>
                         )}
                         {status === 'not_connected' && reasons[device.id] !== undefined && (
                           <span role="status">{reasons[device.id]}</span>
