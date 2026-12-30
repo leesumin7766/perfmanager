@@ -483,7 +483,7 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
     }
 
     stats_sheet.write_string(0, 0, "장비", formats["header"])
-    for column, title in enumerate(["지표", "단위", "평균", "최대", "95백분위", "값 개수"], start=1):
+    for column, title in enumerate(["지표", "단위", "평균", "최대", "95백분위", "값 개수", "마지막 값"], start=1):
         stats_sheet.write_string(0, column, title, formats["header"])
     stats_sheet.set_column(0, 0, 28)
     stats_sheet.set_column(1, 1, 22)
@@ -529,8 +529,10 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
                 stats_sheet.write_number(stats_row, 4, summary["max"], formats[metric_format(metric)])
                 stats_sheet.write_number(stats_row, 5, summary["p95"], formats[metric_format(metric)])
                 stats_sheet.write_number(stats_row, 6, summary["count"], formats["count"])
+            if result.get("last_at"):
+                stats_sheet.write_datetime(stats_row, 7, parse_time(result["last_at"]), formats["time"])  # 장비의 마지막 값 시각
             if kind == "load" and metric == "load_response_p95_ms":
-                stats_sheet.write_string(stats_row, 7, LOAD_P95_NOTE)
+                stats_sheet.write_string(stats_row, 8, LOAD_P95_NOTE)
             stats_row += 1
 
         for gap in result["gaps"]:

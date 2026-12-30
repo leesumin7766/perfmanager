@@ -236,7 +236,7 @@ def test_excel_has_the_load_result_sheet_and_the_p95_note(manager, files):
     assert results.cell(row=2, column=3).value == 6
     assert results.cell(row=2, column=4).value == 2  # 실패 수
     stats = book["통계"]
-    notes = [stats.cell(row=r, column=8).value for r in range(1, stats.max_row + 1)]
+    notes = [stats.cell(row=r, column=9).value for r in range(1, stats.max_row + 1)]  # 마지막 값 열 다음
     assert any(note and "'부하 결과' 시트" in note for note in notes)
 
 

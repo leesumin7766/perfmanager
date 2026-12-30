@@ -61,6 +61,7 @@ import { iconNameOf } from './kindIcons'
 import { LlmAdvancedFields, LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
 import { needsPassword } from './useDeviceCheck'
+import { waitUntilFree } from '../runWait'
 
 // 부하 도구 선택지의 이름 옆 준비 상태. 칸과 같은 판정(toolReady)을 쓴다. 목록을 아직 못 받았으면 이름만 쓴다.
 function toolChoiceLabel(
@@ -325,6 +326,9 @@ export function StartSheet({
   // 비밀번호 장비의 줄 확인 결과. 칸을 벗어날 때 한 번 확인하고, 닫으면 지운다(비밀번호는 저장하지 않는다).
   const [rowChecks, setRowChecks] = useState<Record<number, { state: 'checking' | 'ok' | 'failed'; reason?: string; fingerprint?: string }>>({})
   const [busy, setBusy] = useState(false)
+  const startingRef = useRef(false) // 시작 중이면 다시 시작하지 않는다(두 번 시작 금지)
+  const cancelWaitRef = useRef(false) // 앞 측정을 기다리는 중에 취소했다
+  const [waitingFinish, setWaitingFinish] = useState(false) // 앞 측정을 마무리하는 중이라 기다리고 있다
   const [topError, setTopError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -527,7 +531,8 @@ export function StartSheet({
   }
 
   // 측정 시작. allowMissing이면 연결 못 한 장비가 있어도 작업을 시작하라는 뜻이다(사용자가 누른 경우만).
-  async function startRun(allowMissing: boolean) {
+  // 시작 한 번. 앞 측정이 아직 끝나지 않았으면 'busy'를 돌려준다(기다림은 startRun이 한다).
+  async function startOnce(allowMissing: boolean): Promise<{ busy: string } | void> {
     setTopError(null)
     setFieldErrors({})
     setActiveId(null)
@@ -604,17 +609,51 @@ export function StartSheet({
       const missing = notStartedOf(caught)
       if (missing !== null) {
         setNotStarted({ ...missing, ...snapshot })
+      } else if (caught instanceof ApiError && caught.status === 409 && caught.message.includes('진행 중')) {
+        return { busy: caught.message } // 앞 측정을 마무리하는 중일 수 있다: 기다렸다가 다시 시작한다
       } else if (caught instanceof ApiError && caught.status === 409) {
         setTopError(caught.message)
-        if (caught.message.includes('진행 중')) {
-          const active = await api.activeRun().catch(() => null)
-          setActiveId(active ? active.id : null)
-        }
       } else {
         setTopError(messageOf(caught)) // 끊겼을 때의 위쪽 안내는 이 칸에 가려지므로 여기에도 보인다
       }
     } finally {
       setBusy(false)
+    }
+  }
+
+  // 시작을 누르면 한 번만 시작한다. 앞 측정이 끝나지 않았으면 최대 10초 기다렸다가 이어서 시작한다(취소 가능).
+  async function startRun(allowMissing: boolean) {
+    if (startingRef.current) {
+      return
+    }
+    startingRef.current = true
+    try {
+      const outcome = await startOnce(allowMissing)
+      if (outcome === undefined) {
+        return
+      }
+      cancelWaitRef.current = false
+      setWaitingFinish(true)
+      const result = await waitUntilFree(() => api.activeRun().then((active) => active !== null), {
+        limitMs: 10_000,
+        intervalMs: 500,
+        cancelled: () => cancelWaitRef.current,
+        sleep: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      })
+      setWaitingFinish(false)
+      if (result === 'free') {
+        const again = await startOnce(allowMissing)
+        if (again !== undefined) {
+          setTopError(again.busy)
+        }
+      } else if (result === 'timeout') {
+        setTopError(outcome.busy)
+        const active = await api.activeRun().catch(() => null)
+        setActiveId(active ? active.id : null)
+      }
+    } finally {
+      startingRef.current = false
     }
   }
 
@@ -947,6 +986,17 @@ export function StartSheet({
 
             {droppedNotice.length > 0 && (
               <Alert tone="warn" title={`지워졌거나 접속 정보가 없어 뺐습니다: ${droppedNotice.join(', ')}`} />
+            )}
+            {waitingFinish && (
+              <Alert
+                tone="info"
+                title="앞 측정을 마무리하는 중입니다."
+                actions={
+                  <button type="button" onClick={() => (cancelWaitRef.current = true)}>
+                    기다리지 않기
+                  </button>
+                }
+              />
             )}
             {topError !== null && (
               <div ref={showAlert}>

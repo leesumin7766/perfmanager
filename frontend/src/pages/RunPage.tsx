@@ -23,7 +23,7 @@ import { Alert, Badge, ConfirmDialog, Empty, Skeleton, Tabs, Tip } from '../comp
 import { useAnswers } from '../components/useAnswers'
 import { useNow } from '../components/useNow'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
-import { dashIfEmpty, formatDuration, formatMetricValue, metricLabel, parseLocalTime, statusLabel, targetLabel } from '../format'
+import { dashIfEmpty, formatDuration, formatMetricValue, interruptedUntilText, metricLabel, parseLocalTime, statusLabel, targetLabel } from '../format'
 import { useFetch } from '../hooks'
 import { isDevice, isStreaming } from '../kinds'
 import { isNotStarted, measuredTargets, missingCell, targetStateLabel } from '../runTargets'
@@ -245,6 +245,7 @@ function RunScreen({
           deviceTargets.map((target) => ({
             name: target.name,
             metrics: stats.data?.targets.find((item) => item.name === target.name)?.metrics ?? {},
+            short_until_sec: stats.data?.targets.find((item) => item.name === target.name)?.short_until_sec ?? null,
           })),
         ),
         ...loadSummaryItems(info.job_result ?? null),
@@ -370,7 +371,12 @@ function RunScreen({
         </Alert>
       )}
       {stop === 'idle' && <ErrorText message={stopError} />}
-      {problems.length > 0 && (
+      {info.interrupted === true && (
+        <Alert tone="info" title={`중간에 멈춤 · ${interruptedUntilText(info.interrupted_until_sec ?? 0)}`}>
+          <span>측정은 중단되었고, 그때까지의 값은 그대로 보입니다.</span>
+        </Alert>
+      )}
+      {problems.length > 0 && info.interrupted !== true && (
         <Alert
           tone="bad"
           title={`실패한 대상 ${problems.length}개`}

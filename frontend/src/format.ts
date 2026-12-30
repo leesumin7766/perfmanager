@@ -255,6 +255,17 @@ export function formatElapsedTick(totalSeconds: number): string {
   return parts.join(' ')
 }
 
+// 멈춘 측정이 어디까지 잰 것인지(사이클 42): "6초까지", 1분이 넘으면 "3분 20초까지".
+export function interruptedUntilText(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds))
+  if (whole < 60) {
+    return `${whole}초까지`
+  }
+  const minutes = Math.floor(whole / 60)
+  const rest = whole % 60
+  return rest === 0 ? `${minutes}분까지` : `${minutes}분 ${rest}초까지`
+}
+
 // 끊긴 장비의 값이 어디까지 있는지(사이클 40): 평균 옆에 "2분까지"처럼 짧게 보인다.
 export function shortUntilText(seconds: number): string {
   if (Math.round(seconds) < 60) {

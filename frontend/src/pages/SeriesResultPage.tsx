@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { api, type SeriesResults } from '../api'
 import { Crumbs } from '../components/common'
 import { messageOf } from '../errors'
+import { interruptedUntilText } from '../format'
 import { routeHref } from '../route'
 import { cellText, seriesTable, type SeriesRowInput } from '../seriesRun'
 
@@ -108,7 +109,12 @@ export function SeriesResultPage({ projectId, first }: { projectId: number; firs
             <tbody>
               {table.rows.map((row, index) => (
                 <tr key={data.rows[index].run_id}>
-                  <td>{row.users}명</td>
+                  <td>
+                    {row.users}명
+                    {data.rows[index].interrupted === true && (
+                      <span className="cell-sub">중간에 멈춤 · {interruptedUntilText(data.rows[index].interrupted_until_sec ?? 0)}</span>
+                    )}
+                  </td>
                   <td className="num">{row.count ?? '-'}</td>
                   <td className="num">{cellText(row.rps)}</td>
                   <td className="num">{cellText(row.avg)}</td>

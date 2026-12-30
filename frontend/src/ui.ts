@@ -1,7 +1,7 @@
 // 화면 다듬기(13단계)에서 쓰는 판단. 계산은 여기나 format.ts, series.ts에 두고 화면 코드에서는 하지 않는다.
 import { failureIsBad } from './resultRules'
 import type { LoadResult, MetricSummary, RunStats } from './api'
-import { formatCount, formatLoadField, formatMetricValue, formatPercent, formatSeconds } from './format'
+import { formatCount, formatLoadField, formatMetricValue, formatPercent, formatSeconds, shortUntilText } from './format'
 
 // ---- 탭: 키보드 좌우 화살표, Home, End ----
 
@@ -30,16 +30,20 @@ export function nextTabIndex(count: number, current: number, key: string): numbe
 export type SummaryItem = { label: string; value: string; sub?: string; bad?: boolean }
 
 // 장비마다 CPU와 메모리의 평균과 최대. 값이 없는 지표는 빼고, 장비 순서는 주어진 순서다.
-export function deviceSummaryItems(devices: { name: string; metrics: Record<string, MetricSummary> }[]): SummaryItem[] {
+// 값이 측정 시간보다 일찍 끊긴 장비는 최대 옆에 "6초까지"를 붙인다(평균이 전체 시간의 평균처럼 보이지 않게).
+export function deviceSummaryItems(
+  devices: { name: string; metrics: Record<string, MetricSummary>; short_until_sec?: number | null }[],
+): SummaryItem[] {
   const items: SummaryItem[] = []
   for (const device of devices) {
+    const until = device.short_until_sec != null ? ` · ${shortUntilText(device.short_until_sec)}` : ''
     const cpu = device.metrics['cpu_percent']
     if (cpu !== undefined) {
-      items.push({ label: `${device.name} CPU 평균`, value: formatPercent(cpu.avg), sub: `최대 ${formatPercent(cpu.max)}` })
+      items.push({ label: `${device.name} CPU 평균`, value: formatPercent(cpu.avg), sub: `최대 ${formatPercent(cpu.max)}${until}` })
     }
     const memory = device.metrics['mem_percent']
     if (memory !== undefined) {
-      items.push({ label: `${device.name} 메모리 평균`, value: formatPercent(memory.avg), sub: `최대 ${formatPercent(memory.max)}` })
+      items.push({ label: `${device.name} 메모리 평균`, value: formatPercent(memory.avg), sub: `최대 ${formatPercent(memory.max)}${until}` })
     }
   }
   return items

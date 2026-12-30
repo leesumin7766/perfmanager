@@ -165,7 +165,7 @@ def test_stats_sheet_matches_api_and_hand_values(client):
     project, run_id = _basic(client)
     book = _book(_export(client, run_id))
     rows = _rows(book["통계"])
-    assert rows[0] == ["장비", "지표", "단위", "평균", "최대", "95백분위", "값 개수"]
+    assert rows[0] == ["장비", "지표", "단위", "평균", "최대", "95백분위", "값 개수", "마지막 값"]
 
     cpu = [row for row in rows if row[0] == "PC (Windows)" and row[1] == "CPU 사용률"][0]
     assert cpu[2] == "%"

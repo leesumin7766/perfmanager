@@ -114,3 +114,21 @@ def test_two_simultaneous_requests_read_once(temp_data_dir, monkeypatch):
     for worker in workers:
         worker.join()
     assert len(calls) == 1  # 동시에 와도 한 번만 읽는다
+
+
+def test_interruption_reports_the_last_value_time_only_for_interrupted_runs(temp_data_dir):
+    from perfmanager.runs import interruption
+    init_db()
+    with connect() as conn:
+        conn.execute("INSERT INTO projects (id, name, created_at) VALUES (1, 'p', ?)", (now_text(),))
+        conn.execute("INSERT INTO runs (id, project_id, name, interval_sec, status, started_at, job)"
+                     " VALUES (21, 1, 'r', 1, 'failed', '2026-01-01 10:00:00', '{}')")
+        conn.execute("INSERT INTO run_targets (run_id, name, device_id, kind, status, error, log_file, missing_metrics)"
+                     " VALUES (21, 'PC', NULL, 'windows', 'failed', ?, '', '[]')", (INTERRUPTED_TEXT,))
+        conn.execute("INSERT INTO samples (run_id, target, time, metric, value) VALUES (21, 'PC', '2026-01-01 10:03:20', 'cpu_percent', 1)")
+        run = conn.execute("SELECT * FROM runs WHERE id = 21").fetchone()
+        assert interruption(conn, run) == {"interrupted": True, "until_sec": 200}
+        conn.execute("INSERT INTO runs (id, project_id, name, interval_sec, status, started_at, job)"
+                     " VALUES (22, 1, 'ok', 1, 'completed', '2026-01-01 10:00:00', '{}')")
+        done = conn.execute("SELECT * FROM runs WHERE id = 22").fetchone()
+        assert interruption(conn, done) == {"interrupted": False, "until_sec": None}

@@ -173,7 +173,7 @@ def test_load_run_goes_from_start_to_samples_stats_and_excel(env, files):
     assert results.cell(row=2, column=1).value == "전체"
     assert results.cell(row=2, column=3).value == 6
     stats_sheet = book["통계"]
-    notes = [stats_sheet.cell(row=r, column=8).value for r in range(1, stats_sheet.max_row + 1)]
+    notes = [stats_sheet.cell(row=r, column=9).value for r in range(1, stats_sheet.max_row + 1)]  # 마지막 값 열 다음
     assert any(note and "'부하 결과' 시트" in note for note in notes)
 
 

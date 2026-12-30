@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import datetime
 import shutil
 import threading
 import time
@@ -259,6 +260,22 @@ class RunManager:
         return selected, passwords
 
 
+def interruption(conn, run) -> dict:
+    """멈춘 측정이면 {"interrupted": True, "until_sec": 마지막 값까지의 초}. 아니면 interrupted가 False다.
+    마지막 값은 장비 값과 부하 값을 모두 본다(저장된 값만). 값이 없으면 until_sec는 None이다."""
+    if run["status"] != "failed":
+        return {"interrupted": False, "until_sec": None}
+    errors = [row[0] for row in conn.execute("SELECT error FROM run_targets WHERE run_id = ?", (run["id"],))]
+    if not any(error and INTERRUPTED_TEXT in error for error in errors):
+        return {"interrupted": False, "until_sec": None}
+    last = conn.execute("SELECT MAX(time) FROM samples WHERE run_id = ?", (run["id"],)).fetchone()[0]
+    until = None
+    if last and run["started_at"]:
+        fmt = "%Y-%m-%d %H:%M:%S"
+        until = max(0, round((datetime.strptime(last, fmt) - datetime.strptime(run["started_at"], fmt)).total_seconds()))
+    return {"interrupted": True, "until_sec": until}
+
+
 def _interrupted(targets: list[dict]) -> bool:
     return any(t["error"] and INTERRUPTED_TEXT in t["error"] for t in targets)
 
@@ -286,6 +303,11 @@ def _recover_partial(run_id: int, info: dict) -> dict | None:
         return result
 
 
+def _interruption_fields(conn, info: dict) -> dict:
+    state = interruption(conn, info)
+    return {"interrupted": state["interrupted"], "interrupted_until_sec": state["until_sec"]}
+
+
 def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
     """측정 정보. 진행 중이면 장비 상태와 종료 상태는 메모리 기준이다."""
     with closing(connect()) as conn:
@@ -303,6 +325,8 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
     info["job_result"] = json.loads(info["job_result"]) if info.get("job_result") else None  # 부하 전체 결과
     if info["job_result"] is None and info.get("status") == "failed" and _interrupted(targets):
         info["job_result"] = _recover_partial(run_id, info)  # 멈춘 측정: 결과 파일을 한 번만 읽어 저장한다
+    with closing(connect()) as conn:
+        info.update(_interruption_fields(conn, info))
     info["stopping"] = False
     info["last_error"] = None
     active = manager.get(run_id) if manager else None

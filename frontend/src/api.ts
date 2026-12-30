@@ -301,6 +301,8 @@ export type LoadResult = {
 
 export type RunInfo = RunSummary & {
   stopping: boolean
+  interrupted?: boolean // 멈춘 측정(비정상 종료로 중단됨)
+  interrupted_until_sec?: number | null // 마지막 값까지의 초(멈춘 측정만)
   last_error: string | null
   targets: RunTarget[]
   job: JobInfo | null
@@ -365,6 +367,8 @@ export type SeriesResults = {
     users: number | null
     overall: LoadSummary | null
     devices: { name: string; cpu: number | null; mem: number | null }[]
+    interrupted?: boolean
+    interrupted_until_sec?: number | null
   }[]
 }
 

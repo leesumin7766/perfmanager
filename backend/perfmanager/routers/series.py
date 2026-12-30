@@ -6,6 +6,7 @@ from ..db import Conn
 from ..rules import DEVICE_KINDS, placeholders
 from ..run_active import RunError
 from ..schemas import Id, SeriesIn
+from ..runs import interruption
 from .runs import stats_of
 
 router = APIRouter(prefix="/api")
@@ -50,10 +51,12 @@ def series_results(project_id: Id, first: Id, conn: Conn, request: Request):
             devices.append({"name": target["name"],
                             "cpu": metrics.get("cpu_percent", {}).get("avg"),
                             "mem": metrics.get("mem_percent", {}).get("avg")})
+        state = interruption(conn, run)  # 멈춘 측정이면 "중간에 멈춤"과 그 시각을 보인다
         rows.append({"run_id": run["id"], "name": run["name"], "order": job["series"]["order"],
                      "users": (job.get("simple") or {}).get("users"),
                      "overall": result.get("overall") if result else None,
-                     "devices": devices})
+                     "devices": devices,
+                     "interrupted": state["interrupted"], "interrupted_until_sec": state["until_sec"]})
     return {"project_name": project["name"], "first": first, "rows": rows}
 
 
