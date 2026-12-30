@@ -83,15 +83,61 @@ export const START_KINDS = [
 
 export type StartKind = (typeof START_KINDS)[number]['value']
 
+// 측정 시간을 묻는 방식(30단계 사이클 4). 주소 방식의 부하는 시험 시간이 곧 측정 시간이라 묻지 않는다.
+export type TimeMode = 'hidden' | 'devices' | 'scenario' | 'llm'
+
+// kind는 칸의 종류(장비만, LLM, 부하)다. jmeterAddress는 JMeter를 주소 방식으로 고른 것이다.
+export function timeModeOf(kind: 'none' | 'llm' | 'load', jmeterAddress: boolean): TimeMode {
+  if (kind === 'llm') {
+    return 'llm'
+  }
+  if (kind === 'none') {
+    return 'devices'
+  }
+  return jmeterAddress ? 'hidden' : 'scenario'
+}
+
+// 선택지의 글자. hidden이면 칸을 보이지 않는다.
+export const TIME_OPTIONS: Record<Exclude<TimeMode, 'hidden'>, { direct: string; timed: string }> = {
+  devices: { direct: '직접 종료', timed: '시간 지정' },
+  scenario: { direct: '시나리오가 끝날 때까지', timed: '시간 지정' },
+  llm: { direct: '답변이 끝날 때까지', timed: '시간 지정' },
+}
+
+// duration_sec을 보내는가. 칸이 보이고 "시간 지정"을 골랐을 때만 보낸다.
+export function sendsDuration(mode: TimeMode, timed: boolean): boolean {
+  return mode !== 'hidden' && timed
+}
+
+function timeText(minutes: number, seconds: number): string {
+  return [minutes > 0 ? `${minutes}분` : '', seconds > 0 || minutes === 0 ? `${seconds}초` : ''].filter(Boolean).join(' ')
+}
+
 // 요약 한 줄: "장비 2대 · 직접 종료", 시간을 지정했으면 "10분". 장비가 없으면 장비를 뺀다.
-export function summaryLine(deviceCount: number, timed: boolean, minutes: string, seconds: string): string {
+// untimed는 시간을 지정하지 않았을 때의 글자다(시나리오와 LLM은 끝날 때까지).
+export function summaryLine(
+  deviceCount: number,
+  timed: boolean,
+  minutes: string,
+  seconds: string,
+  untimed: string = '직접 종료',
+): string {
   const parts: string[] = []
   if (deviceCount > 0) {
     parts.push(`장비 ${deviceCount}대`)
   }
-  const minute = Number(minutes) || 0
-  const second = Number(seconds) || 0
-  const time = [minute > 0 ? `${minute}분` : '', second > 0 || minute === 0 ? `${second}초` : ''].filter(Boolean).join(' ')
-  parts.push(timed ? time : '직접 종료')
+  const time = timeText(Number(minutes) || 0, Number(seconds) || 0)
+  parts.push(timed ? time : untimed)
+  return parts.join(' · ')
+}
+
+// 주소 방식 부하의 요약: "장비 1대 · 접속자 10명 · 1분"
+export function addressSummaryLine(deviceCount: number, users: number, durationSec: number): string {
+  const parts: string[] = []
+  if (deviceCount > 0) {
+    parts.push(`장비 ${deviceCount}대`)
+  }
+  parts.push(`접속자 ${users}명`)
+  parts.push(timeText(Math.floor(durationSec / 60), durationSec % 60))
   return parts.join(' · ')
 }

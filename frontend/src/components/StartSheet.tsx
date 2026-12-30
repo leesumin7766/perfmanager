@@ -9,7 +9,19 @@ import { routeHref } from '../route'
 import { buildRunBody, defaultRunName, passwordDevices, type RunFormValues } from '../runRequest'
 import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
 import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
-import { fieldOfError, inAdvanced, START_KINDS, summaryLine, type FieldErrors, type FieldKey, type StartKind } from '../startForm'
+import {
+  addressSummaryLine,
+  fieldOfError,
+  inAdvanced,
+  sendsDuration,
+  START_KINDS,
+  summaryLine,
+  TIME_OPTIONS,
+  timeModeOf,
+  type FieldErrors,
+  type FieldKey,
+  type StartKind,
+} from '../startForm'
 import { STATUS_LABEL, hostText, kindText, mapKindOf, needsSetup, type MapStatus } from '../map'
 import { onlyPcOrNone, startCountOf } from '../chosen'
 import {
@@ -251,7 +263,7 @@ export function StartSheet({
       }
       jobBody = buildLoadBody(load)
     }
-    const form: RunFormValues = { name, intervalText, timed, minutes, seconds }
+    const form: RunFormValues = { name, intervalText, timed: sendsDuration(timeMode, timed), minutes, seconds }
     let pc: Device | null = null
     if (pcPending && pcChosen) {
       pc = await registerPc()
@@ -297,7 +309,14 @@ export function StartSheet({
   }
 
   const chosenCount = startCountOf(selected.map((device) => device.id), pcPending, pcChosen)
-  const summary = summaryLine(chosenCount, timed, minutes, seconds)
+  // 시간을 묻는 방식은 종류와 부하의 주소 방식에 따른다(사이클 4). 주소 방식은 시험 시간을 측정 시간으로 쓴다.
+  const jmeterAddress = kind === 'load' && load.tool === 'jmeter' && !load.useFile
+  const timeMode = timeModeOf(kind, jmeterAddress)
+  const timeOptions = timeMode === 'hidden' ? null : TIME_OPTIONS[timeMode]
+  const summary =
+    timeMode === 'hidden'
+      ? addressSummaryLine(chosenCount, Number(load.simple.users) || 0, Number(load.simple.seconds) || 0)
+      : summaryLine(chosenCount, timed, minutes, seconds, timeOptions?.direct)
 
   return (
     <>
@@ -474,22 +493,24 @@ export function StartSheet({
                   />
                 )}
               </Field>
-              <div className="field">
-                <span className="label" aria-hidden="true">
-                  측정 시간
-                </span>
-                <Segmented
-                  label="측정 시간"
-                  value={timed ? 'timed' : 'direct'}
-                  options={[
-                    { value: 'direct', label: '직접 종료' },
-                    { value: 'timed', label: '시간 지정' },
-                  ]}
-                  onChange={(next) => setTimed(next === 'timed')}
-                />
-              </div>
+              {timeOptions !== null && (
+                <div className="field">
+                  <span className="label" aria-hidden="true">
+                    측정 시간
+                  </span>
+                  <Segmented
+                    label="측정 시간"
+                    value={timed ? 'timed' : 'direct'}
+                    options={[
+                      { value: 'direct', label: timeOptions.direct },
+                      { value: 'timed', label: timeOptions.timed },
+                    ]}
+                    onChange={(next) => setTimed(next === 'timed')}
+                  />
+                </div>
+              )}
             </div>
-            {timed && (
+            {timed && timeOptions !== null && (
               <div className="fields" data-field="duration">
                 <Field label="분">
                   {(control) => <input {...control} type="number" min={0} value={minutes} onChange={(event) => setMinutes(event.target.value)} />}
