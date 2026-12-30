@@ -1,7 +1,6 @@
 // JMeter 묶음과 실패 코드 화면 테스트. 값은 서버가 계산한 것을 그대로 넣고, 여기서는 표시와 비교 순서만 본다.
 import { describe, expect, it } from 'vitest'
 import type { LoadName, LoadResult, LoadSummary } from './api'
-import { formatLoadField } from './format'
 import { alignOldGroups, codeLabel, codesText, isMixedOldResult, loadCompareRows, MIXED_NOTE } from './load'
 import { loadSummaryItems } from './ui'
 
@@ -151,13 +150,13 @@ describe('요약 칸', () => {
   it('묶음이 하나면 묶음 평균을 맨 앞에 보이고, 나머지는 개별 요청이라고 적는다', () => {
     const items = loadSummaryItems(result({ groups: [name('1명 1회', { avg: 123 })] }))
     expect(items).toHaveLength(5)
-    expect(items[0].label).toBe('묶음 평균(ms) · 1명 1회')
-    expect(items[0].value).toBe(formatLoadField('avg', 123)) // 묶음 줄의 값과 같다
+    expect(items[0].label).toBe('묶음 평균 · 1명 1회')
+    expect(items[0].value).toBe('123ms') // 응답 시간 글자(숫자 칸)
     expect(items.map((item) => item.label)).toEqual([
-      '묶음 평균(ms) · 1명 1회',
+      '묶음 평균 · 1명 1회',
       '개별 요청 수',
       '초당 개별 요청 수',
-      '개별 요청 95백분위 응답 시간(ms)',
+      '개별 요청 95백분위 응답 시간',
       '개별 요청 실패율',
     ])
   })
@@ -170,6 +169,6 @@ describe('요약 칸', () => {
 
   it('옛 결과는 지금과 같은 칸이다', () => {
     const items = loadSummaryItems(result())
-    expect(items.map((item) => item.label)).toEqual(['요청 수', '초당 요청 수', '95백분위 응답 시간(ms)', '실패율'])
+    expect(items.map((item) => item.label)).toEqual(['요청 수', '초당 요청 수', '95백분위 응답 시간', '실패율'])
   })
 })

@@ -1,7 +1,7 @@
 // 화면 다듬기(13단계)에서 쓰는 판단. 계산은 여기나 format.ts, series.ts에 두고 화면 코드에서는 하지 않는다.
 import { failureIsBad } from './resultRules'
 import type { LoadResult, MetricSummary, RunStats } from './api'
-import { formatCount, formatLoadField, formatMetricValue, formatPercent, formatSeconds } from './format'
+import { formatCount, formatLoadField, formatMetricValue, formatPercent, formatResponseMs, formatSeconds } from './format'
 
 // ---- 탭: 키보드 좌우 화살표, Home, End ----
 
@@ -57,12 +57,12 @@ export function loadSummaryItems(result: LoadResult | null): SummaryItem[] {
   const grouped = groups.length > 0
   const items: SummaryItem[] = []
   if (groups.length === 1) {
-    items.push({ label: `묶음 평균(ms) · ${groups[0].name}`, value: formatLoadField('avg', groups[0].avg) })
+    items.push({ label: `묶음 평균 · ${groups[0].name}`, value: formatResponseMs(groups[0].avg) })
   }
   items.push(
     { label: grouped ? '개별 요청 수' : '요청 수', value: formatLoadField('count', overall.count) },
     { label: grouped ? '초당 개별 요청 수' : '초당 요청 수', value: formatCount(overall.rps) },
-    { label: grouped ? '개별 요청 95백분위 응답 시간(ms)' : '95백분위 응답 시간(ms)', value: formatLoadField('p95', overall.p95) },
+    { label: grouped ? '개별 요청 95백분위 응답 시간' : '95백분위 응답 시간', value: formatResponseMs(overall.p95) },
     { label: grouped ? '개별 요청 실패율' : '실패율', value: formatLoadField('failure_percent', overall.failure_percent), ...(failureIsBad(overall.failure_percent) ? { bad: true } : {}) },
   )
   return items

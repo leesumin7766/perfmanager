@@ -41,7 +41,7 @@ describe('요약 숫자 고르기', () => {
     expect(loadSummaryItems(result)).toEqual([
       { label: '요청 수', value: '1,234' },
       { label: '초당 요청 수', value: '-' },
-      { label: '95백분위 응답 시간(ms)', value: '33.3' },
+      { label: '95백분위 응답 시간', value: '33ms' },
       { label: '실패율', value: '0.4%', bad: true },
     ])
     expect(loadSummaryItems(null)).toEqual([])
