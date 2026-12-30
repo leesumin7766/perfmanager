@@ -330,7 +330,9 @@ export function StartSheet({
       if (missingTool !== null) {
         problems.push(missingTool)
       }
-      problems.push(...loadProblems(load))
+      // 도구가 없다는 오류가 있으면 같은 칸의 도구 경로 오류는 한 번만 보인다
+      const loadErrors = loadProblems(load)
+      problems.push(...(missingTool !== null ? loadErrors.filter((text) => !text.startsWith('도구 경로')) : loadErrors))
     }
     const form: RunFormValues = { name, intervalText, timed: sendsDuration(timeMode, timed), minutes, seconds }
     problems.push(...runProblems(form, selected.length + (pcPending && pcChosen ? 1 : 0), kind !== 'none'))
@@ -646,7 +648,9 @@ export function StartSheet({
               </div>
             </details>
 
-            {droppedNotice.length > 0 && <Alert tone="warn" title={`지워진 장비나 모델은 뺐습니다: ${droppedNotice.join(', ')}`} />}
+            {droppedNotice.length > 0 && (
+              <Alert tone="warn" title={`지워졌거나 접속 정보가 없어 뺐습니다: ${droppedNotice.join(', ')}`} />
+            )}
             {topError !== null && (
               <div ref={showAlert}>
                 <Alert

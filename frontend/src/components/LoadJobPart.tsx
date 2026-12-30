@@ -46,6 +46,31 @@ export function LoadJobPart({
   const [checkError, setCheckError] = useState<string | null>(null)
   const [checkKey, setCheckKey] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
+  // 적은 도구 경로는 바뀔 때마다(잠깐 멈춘 뒤) 도구 확인을 한 번 한다. 준비됨은 확인이 끝난 뒤에만 보인다.
+  const typedToolPath = trimPath(currentPaths(value).toolPath)
+  const toolNow = value.tool
+  useEffect(() => {
+    if (typedToolPath === '') {
+      return
+    }
+    const timer = window.setTimeout(async () => {
+      setChecking(true)
+      setCheckError(null)
+      setCheckKey(`${toolNow}|${typedToolPath}`)
+      try {
+        const result = await api.checkLoadTool({ tool: toolNow, tool_path: typedToolPath })
+        setCheck({ tool: toolNow, toolPath: typedToolPath, version: result.version })
+      } catch (caught) {
+        setCheck(null)
+        if (!isConnectionError(caught)) {
+          setCheckError(messageOf(caught))
+        }
+      } finally {
+        setChecking(false)
+      }
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [toolNow, typedToolPath])
   // 시나리오 파일 확인: 경로 칸을 벗어날 때, 도구나 방식을 바꿀 때, 양식을 열 때 확인한다. 비어 있으면 확인하지 않는다.
   const [scriptCheck, setScriptCheck] = useState<{ key: string; ok: boolean; error: string | null } | null>(null)
   const scriptRequest = useRef<string | null>(null) // 마지막으로 보낸 확인. 늦게 온 다른 경로의 답은 버린다
@@ -159,9 +184,17 @@ export function LoadJobPart({
           />
         ) : (
           <div className="row" data-field="tool">
-            <span className="field-ok">
-              <Icon name="check" /> {toolName} 준비됨
-            </span>
+            {version !== null ? (
+              <span className="field-ok">
+                <Icon name="check" /> {toolName} 준비됨
+              </span>
+            ) : shownError !== null ? (
+              <span className="field-error" role="alert">
+                {toolName} 확인 실패: {shownError}
+              </span>
+            ) : (
+              <span>{toolName} 확인 중…</span>
+            )}
             <button type="button" onClick={openToolPath}>
               바꾸기
             </button>

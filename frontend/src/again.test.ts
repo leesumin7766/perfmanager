@@ -177,3 +177,21 @@ describe('주소로 연결', () => {
     expect(parseRoute('#/projects/3?again=abc')).toEqual({ name: 'project', id: 3 })
   })
 })
+
+describe('접속 정보가 없는 장비', () => {
+  it('고르지 않고, 뺀 이름을 알린다', () => {
+    const setup = [{ id: 2, name: 'DB 서버', kind: 'linux', host: null, username: null, key_path: null }] as unknown as Device[]
+    const plan = againPlanOf(
+      runOf({
+        targets: [
+          { name: '이 PC', device_id: 1, kind: 'windows', status: 'completed' },
+          { name: 'DB 서버', device_id: 2, kind: 'linux', status: 'completed' },
+        ] as RunInfo['targets'],
+      }),
+      [...devices.slice(0, 1), ...setup],
+      models,
+    )
+    expect(plan.deviceIds).toEqual([1])
+    expect(plan.dropped).toEqual(['DB 서버'])
+  })
+})

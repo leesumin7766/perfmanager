@@ -1,4 +1,4 @@
-"""주소, 접속자 수, 시간만으로 JMeter 시나리오(.jmx)를 만든다."""
+"""주소, 접속자 수, 시간만으로 시나리오를 만든다: JMeter(.jmx)와 k6(.js)."""
 
 import json
 from pathlib import Path
@@ -101,9 +101,14 @@ def write_k6_plan(path: Path, url: str, users: int, duration_sec: int, think_sec
     """JMeter(write_plan)와 같은 조건의 k6 시나리오(scenario.js)를 쓴다.
     값은 모두 json.dumps로 넣는다: 따옴표, 역슬래시, 줄바꿈이 있어도 코드가 바뀌지 않는다."""
     scheme, host, port, target = split_url(url)
-    full = f"{scheme}://{host}:{port}{target}"
+    default_port = 443 if scheme == "https" else 80
+    # 기본 포트는 주소에 붙이지 않는다. 붙이면 Host 헤더가 example.com:443이 되어 사이트에 따라 다르게 응답한다
+    authority = host if port == default_port else f"{host}:{port}"
+    full = f"{scheme}://{authority}{target}"
     name = "GET " + target.split("?")[0]
     ramp = ramp_seconds(duration_sec)
+    # 늘릴 시간이 없으면 처음부터 users명이어야 한다(JMeter와 같다)
+    start_vus = 0 if ramp > 0 else users
     stages = [{"duration": f"{ramp}s", "target": users}] if ramp > 0 else []
     stages.append({"duration": f"{duration_sec - ramp}s", "target": users})
     pause = f"  sleep({round(think_sec, 3)});\n" if think_sec > 0 else ""
@@ -115,7 +120,7 @@ def write_k6_plan(path: Path, url: str, users: int, duration_sec: int, think_sec
         "  scenarios: {\n"
         "    users: {\n"
         "      executor: 'ramping-vus',\n"
-        "      startVUs: 0,\n"
+        f"      startVUs: {start_vus},\n"
         f"      stages: {_json(stages)},\n"
         "      gracefulStop: '0s',\n"
         "    },\n"

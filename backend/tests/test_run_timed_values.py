@@ -132,7 +132,7 @@ def test_ten_seconds_at_five_second_interval_keeps_two_times(env):
     assert _times(run_id, "내 PC") == {at(5), at(10)}
 
 
-def test_late_metrics_of_the_last_kept_time_are_kept_and_run_waits_for_them(env):
+def test_late_metric_of_the_last_kept_time_arrives_within_the_quiet_period_and_is_kept(env):
     app, client, fakes, clock = env
     project, ids = _project(client, [("내 PC", "windows")])
     fakes.script = rows(1, 2, 3, 4) + [(at(5), m, 5.0) for m in METRICS[:3]]  # 5초의 네 번째 지표가 아직 없다
@@ -140,13 +140,30 @@ def test_late_metrics_of_the_last_kept_time_are_kept_and_run_waits_for_them(env)
     fakes.release.clear()
     run_id = _start(client, project, [ids["내 PC"]], duration_sec=5)
     assert _wait_for(fakes.first_sent.is_set, 5)
-    clock.advance(5)  # 시간은 다 찼지만 5초의 마지막 지표가 오지 않았다
-    time.sleep(0.4)
+    clock.advance(4.8)  # 시간이 거의 다 찼다
+    time.sleep(0.2)
     assert _run_row(run_id)["status"] == "running"
-    fakes.release.set()  # 5초의 네 번째 지표와 6초의 값이 온다
+    fakes.release.set()  # 5초의 네 번째 지표와 6초의 값이 0.2초 안에 온다
+    time.sleep(0.2)
+    clock.advance(0.4)  # 끝 시각이 지났다
     assert _wait_for(lambda: _run_row(run_id)["status"] == "completed", 5)
     assert _per_metric(run_id, "내 PC") == {m: 5 for m in METRICS}
     assert at(6) not in _times(run_id, "내 PC")
+
+
+def test_run_ends_after_half_a_second_of_quiet_once_the_quota_is_full(env):
+    app, client, fakes, clock = env
+    project, ids = _project(client, [("내 PC", "windows")])
+    fakes.script = rows(1, 2, 3, 4, 5)  # 6초의 값은 오지 않는다
+    run_id = _start(client, project, [ids["내 PC"]], duration_sec=5)
+    assert _wait_for(lambda: _count_times(run_id, "내 PC") == 5, 5)
+    clock.advance(5)  # 끝 시각이 지났고 마지막 값에서 5초가 지났다
+    assert _wait_for(lambda: _run_row(run_id)["status"] == "completed", 5)
+    assert _per_metric(run_id, "내 PC") == {m: 5 for m in METRICS}
+
+
+def _count_times(run_id, name):
+    return len(_times(run_id, name))
 
 
 def test_linux_keeps_five_times_for_every_metric(env):

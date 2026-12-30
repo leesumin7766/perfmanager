@@ -85,6 +85,7 @@ class Target:
     done: bool = False  # Linux: 더 할 일이 없다(저장했거나 포기했다)
     times: set = field(default_factory=set)  # 고른 시간에서 저장하기로 받은 서로 다른 시각(한도를 셈)
     newest: str | None = None  # 이 장비의 값 가운데 가장 늦은 시각(버린 값도 셈). 이보다 늦은 값이 와야 그 시각의 지표가 다 온 것이다
+    last_at: float | None = None  # 측정 시간 안의 값을 마지막으로 받은 때(clock 기준)
 
 
 def _connection_blocked(device: dict, password: str | None) -> str | None:
@@ -117,14 +118,19 @@ def _connect_message(error: ConnectStepError) -> str:
     return str(error)
 
 
-def _settled(target: "Target", quota: int) -> bool:
-    """고른 시간의 값이 다 왔는가: 서로 다른 시각이 한도만큼 있고, 그 뒤의 시각이 하나라도 왔다.
-    한도를 채운 시각의 지표는 같은 줄로 함께 오므로, 더 늦은 값이 왔다면 그 시각은 끝난 것이다."""
+VALUE_QUIET_SEC = 0.5  # 한도를 채운 뒤 이만큼 값이 없으면 한 시각의 지표가 다 온 것으로 본다(한 시각은 한 번에 온다)
+
+
+def _settled(target: "Target", quota: int, now: float) -> bool:
+    """고른 시간의 값이 다 왔는가: 서로 다른 시각이 한도만큼 있고, 그 뒤로 더 늦은 시각이 왔거나
+    마지막으로 값을 받은 뒤 VALUE_QUIET_SEC이 지났다."""
     if quota <= 0:
         return True
     if len(target.times) < quota or target.newest is None:
         return False
-    return target.newest > max(target.times)
+    if target.newest > max(target.times):
+        return True
+    return target.last_at is not None and now - target.last_at >= VALUE_QUIET_SEC
 
 
 class ActiveRun:
@@ -418,6 +424,7 @@ class ActiveRun:
                 return
             if target.newest is None or sample.time > target.newest:
                 target.newest = sample.time
+            target.last_at = self._clock()
             quota = self._quota()
             if quota is not None and sample.time not in target.times:
                 if len(target.times) >= quota:
@@ -500,7 +507,7 @@ class ActiveRun:
             quota = self._quota()
             if end_due and quota is not None and now < self.end_epoch + self.interval_sec + LATE_VALUE_GRACE_SEC:
                 waiting = any(t.kind in STREAMING_KINDS and t.start_result is None and t.status == "running"
-                              and not _settled(t, quota) for t in self.targets.values())
+                              and not _settled(t, quota, now) for t in self.targets.values())
                 end_due = not waiting
             retry_due = self._retry_at is not None and now >= self._retry_at
         for target in to_stop:

@@ -1,6 +1,7 @@
 // 다시 측정(30단계 사이클 11): 끝난 측정의 조건으로 새 측정 칸을 채우는 순수 함수.
 // 서버에 없는 값(비밀번호, API 키, 변수 값)은 만들지 않는다. 외부 서버 확인과 대상 확인란은 꺼 둔다.
 import type { Device, LlmModel, RunInfo } from './api'
+import { needsSetup } from './map'
 import { addVariable, EMPTY_LOAD_FORM, updateVariable, type LoadForm } from './load'
 import type { JobForm } from './llm'
 import { CUSTOM_TIME, TIME_PRESETS } from './startForm'
@@ -46,10 +47,12 @@ export function againPlanOf(run: RunInfo, devices: Device[], models: LlmModel[])
     if (target.kind === 'self' || target.kind === 'llm' || target.kind === 'load' || target.device_id === null) {
       continue
     }
-    if (devices.some((device) => device.id === target.device_id)) {
-      deviceIds.push(target.device_id)
-    } else {
+    const device = devices.find((item) => item.id === target.device_id)
+    // 지워졌거나 접속 정보가 없는 장비는 고르지 않는다. 뺀 이름은 알림에 보인다(시작을 막지 않도록)
+    if (device === undefined || needsSetup(device)) {
       dropped.push(target.name)
+    } else {
+      deviceIds.push(target.device_id)
     }
   }
   const duration = run.duration_sec

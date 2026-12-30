@@ -118,7 +118,7 @@ def test_k6_no_pause_when_zero(tmp_path):
 def test_k6_values_are_json_quoted(tmp_path):
     # 따옴표, 역슬래시, 꺽쇠는 퍼센트 부호화되어 코드 안에서 문자열로만 남는다
     text = _k6_text(tmp_path, url='http://a.test/x"quoted\\back?q=<tag>')
-    assert json.dumps("http://a.test:80/x%22quoted%5Cback?q=%3Ctag%3E") in text
+    assert json.dumps("http://a.test/x%22quoted%5Cback?q=%3Ctag%3E") in text
     assert "</script>" not in text
     with pytest.raises(ValueError):  # 공백이 든 주소는 막는다
         _k6_text(tmp_path, url='http://a.test/x"); process.exit(1); //')
@@ -135,3 +135,19 @@ def test_k6_run_without_a_scenario_file(env, files, monkeypatch, temp_data_dir):
     assert info["job"]["simple"] == {"url": "http://a.test:81/x", "users": 2, "duration_sec": 5, "think_sec": 1.0}
     assert (temp_data_dir / "runs" / str(run_id) / "scenario.js").is_file()
     assert not (temp_data_dir / "runs" / str(run_id) / "scenario.jmx").exists()
+
+
+def test_k6_without_ramp_starts_at_full_users(tmp_path):
+    text = _k6_text(tmp_path, duration_sec=4, users=7)  # 시험 시간 5초 미만이면 늘릴 시간이 없다
+    assert "startVUs: 7," in text
+    assert '{"duration": "4s", "target": 7}' in text
+
+
+def test_k6_with_ramp_starts_at_zero(tmp_path):
+    assert "startVUs: 0," in _k6_text(tmp_path)
+
+
+def test_k6_omits_default_ports_and_keeps_other_ports(tmp_path):
+    assert '"http://a.test/x"' in _k6_text(tmp_path, url="http://a.test:80/x")
+    assert '"https://a.test/x"' in _k6_text(tmp_path, url="https://a.test:443/x")
+    assert '"https://a.test:8443/x"' in _k6_text(tmp_path, url="https://a.test:8443/x")
