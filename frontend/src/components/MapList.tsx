@@ -35,6 +35,7 @@ export function MapList({
   onSettings,
   onCheck,
   onAskDelete,
+  onCopy,
   onRemoveLink,
   onAddLink,
 }: {
@@ -49,6 +50,7 @@ export function MapList({
   onSettings: (device: Device | null) => void // null은 아직 등록하지 않은 이 PC
   onCheck: (device: Device) => void
   onAskDelete: (device: Device) => void
+  onCopy: (device: Device) => void // 장비를 복사해 새 장비의 설정을 연다
   onRemoveLink: (id: number) => void
   onAddLink: (a: number, b: number) => void
 }) {
@@ -159,6 +161,7 @@ export function MapList({
                         items={[
                           { label: '설정', onSelect: () => onSettings(device) },
                           { label: '연결 확인', ariaLabel: `${device.name} 연결 확인`, onSelect: () => onCheck(device) },
+                          { label: '복사', ariaLabel: `${device.name} 복사`, onSelect: () => onCopy(device) },
                           { label: '삭제', ariaLabel: `${device.name} 삭제`, danger: true, onSelect: () => onAskDelete(device) },
                         ]}
                       />

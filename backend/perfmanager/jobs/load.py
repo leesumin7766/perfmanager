@@ -23,6 +23,7 @@ from ..collectors.base import Sample
 from ..collectors.windows import CREATE_NO_WINDOW, _assign_to_job, _close_handle, _create_kill_on_close_job
 from ..load_results import (Aggregator, CsvTail, GroupEvent, JMeterEvents, K6Events, LoadFormatError, RequestEvent,
                             UsersEvent, local_time_text)
+from ..load_errors import reason_text
 from ..load_tools import find_java
 from .base import Job
 from .simple_plan import BODY_ENV, split_url, write_k6_plan, write_plan
@@ -660,7 +661,7 @@ class LoadJob(Job):
             tail = mask_text(self._console_tail[-TAIL_CHARS:], self._spec.secrets).strip()
             if code != 0 and not self._stop_requested:
                 # 시작하지 못한 이유(시나리오 문법 오류 등)는 콘솔에 있다
-                self._fail(tail or f"도구가 코드 {code}로 끝났습니다.")
+                self._fail(reason_text(tail) if tail else f"도구가 코드 {code}로 끝났습니다.")
             elif self._events is not None and not self._events.saw_http and self._spec.tool == "k6":
                 self._fail("HTTP 요청이 없는 시나리오는 지원하지 않습니다.")
             else:
@@ -673,4 +674,4 @@ class LoadJob(Job):
             return
         tail = mask_text(self._console_tail[-TAIL_CHARS:], self._spec.secrets).strip()
         self._status = "failed"
-        self._error = tail or f"도구가 코드 {code}로 끝났습니다."
+        self._error = reason_text(tail) if tail else f"도구가 코드 {code}로 끝났습니다."

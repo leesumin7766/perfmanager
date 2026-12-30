@@ -264,7 +264,10 @@ def test_scenario_error_with_nothing_measured_shows_the_console_reason(tmp_path)
     job, _ = _run(spec)
     status, error = job.target_states()["로그인 시나리오"]
     assert status == "failed"
-    assert error == "SyntaxError: main.js line 3: unexpected token"
+    # 이유 한 줄(줄 번호 포함) 다음에 빈 줄과 도구 출력 원문이 온다
+    reason, _, raw = error.partition("\n\n")
+    assert reason == "시나리오 문법 오류입니다(3번째 줄)."
+    assert raw == "SyntaxError: main.js line 3: unexpected token"
 
 
 def test_windowless_console_still_receives_ctrl_break(tmp_path):

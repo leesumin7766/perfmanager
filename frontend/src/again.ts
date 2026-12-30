@@ -209,7 +209,8 @@ export function conditionLabel(plan: AgainPlan): string {
       return [tool, baseName(load.scriptPath) || '시나리오'].join(' · ')
     }
     const seconds = Number(load.simple.seconds)
-    return [tool, hostOf(load.simple.url), `접속자 ${load.simple.users}명`, durationText(seconds)].join(' · ')
+    const host = load.simple.method === 'POST' ? `POST ${hostOf(load.simple.url)}` : hostOf(load.simple.url)
+    return [tool, host, `접속자 ${load.simple.users}명`, durationText(seconds)].join(' · ')
   }
   if (plan.kind === 'llm' && plan.llm !== null) {
     return `LLM 응답 비교 · 모델 ${plan.llm.modelIds.length}개 · 질문 ${plan.llm.prompts.length}개`
@@ -232,7 +233,8 @@ export function autoRunName(
       // 접속자 수가 여러 개면 이름에 넣지 않는다. 서버가 측정마다 "{이름} {N}명"을 붙인다
       const parsed = parseUsers(load.simple.users)
       const usersPart = parsed.ok && isSeries(parsed.users) ? '' : ` ${load.simple.users}명`
-      body = `${hostOf(load.simple.url.trim())}${usersPart} ${durationText(Number(load.simple.seconds) || 0)}`
+      const method = load.simple.method === 'POST' ? 'POST ' : ''
+      body = `${method}${hostOf(load.simple.url.trim())}${usersPart} ${durationText(Number(load.simple.seconds) || 0)}`
     } else {
       body = baseName(load.paths[load.tool].scriptPath) || '부하'
     }

@@ -139,3 +139,14 @@ def test_jmeter_scenario_is_deleted_when_the_run_ends(tmp_path):
         __import__("time").sleep(0.05)
     assert job.finished
     assert not scenario.exists()
+
+
+def test_condition_text_shows_post_and_body_kind_but_never_the_body():
+    from perfmanager.export import simple_condition_text
+    get = {"url": "http://a.test/x", "users": 5, "duration_sec": 60, "think_sec": 0.5, "method": "GET", "body_kind": None}
+    assert simple_condition_text(get) == "http://a.test/x · 동시 접속자 5명 · 60초 · 요청 사이 0.5초 쉼"
+    post = dict(get, method="POST", body_kind="json")
+    assert simple_condition_text(post).startswith("POST http://a.test/x · JSON 본문 · ")
+    form = dict(get, method="POST", body_kind="form", think_sec=1.0)
+    assert simple_condition_text(form) == "POST http://a.test/x · 폼 본문 · 동시 접속자 5명 · 60초 · 요청 사이 1초 쉼"
+    assert "SECRET" not in simple_condition_text(dict(post, body="SECRET-IN-BODY"))

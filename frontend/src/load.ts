@@ -176,7 +176,16 @@ function simpleBody(simple: SimpleForm): SimplePlan {
 
 // 측정 결과에 보일 시험 조건
 export function simpleText(plan: SimplePlan): string {
-  return `${plan.url} · 동시 접속자 ${plan.users}명 · ${plan.duration_sec}초 · 요청 사이 ${plan.think_sec}초 쉼`
+  return `${requestText(plan)} · 동시 접속자 ${plan.users}명 · ${plan.duration_sec}초 · 요청 사이 ${plan.think_sec}초 쉼`
+}
+
+// 요청 방식이 POST면 방식과 본문 종류를 붙인다(본문 내용은 없다). GET은 주소 그대로다.
+export function requestText(plan: { url: string; method?: 'GET' | 'POST'; body_kind?: 'json' | 'form' | null }): string {
+  if (plan.method !== 'POST') {
+    return plan.url
+  }
+  const kind = plan.body_kind === 'json' ? 'JSON' : plan.body_kind === 'form' ? '폼' : null
+  return kind !== null ? `POST ${plan.url} · ${kind} 본문` : `POST ${plan.url} · 본문`
 }
 
 // 이름과 값이 모두 빈 행은 없는 것으로 본다.

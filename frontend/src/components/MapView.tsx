@@ -55,7 +55,6 @@ const BURST_MS = 60_000 // 측정 시작 칸을 열고 나서 자동 확인을 �
 const TICK_MS = 30_000 // 오래된 결과를 지우려고 이 간격으로 현재 시각을 다시 본다
 const DEFAULT_WIDTH = 640
 const MENU_WIDTH = 160
-const MENU_HEIGHT = 168
 
 type MapMenu = { kind: 'device'; id: number; x: number; y: number } | { kind: 'link'; id: number; x: number; y: number }
 type Size = { w: number; h: number }
@@ -135,7 +134,8 @@ export function MapView({
   const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
   const [forcedSince, setForcedSince] = useState<number | null>(null)
   const [selected, setSelected] = useState<number | 'self' | null>(null)
-  const [freshId, setFreshId] = useState<number | null>(null) // 장비 추가로 막 만든 장비(닫을 때 빈 채로면 지운다)
+  const [freshId, setFreshId] = useState<number | null>(null) // 장비 추가나 복사로 막 만든 장비(닫을 때 빈 채로면 지운다)
+  const [copiedId, setCopiedId] = useState<number | null>(null) // 위 장비가 복사본이면 그 번호(복사한 사용자 이름은 빈 것으로 치지 않는다)
   const [hoverId, setHoverId] = useState<number | null>(null)
   const [focusId, setFocusId] = useState<number | null>(null)
   const [dragging, setDragging] = useState<{ id: number; offX: number; offY: number; startX: number; startY: number; moved: boolean } | null>(null)
@@ -365,6 +365,9 @@ export function MapView({
         map_x: spot.x,
         map_y: spot.y,
       })
+      // 복사본도 장비 추가와 같이 주소부터 연다. 비운 채 닫으면 이 장비만 지운다
+      setFreshId(created.id)
+      setCopiedId(created.id)
       setSelected(created.id)
       setNotice(null)
       onChanged()
@@ -676,8 +679,12 @@ export function MapView({
   }
 
   // 메뉴 자리: 오른쪽이나 아래 가장자리에서 맵 밖으로 나가지 않게 한다.
-  const menuPlace = menu
-    ? { left: Math.max(0, Math.min(menu.x, size.w - MENU_WIDTH)), top: Math.max(0, Math.min(menu.y, size.h - MENU_HEIGHT)) }
+  // 메뉴 높이를 미리 재지 않는다. 맵의 아래쪽 절반에서 열면 아래를 기준으로 붙여 높이와 상관없이 맵 안에 둔다.
+  const menuPlace: { left: number; top?: number; bottom?: number } | null = menu
+    ? {
+        left: Math.max(0, Math.min(menu.x, size.w - MENU_WIDTH)),
+        ...(menu.y > size.h / 2 ? { bottom: Math.max(0, size.h - menu.y) } : { top: Math.max(0, menu.y) }),
+      }
     : null
 
   // 팝업: 커서를 대거나 키보드 초점이 가면 나온다. 끌거나 메뉴를 여는 동안은 숨긴다.
@@ -742,6 +749,7 @@ export function MapView({
           onSettings={(device) => setSelected(device === null || device.kind === 'windows' ? 'self' : device.id)}
           onCheck={checkOne}
           onAskDelete={askDelete}
+          onCopy={(device) => void copyDevice(device)}
           onRemoveLink={(id) => void removeLink(id)}
           onAddLink={(a, b) => void saveLink(a, b)}
         />
@@ -890,7 +898,7 @@ export function MapView({
         )}
 
         {menu && menuPlace && (
-          <div ref={menuRef} className="menu map-menu" role="menu" style={{ left: menuPlace.left, top: menuPlace.top }} onKeyDown={onMenuKey}>
+          <div ref={menuRef} className="menu map-menu" role="menu" style={{ left: menuPlace.left, top: menuPlace.top, bottom: menuPlace.bottom }} onKeyDown={onMenuKey}>
             {menu.kind === 'device' && byId.get(menu.id) && (
               <DeviceMenuItems
                 device={byId.get(menu.id) as Device}
@@ -1000,11 +1008,13 @@ export function MapView({
             onOpenStart()
           }}
           onClose={() => {
-            // 장비 추가로 막 만든 장비를 접속 정보 없이 닫으면 남기지 않는다. 사용자가 만든 다른 장비는 그대로 둔다.
-            if (freshId === selectedDevice.id && !selectedDevice.host && !selectedDevice.username) {
+            // 장비 추가나 복사로 막 만든 장비를 접속 정보 없이 닫으면 남기지 않는다. 복사본은 복사해 온 사용자 이름이 있어도 주소가 빈 것이면 빈 것이다.
+            const copied = copiedId === selectedDevice.id
+            if (freshId === selectedDevice.id && !selectedDevice.host && (copied || !selectedDevice.username)) {
               void api.deleteDevice(selectedDevice.id).then(onChanged, () => undefined)
             }
             setFreshId(null)
+            setCopiedId(null)
             setSelected(null)
           }}
         />

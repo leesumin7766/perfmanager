@@ -70,3 +70,15 @@ describe('본문 문장은 상황에 맞게', () => {
     )
   })
 })
+
+describe('요청 방식이 글자에 보인다', () => {
+  it('GET은 주소 그대로, POST는 방식과 본문 종류를 붙인다', async () => {
+    const { requestText, simpleText } = await import('./load')
+    expect(requestText({ url: 'http://a.test/x', method: 'GET' })).toBe('http://a.test/x')
+    expect(requestText({ url: 'http://a.test/x', method: 'POST', body_kind: 'json' })).toBe('POST http://a.test/x · JSON 본문')
+    expect(requestText({ url: 'http://a.test/x', method: 'POST', body_kind: 'form' })).toBe('POST http://a.test/x · 폼 본문')
+    const text = simpleText({ url: 'http://a.test/x', users: 5, duration_sec: 60, think_sec: 0, method: 'POST', body_kind: 'json', body: 'SECRET' })
+    expect(text).toBe('POST http://a.test/x · JSON 본문 · 동시 접속자 5명 · 60초 · 요청 사이 0초 쉼')
+    expect(text).not.toContain('SECRET')
+  })
+})

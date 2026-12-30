@@ -652,6 +652,19 @@ def _write_llm_answers(sheet, formats, run_id: int, run) -> None:
 NOT_STARTED_LABELS = {"not_connected": "연결 안 됨", "start_failed": "시작하지 못함"}
 
 
+def simple_condition_text(simple: dict) -> str:
+    """주소 방식 조건의 글자. 화면(load.ts simpleText)과 같은 모양이다. POST만 요청 방식과 본문 종류를 붙인다. 본문 내용은 없다."""
+    url = simple.get("url", "")
+    if simple.get("method") == "POST":
+        kind = {"json": "JSON", "form": "폼"}.get(simple.get("body_kind"))
+        request = f"POST {url} · {kind} 본문" if kind else f"POST {url} · 본문"
+    else:
+        request = url
+    think = simple.get("think_sec", 0)
+    think_text = format(float(think), "g") if think is not None else "0"
+    return f"{request} · 동시 접속자 {simple.get('users', '')}명 · {simple.get('duration_sec', '')}초 · 요청 사이 {think_text}초 쉼"
+
+
 def _write_info(info, formats, run, project_name, targets, sheet_names, memory_bases, with_sheet) -> None:
     info.write_string(0, 0, "측정 정보", formats["title"])
     info.set_column(0, 0, 18)
@@ -670,6 +683,9 @@ def _write_info(info, formats, run, project_name, targets, sheet_names, memory_b
         ("측정 이름", run["name"]),
         ("상태", STATUS_LABELS.get(run["status"], run["status"])),
     ]
+    simple = (json.loads(run["job"] or "{}").get("simple") if run["job"] else None)
+    if isinstance(simple, dict):
+        pairs.append(("시험 조건", simple_condition_text(simple)))  # 화면의 시험 조건과 같은 글자
     row = 1
     for label, value in pairs:
         info.write_string(row, 0, label, formats["title"])

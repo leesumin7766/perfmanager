@@ -29,6 +29,7 @@ import { isDevice, isStreaming } from '../kinds'
 import { isNotStarted, measuredTargets, missingCell, targetStateLabel } from '../runTargets'
 import { joinLines, orderTargets, toLine, WINDOWS_METRICS } from '../series'
 import { stopView } from '../stopState'
+import { splitFailure } from '../failureText'
 import type { TargetState } from '../llm'
 
 function seconds(text: string | null): number | null {
@@ -90,7 +91,7 @@ function TargetTable({ targets }: { targets: RunTarget[] }) {
                     {targetStateLabel(target)}
                   </Badge>
                 </td>
-                <td className="long">{dashIfEmpty(target.error)}</td>
+                <td className="long">{target.error ? <FailureText text={target.error} /> : '-'}</td>
                 <td className="long">{missingCell(target, target.missing_metrics.map(metricLabel))}</td>
               </tr>
             ))}
@@ -388,7 +389,7 @@ function RunScreen({
           <ul>
             {notStarted.map((target) => (
               <li key={target.name}>
-                {targetLabel(target)}: {target.error ?? targetStateLabel(target)}
+                {targetLabel(target)}: {target.error ? splitFailure(target.error).reason : targetStateLabel(target)}
               </li>
             ))}
           </ul>
@@ -631,6 +632,23 @@ export function RunPage({ id, view }: { id: number; view: RunView | null }) {
         view={view}
       />
       <ErrorText message={live.error} />
+    </>
+  )
+}
+
+// 실패 이유는 한 줄로 보이고, 도구 출력 원문은 접어 둔다. 원문은 서버에서 이미 가려져 있다.
+function FailureText({ text }: { text: string }) {
+  const { reason, raw } = splitFailure(text)
+  if (raw === null) {
+    return <>{reason}</>
+  }
+  return (
+    <>
+      <span>{reason}</span>
+      <details className="failure-raw">
+        <summary>도구 출력 보기</summary>
+        <pre>{raw}</pre>
+      </details>
     </>
   )
 }
