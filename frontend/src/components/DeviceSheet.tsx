@@ -1,6 +1,6 @@
 // 장비 설정 옆 칸(28단계 파트 C). 맵의 장비를 누르거나 목록의 이름을 누르면 연다. 이 PC는 SelfSheet다.
 // 저장하고 연결 확인: 방금 저장한 값으로 확인한다. 비밀번호는 화면 상태에만 있고, 칸을 닫거나 성공하면 비운다.
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, type Device, type DevicePatch } from '../api'
 import { messageOf } from '../errors'
 import { formatBytes } from '../format'
@@ -25,10 +25,14 @@ export function DeviceSheet({
   onMeasuredChange,
   onAskDelete,
   onClose,
+  fresh = false,
+  onNewMeasure,
 }: {
   device: Device
   state: CheckState | undefined
   measured: boolean
+  fresh?: boolean // 장비 추가로 막 만든 장비: 주소부터 적고, 이름과 포트는 고급 설정에 접는다
+  onNewMeasure?: () => void // 연결되면 이 장비만 골라 새 측정 칸을 연다
   active: boolean // 이 탭이 보이는 중인지. 숨기면 비밀번호를 지운다.
   devices: Device[]
   onChanged: () => void
@@ -48,6 +52,16 @@ export function DeviceSheet({
   const [port, setPort] = useState(String(device.port ?? 22))
   const [username, setUsername] = useState(device.username ?? '')
   const [keyPath, setKeyPath] = useState(device.key_path ?? '')
+  const [nameEdited, setNameEdited] = useState(!fresh) // 새 장비의 이름은 고치기 전까지 주소를 따른다
+  const hostRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!fresh) {
+      return
+    }
+    // 장비 추가 메뉴가 닫히며 초점을 되돌리므로, 그 뒤에 주소 칸으로 옮긴다
+    const timer = window.setTimeout(() => hostRef.current?.focus(), 0)
+    return () => window.clearTimeout(timer)
+  }, [fresh])
   const [pasteError, setPasteError] = useState<string | null>(null) // 붙여 넣은 주소에 비밀번호가 들어 있을 때
   const [auth, setAuth] = useState<'password' | 'key'>(device.key_path ? 'key' : 'password')
   const [osKind, setOsKind] = useState<OsKind>(device.kind === 'windows' ? 'windows_remote' : (device.kind as OsKind))
@@ -141,6 +155,27 @@ export function DeviceSheet({
       : check.error ?? (outcome !== null && !outcome.ok && !outcome.fingerprintNeeded ? outcome.reason ?? '연결하지 못했습니다.' : null)
   const passwordEmpty = check.password === ''
 
+  const nameField = (
+                <Field label="이름" error={formError?.field === 'name' ? formError.text : null} name="name">
+                  {(control) => (
+                    <input
+                      {...control}
+                      value={name}
+                      onChange={(event) => {
+                        setNameEdited(true)
+                        setName(event.target.value)
+                      }}
+                    />
+                  )}
+                </Field>
+  )
+  const portField = (
+                <Field label="포트" error={formError?.field === 'port' ? formError.text : null} name="port">
+                  {(control) => (
+                    <input {...control} type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
+                  )}
+                </Field>
+  )
   return (
     <Sheet
       title={device.name}
@@ -213,9 +248,7 @@ export function DeviceSheet({
 
           <form id="device-form" className="stack" onSubmit={save}>
             <div className="fields">
-              <Field label="이름" error={formError?.field === 'name' ? formError.text : null} name="name">
-                {(control) => <input {...control} value={name} onChange={(event) => setName(event.target.value)} />}
-              </Field>
+              {!fresh && nameField}
               <div className="field os-field">
                 <span className="label" aria-hidden="true">
                   OS
@@ -235,10 +268,14 @@ export function DeviceSheet({
                 {(control) => (
                   <input
                     {...control}
+                    ref={hostRef}
                     value={host}
                     onChange={(event) => {
                       setPasteError(null)
                       setHost(event.target.value)
+                      if (!nameEdited) {
+                        setName(event.target.value)
+                      }
                     }}
                     onPaste={(event) => {
                       // 접속 명령을 붙여 넣으면 사용자, 주소, 포트, 키 경로 칸으로 나눈다. 나눌 수 없으면 그대로 둔다.
@@ -268,11 +305,7 @@ export function DeviceSheet({
                   />
                 )}
               </Field>
-              <Field label="포트" error={formError?.field === 'port' ? formError.text : null} name="port">
-                {(control) => (
-                  <input {...control} type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
-                )}
-              </Field>
+              {!fresh && portField}
               <Field label="사용자 이름" name="username">
                 {(control) => <input {...control} value={username} onChange={(event) => setUsername(event.target.value)} />}
               </Field>
@@ -308,6 +341,20 @@ export function DeviceSheet({
                   />
                 )}
               </Field>
+            )}
+            {fresh && (
+              <details className="more">
+                <summary>고급 설정</summary>
+                <div className="fields">
+                  {nameField}
+                  {portField}
+                </div>
+              </details>
+            )}
+            {onNewMeasure !== undefined && state?.outcome?.ok === true && (
+              <button type="button" onClick={onNewMeasure}>
+                이 장비로 새 측정
+              </button>
             )}
             <label className="check">
               <input type="checkbox" checked={measured} onChange={(event) => onMeasuredChange(event.target.checked)} />

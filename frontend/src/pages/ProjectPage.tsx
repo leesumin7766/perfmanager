@@ -271,6 +271,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
           resetSignal={resetSignal}
           onOpenStart={openStart}
           onStatusChange={setStatuses}
+          pcChosen={pcChosen}
         />
       </div>
 

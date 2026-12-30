@@ -102,6 +102,7 @@ export function MapView({
   onViewChange,
   onOpenStart,
   onStatusChange,
+  pcChosen = true,
 }: {
   projectId: number
   devices: Device[]
@@ -115,6 +116,7 @@ export function MapView({
   onViewChange: (view: 'map' | 'list') => void
   onOpenStart: () => void // 측정 시작 칸을 연다
   onStatusChange?: (statuses: Partial<Record<number, MapStatus>>) => void // 장비마다 연결 상태(측정 시작 칸의 점에 쓴다)
+  pcChosen?: boolean // 아직 등록하지 않은 이 PC를 새 측정 칸에서 고른 채인가(맵의 표시와 같게 한다)
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -126,6 +128,7 @@ export function MapView({
   const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
   const [forcedSince, setForcedSince] = useState<number | null>(null)
   const [selected, setSelected] = useState<number | 'self' | null>(null)
+  const [freshId, setFreshId] = useState<number | null>(null) // 장비 추가로 막 만든 장비(닫을 때 빈 채로면 지운다)
   const [hoverId, setHoverId] = useState<number | null>(null)
   const [focusId, setFocusId] = useState<number | null>(null)
   const [dragging, setDragging] = useState<{ id: number; offX: number; offY: number; startX: number; startY: number; moved: boolean } | null>(null)
@@ -303,6 +306,7 @@ export function MapView({
     try {
       const created = await api.createDevice(projectId, { name, ...body, map_x: spot.x, map_y: spot.y })
       setSelected(created.id)
+      setFreshId(created.id)
       setNotice(null)
       onChanged()
     } catch (caught) {
@@ -615,7 +619,8 @@ export function MapView({
   }))
   const selectedDevice = typeof selected === 'number' ? byId.get(selected) ?? null : null
   const selfSelected = selected === 'self' || selectedDevice?.kind === 'windows'
-  const selfMeasured = windowsDevice !== null && measuredIds.has(windowsDevice.id)
+  // 아직 등록하지 않은 이 PC는 새 측정 칸에서 고른 상태를 그대로 보인다
+  const selfMeasured = windowsDevice !== null ? measuredIds.has(windowsDevice.id) : pcChosen
 
   return (
     <div className="map-view">
@@ -902,7 +907,20 @@ export function MapView({
             onChosenChange(on ? [...chosenIds.filter((id) => id !== selectedDevice.id), selectedDevice.id] : chosenIds.filter((id) => id !== selectedDevice.id))
           }
           onAskDelete={askDelete}
-          onClose={() => setSelected(null)}
+          fresh={freshId === selectedDevice.id}
+          onNewMeasure={() => {
+            onChosenChange([selectedDevice.id])
+            setSelected(null)
+            onOpenStart()
+          }}
+          onClose={() => {
+            // 장비 추가로 막 만든 장비를 접속 정보 없이 닫으면 남기지 않는다. 사용자가 만든 다른 장비는 그대로 둔다.
+            if (freshId === selectedDevice.id && !selectedDevice.host && !selectedDevice.username) {
+              void api.deleteDevice(selectedDevice.id).then(onChanged, () => undefined)
+            }
+            setFreshId(null)
+            setSelected(null)
+          }}
         />
       )}
       {confirmDevice !== null && (
