@@ -345,6 +345,20 @@ class RunRename(InputModel):
     name: Name
 
 
+class SeriesIn(RunCreate):
+    """차례로 재기: 측정 본문과 같은데, 접속자 수 목록과 사이 쉬는 시간을 더 받는다(부하 주소 방식만)."""
+    users: list[Annotated[StrictInt, Field(ge=1, le=1000)]] = Field(min_length=2, max_length=10)
+    rest_sec: Annotated[StrictInt, Field(ge=0, le=600)] = 10
+
+    @model_validator(mode="after")
+    def check_series(self):
+        if len(set(self.users)) != len(self.users):
+            raise ValueError("접속자 수가 같은 값으로 두 번 들어 있습니다.")
+        if self.job is None or self.job.type != "load" or self.job.simple is None:
+            raise ValueError("차례로 재기는 부하 주소 방식에서만 쓸 수 있습니다.")
+        return self
+
+
 # pydantic 오류 종류 → 화면 문장. 입력값(input)은 여기로 넘기지 않는다.
 ERROR_MESSAGES = {
     "missing": "필수 항목입니다.",

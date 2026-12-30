@@ -1,0 +1,158 @@
+"""차례로 재기(30단계 사이클 16): 접속자 수마다 측정 하나씩, 실패와 직접 종료, 409, 종료, 값 검사.
+
+부하 도구는 가짜다(test_load_api의 env와 files를 쓴다). FAKE_MODE로 정상(ok), 빈 값(empty), 멈춤(stall)을 고른다.
+"""
+
+import time
+from contextlib import closing
+
+import pytest
+
+from perfmanager.db import connect
+from test_load_api import _project, env, files  # noqa: F401 - fixtures
+
+
+def _series_body(files, users, rest_sec=0, **extra):
+    body = {
+        "name": "차례",
+        "device_ids": [],
+        "interval_sec": 1,
+        "users": users,
+        "rest_sec": rest_sec,
+        "job": {"type": "load", "tool": "k6", "tool_path": files["k6"],
+                "simple": {"url": "http://a.test/x", "users": 1, "duration_sec": 5, "think_sec": 0}},
+    }
+    body.update(extra)
+    return body
+
+
+def _wait_until(predicate, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def _runs_of(project):
+    with closing(connect()) as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, name, status FROM runs WHERE project_id = ? ORDER BY id", (project,))]
+
+
+def _series_done(client):
+    return _wait_until(lambda: client.get("/api/series/active").json() is None, 60)
+
+
+def test_series_runs_each_user_count_in_turn(env, files):  # noqa: F811
+    app, client, fakes, clock = env
+    project = _project(client)
+    response = client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3]))
+    assert response.status_code == 201, response.text
+    assert response.json()["total"] == 2
+    assert _series_done(client)
+    runs = _runs_of(project)
+    assert [r["name"] for r in runs] == ["차례 2명", "차례 3명"]
+    assert [r["status"] for r in runs] == ["completed", "completed"]
+
+
+def test_busy_series_refuses_other_runs_and_series_during_rest(env, files):  # noqa: F811
+    app, client, fakes, clock = env
+    project = _project(client)
+    assert client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3], rest_sec=5)).status_code == 201
+    assert _wait_until(lambda: (client.get("/api/series/active").json() or {}).get("state", {}).get("status") == "rest", 30)
+    other = client.post(f"/api/projects/{project}/runs", json={"name": "다른", "device_ids": [], "interval_sec": 1,
+                                                                "job": {"type": "load", "tool": "k6", "tool_path": files["k6"], "script_path": files["script"]}})
+    assert other.status_code == 409
+    assert client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3])).status_code == 409
+    active = client.get("/api/series/active").json()
+    assert active["users"] == [2, 3] and active["state"]["status"] == "rest" and active["next_at"]
+    client.post(f"/api/series/{active['id']}/stop")
+    assert _series_done(client)
+
+
+def test_failed_run_stops_the_rest(env, files, monkeypatch):  # noqa: F811
+    app, client, fakes, clock = env
+    monkeypatch.setenv("FAKE_MODE", "empty")  # 값이 하나도 없이 끝나는 가짜 도구
+    project = _project(client)
+    assert client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3, 4])).status_code == 201
+    assert _series_done(client)
+    assert len(_runs_of(project)) == 1  # 첫 측정이 실패해서 나머지는 시작하지 않았다
+    state = app.state.series._current.reason
+    assert state is not None and "실패" in state
+
+
+def test_user_stop_of_the_current_run_keeps_the_rest_from_running(env, files, monkeypatch):  # noqa: F811
+    app, client, fakes, clock = env
+    monkeypatch.setenv("FAKE_MODE", "stall")
+    project = _project(client)
+    assert client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3, 4])).status_code == 201
+    run_id = _runs_of(project)[0]["id"]
+    assert _wait_until(lambda: app.state.runs.get(run_id) is not None, 10)
+    assert client.post(f"/api/runs/{run_id}/stop", json={}).status_code == 200
+    assert _series_done(client)
+    assert len(_runs_of(project)) == 1
+    assert "직접 종료" in app.state.series._current.reason or "멈춰" in app.state.series._current.reason
+
+
+def test_stop_series_cancels_the_rest_and_ends_the_current_run(env, files, monkeypatch):  # noqa: F811
+    app, client, fakes, clock = env
+    monkeypatch.setenv("FAKE_MODE", "stall")
+    project = _project(client)
+    series_id = client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3, 4])).json()["id"]
+    run_id = _runs_of(project)[0]["id"]
+    assert _wait_until(lambda: app.state.runs.get(run_id) is not None, 10)
+    stopped = client.post(f"/api/series/{series_id}/stop")
+    assert stopped.status_code == 200
+    assert _series_done(client)
+    assert len(_runs_of(project)) == 1
+    assert client.post(f"/api/series/{series_id}/stop").status_code == 404
+
+
+@pytest.mark.parametrize("change", [
+    {"users": [5]},
+    {"users": list(range(1, 12))},
+    {"users": [10, 10]},
+    {"users": [0, 5]},
+    {"users": [1001, 5]},
+    {"rest_sec": 601},
+    {"job": None},
+])
+def test_bad_series_bodies_are_refused(env, files, change):  # noqa: F811
+    app, client, fakes, clock = env
+    project = _project(client)
+    body = _series_body(files, [2, 3])
+    body.update(change)
+    assert client.post(f"/api/projects/{project}/series", json=body).status_code == 422
+    assert app.state.series.active() is None
+
+
+def test_shutdown_leaves_no_series_thread(env, files, monkeypatch):  # noqa: F811
+    app, client, fakes, clock = env
+    monkeypatch.setenv("FAKE_MODE", "stall")
+    project = _project(client)
+    client.post(f"/api/projects/{project}/series", json=_series_body(files, [2, 3]))
+    thread = app.state.series._current.thread
+    assert thread.is_alive()
+    app.state.series.shutdown()
+    assert not thread.is_alive()
+
+
+SECRET_PASSWORD = "SECRET-PW-98765"
+
+
+def test_passwords_never_reach_the_db_responses_or_errors(env, files):  # noqa: F811
+    app, client, fakes, clock = env
+    project = _project(client)
+    body = _series_body(files, [2, 3], passwords={"99": SECRET_PASSWORD})
+    response = client.post(f"/api/projects/{project}/series", json=body)
+    assert SECRET_PASSWORD not in response.text
+    assert client.get("/api/series/active").status_code == 200
+    assert SECRET_PASSWORD not in client.get("/api/series/active").text
+    _series_done(client)
+    with closing(connect()) as conn:
+        dump = "\n".join(str(tuple(row)) for table in ("runs", "run_targets", "samples")
+                         for row in conn.execute(f"SELECT * FROM {table}"))
+    assert SECRET_PASSWORD not in dump
+    assert SECRET_PASSWORD not in client.get("/api/projects/%d/runs" % project).text

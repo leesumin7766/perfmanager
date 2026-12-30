@@ -311,6 +311,9 @@ class FakeWindows:
     def missing_metrics(self):
         return []
 
+    def wait_ready(self, timeout_sec):
+        return self.status == "running"  # 실제 수집기처럼 머리글 대신 시작 여부로 준비를 알린다
+
 
 class FakeLinux:
     def __init__(self, name, ssh_target, log_path, on_sample, interval_sec, duration_sec, owner):

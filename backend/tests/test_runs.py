@@ -15,6 +15,9 @@ SECRET = "pw-should-never-leak-123"
 
 
 class FakeWindows:
+    def wait_ready(self, timeout_sec):
+        return self.status == "running"  # 실제 수집기처럼 시작 여부로 준비를 알린다
+
     def __init__(self, name, log_path, on_sample, interval_sec, owner):
         self.name = name
         self.log_path = log_path

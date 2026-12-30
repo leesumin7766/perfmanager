@@ -22,7 +22,9 @@ def get_manager(request: Request) -> RunManager:
 
 
 @router.post("/projects/{project_id}/runs", status_code=201)
-def create_run(project_id: Id, body: RunCreate, runs: RunManager = Depends(get_manager)):
+def create_run(project_id: Id, body: RunCreate, request: Request, runs: RunManager = Depends(get_manager)):
+    if request.app.state.series.busy():
+        raise HTTPException(409, "차례로 재는 중이라 다른 측정을 시작할 수 없습니다. 차례가 끝나거나 멈춘 뒤에 시작하세요.")
     try:
         return runs.start(project_id, body)
     except RunError as error:
@@ -97,9 +99,10 @@ def delete_run(run_id: Id, runs: RunManager = Depends(get_manager)):
 
 
 @router.post("/runs/{run_id}/stop")
-def stop_run(run_id: Id, body: RunStop | None = None, runs: RunManager = Depends(get_manager)):
+def stop_run(run_id: Id, request: Request, body: RunStop | None = None, runs: RunManager = Depends(get_manager)):
     try:
         result = runs.stop(run_id, body.force if body else False)
+        request.app.state.series.notice_user_stop(run_id)  # 차례 중이면 남은 차례는 하지 않는다
     except RunStarting:
         raise HTTPException(409, "측정을 시작하는 중입니다. 시작이 끝난 뒤 다시 시도하세요.") from None
     except FinishPending as error:
