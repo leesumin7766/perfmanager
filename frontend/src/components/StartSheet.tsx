@@ -220,6 +220,12 @@ export function StartSheet({
 
   // 고른 채로 시작하면 이 PC를 그때 등록한다. 한 번만 등록하고(ref), 등록만 되고 시작에 실패해도 그대로 둔다.
   const pcRegisteredRef = useRef<Device | null>(null)
+  // 장비 목록에 이 PC가 나타나면 등록은 끝난 것이다. 그 뒤로 지운 장비 번호를 보내지 않도록 비운다.
+  useEffect(() => {
+    if (pcRegisteredRef.current !== null && devices.some((device) => device.id === pcRegisteredRef.current?.id)) {
+      pcRegisteredRef.current = null
+    }
+  }, [devices])
   async function registerPc(): Promise<Device | null> {
     if (pcRegisteredRef.current !== null) {
       return pcRegisteredRef.current

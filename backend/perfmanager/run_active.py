@@ -18,6 +18,7 @@ from .jobs.load import LoadJob
 from .selfusage import SELF_NAME, SelfSampler
 from .ssh import ConnectStepError, HostKeyError, SshTarget
 
+LATE_VALUE_GRACE_SEC = 2  # 고른 시간이 끝난 뒤 늦게 온 값을 기다리는 시간(한 간격에 더한다)
 LINUX_EXTRA_SEC = 90  # 서버의 vmstat이 측정 종료보다 먼저 끝나지 않게 더하는 시간(다른 장비 시작을 최대 60초 기다린다)
 LINUX_START_WORKERS = 8  # Linux 장비는 이만큼까지 동시에 시작한다
 NOT_CONNECTED = "not_connected"
@@ -82,6 +83,8 @@ class Target:
     stopped: bool = False  # Windows: 수집기를 멈췄다
     fetched: bool = False  # Linux: 로그를 받아 왔다
     done: bool = False  # Linux: 더 할 일이 없다(저장했거나 포기했다)
+    times: set = field(default_factory=set)  # 고른 시간에서 저장하기로 받은 서로 다른 시각(한도를 셈)
+    newest: str | None = None  # 이 장비의 값 가운데 가장 늦은 시각(버린 값도 셈). 이보다 늦은 값이 와야 그 시각의 지표가 다 온 것이다
 
 
 def _connection_blocked(device: dict, password: str | None) -> str | None:
@@ -114,6 +117,16 @@ def _connect_message(error: ConnectStepError) -> str:
     return str(error)
 
 
+def _settled(target: "Target", quota: int) -> bool:
+    """고른 시간의 값이 다 왔는가: 서로 다른 시각이 한도만큼 있고, 그 뒤의 시각이 하나라도 왔다.
+    한도를 채운 시각의 지표는 같은 줄로 함께 오므로, 더 늦은 값이 왔다면 그 시각은 끝난 것이다."""
+    if quota <= 0:
+        return True
+    if len(target.times) < quota or target.newest is None:
+        return False
+    return target.newest > max(target.times)
+
+
 class ActiveRun:
     def __init__(self, run_id: int, run_dir: Path, factories: Factories, interval_sec: int, *,
                  clock, watch_sec: float, retry_sec: float, on_done):
@@ -127,6 +140,7 @@ class ActiveRun:
         self.last_error: str | None = None
         self.finished = False
         self.end_epoch: float | None = None
+        self.duration_sec: int | None = None  # 고른 측정 시간(직접 종료면 None)
         self.ended_at: str | None = None
         self._factories = factories
         self._clock = clock
@@ -219,6 +233,7 @@ class ActiveRun:
         allow_missing이면 그대로 진행한다. DB 오류처럼 장비와 관계없는 실패는 그대로 올린다
         (호출한 쪽이 측정 전체를 취소한다)."""
         self.writer.start()
+        self.duration_sec = duration_sec
         connected = [d for d in devices if d["kind"] in CONNECTED_KINDS]
         if connected:
             # 접속하는 장비는 종류가 섞여도 모두 동시에 시작한다(최대 LINUX_START_WORKERS)
@@ -386,15 +401,28 @@ class ActiveRun:
         target.collector = collector
         run_store.set_remote_info(self.run_id, name, collector.remote_info or {}, collector.clock_offset_sec)
 
+    def _quota(self) -> int | None:
+        """고른 시간에서 장비마다 남길 값의 수(시간 // 간격). 직접 종료면 None이다."""
+        if self.duration_sec is None or self.interval_sec <= 0:
+            return None
+        return self.duration_sec // self.interval_sec
+
     def _put_live(self, target: Target, sample) -> None:
-        """원격 Windows와 Mac의 값. 다른 장비가 시작하기를 기다리는 동안에도 값이 오므로,
-        Linux와 같이 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함)."""
+        """Windows, 원격 Windows, Mac의 값. 다른 장비가 시작하기를 기다리는 동안에도 값이 오므로,
+        Linux와 같이 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함). 고른 시간이면 장비마다 한도를 넘기지 않는다."""
         with self._state:
             if self.started_at is None:
                 target.pending.append(sample)  # 시작 시각이 정해지면 begin이 고른다
                 return
             if sample.time < self.started_at or (self.ended_at is not None and sample.time > self.ended_at):
                 return
+            if target.newest is None or sample.time > target.newest:
+                target.newest = sample.time
+            quota = self._quota()
+            if quota is not None and sample.time not in target.times:
+                if len(target.times) >= quota:
+                    return  # 한도를 채운 시각 뒤의 시각은 버린다. 채운 시각의 나머지 지표는 남긴다
+                target.times.add(sample.time)
         self.writer.put(target.name, sample)
 
     def _start_windows(self, device: dict) -> None:
@@ -406,7 +434,7 @@ class ActiveRun:
         try:
             collector = self._factories.windows(
                 name, self.run_dir / f"{device['id']}-windows.csv",
-                lambda sample, n=name: self.writer.put(n, sample), self.interval_sec)
+                lambda sample, t=target: self._put_live(t, sample), self.interval_sec)
             collector.start()
         except Exception as error:
             self._not_started(target, START_FAILED, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}")
@@ -468,6 +496,12 @@ class ActiveRun:
             all_failed = bool(devices) and all(t.status == "failed" for t in devices) and job_done
             now = self._clock()
             end_due = self.end_epoch is not None and now >= self.end_epoch
+            # 고른 시간이면 끝난 뒤에도 늦게 온 값을 기다린다. 장비마다 한도를 채우거나 한 간격 + 2초가 지나면 끝낸다.
+            quota = self._quota()
+            if end_due and quota is not None and now < self.end_epoch + self.interval_sec + LATE_VALUE_GRACE_SEC:
+                waiting = any(t.kind in STREAMING_KINDS and t.start_result is None and t.status == "running"
+                              and not _settled(t, quota) for t in self.targets.values())
+                end_due = not waiting
             retry_due = self._retry_at is not None and now >= self._retry_at
         for target in to_stop:
             try:
@@ -602,6 +636,14 @@ class ActiveRun:
                     self._fail(target, target.collector.error or "수집이 실패했습니다.")
         # 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함). 원본 로그는 그대로 둔다.
         keep = [(target.name, s) for s in target.pending if self.started_at <= s.time <= self.ended_at]
+        quota = self._quota()
+        if quota is not None:
+            # 서로 다른 시각을 앞에서부터 한도만큼 고르고, 그 시각의 지표는 모두 남긴다
+            allowed: list[str] = []
+            for _name, s in keep:
+                if s.time not in allowed and len(allowed) < quota:
+                    allowed.append(s.time)
+            keep = [(n, s) for n, s in keep if s.time in allowed]
         if keep:
             try:
                 run_store.save_samples(self.run_id, keep)

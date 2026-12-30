@@ -88,6 +88,7 @@ class FakeLinux:
         self.stop_errors: list[Exception] = []  # 다음 stop 호출들이 차례로 낼 오류
         self.deliver = 3  # stop이 성공하면 넘길 값 수
         self.times = None  # 넘길 값의 시각(없으면 지금 시각)
+        self.script = None  # (시각, 지표, 값) 목록. 있으면 mem_percent 대신 이것을 넘긴다
         self.delay = 0.0
         self.stops = 0
         self.remote_info = {"pid": 4242, "path": "/home/tester/.perfmanager/vmstat-0123456789abcdef.log"}
@@ -108,6 +109,11 @@ class FakeLinux:
             raise self.stop_errors.pop(0)
         # 기본 시각은 이 측정의 started_at이다. 실제 vmstat 값은 시작 뒤, 종료 전에만 나온다.
         default = latest_started_at()
+        if self.script is not None:
+            for moment, metric, value in self.script:
+                self._on_sample(Sample(moment, self.name, metric, value))
+            self.status = "stopped"
+            return
         for i in range(self.deliver):
             moment = self.times[i] if self.times else default
             self._on_sample(Sample(moment, self.name, "mem_percent", float(i)))
