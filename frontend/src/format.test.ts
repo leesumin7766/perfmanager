@@ -139,7 +139,7 @@ describe('가로축 경과 시간 눈금', () => {
 
 describe('LLM 표시 형식', () => {
   it('초 단위는 10초 미만이면 소수 둘째 자리', () => {
-    expect(formatSeconds(0.0185)).toBe('0.02초')
+    expect(formatSeconds(0.0185)).toBe('19ms')  // 0.1초보다 짧으면 ms
     expect(formatSeconds(12.345)).toBe('12.3초')
     expect(formatSeconds(null)).toBe('-')
   })

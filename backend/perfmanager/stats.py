@@ -72,9 +72,13 @@ def find_gaps(
     return gaps
 
 
+LATE_SLACK_SEC = 2  # 작업이 끝난 뒤 닫히기까지 늦게 온 값을 기다리는 여유(run_active.LATE_VALUE_GRACE_SEC와 같다)
+
+
 def build_stats(run_id: int, interval_sec: int, started_at: str | None, ended_at: str | None,
                 running: bool, targets: list[str], samples: list[tuple[str, str, str, float]],
-                no_gap_targets: frozenset = frozenset(), interval_overrides: dict[str, int] | None = None) -> dict:
+                no_gap_targets: frozenset = frozenset(), interval_overrides: dict[str, int] | None = None,
+                job_targets: frozenset = frozenset()) -> dict:
     """측정 통계. samples는 (대상, 지표, 시각, 값)이다. 저장된 값만 쓰고 반올림하지 않는다.
     no_gap_targets는 측정 공백을 계산하지 않을 대상이다(LLM 대상은 값이 띄엄띄엄 있는 것이 정상이다)."""
     values: dict[str, dict[str, list[float]]] = {}
@@ -90,5 +94,14 @@ def build_stats(run_id: int, interval_sec: int, started_at: str | None, ended_at
         times = [parse_time(t) for t in sorted(moments.get(name, set()))]
         interval = (interval_overrides or {}).get(name, interval_sec)  # 부하 대상은 측정 간격과 관계없이 1초 기준이다
         gaps = [] if name in no_gap_targets else find_gaps(times, interval, started, ended, running)
-        result.append({"name": name, "metrics": metrics, "gaps": gaps})
+        # 끊긴 장비(사이클 40): 마지막 값 시각과, 값이 측정 시간보다 짧으면 그 까지의 초. 없는 값은 0으로 채우지 않는다.
+        last = max(moments[name]) if moments.get(name) else None
+        covered = (parse_time(last) - started).total_seconds() if last and started else None
+        measured = (ended - started).total_seconds() if started and ended else None
+        # 측정은 작업이 끝난 뒤 한 간격 + 2초 안에 닫히므로, 그 여유만큼은 "짧음"이 아니다
+        # 작업 대상(부하, LLM)은 기준이 작업이 끝난 시각인데 DB에 없으므로 "짧음"을 보지 않는다
+        short = (name not in job_targets and covered is not None and measured is not None
+                 and covered + interval + LATE_SLACK_SEC < measured)
+        result.append({"name": name, "metrics": metrics, "gaps": gaps, "last_at": last,
+                       "short_until_sec": round(covered) if short else None})
     return {"run_id": run_id, "targets": result}

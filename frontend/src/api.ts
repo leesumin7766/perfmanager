@@ -432,7 +432,13 @@ type SampleList = { target: string; metric: string; samples: SamplePoint[] }
 export type MetricSummary = { count: number; avg: number; max: number; p95: number }
 export type RunStats = {
   run_id: number
-  targets: { name: string; metrics: Record<string, MetricSummary>; gaps: { start: string; end: string; seconds: number }[] }[]
+  targets: {
+    name: string
+    metrics: Record<string, MetricSummary>
+    gaps: { start: string; end: string; seconds: number }[]
+    last_at?: string | null // 마지막 값의 시각. 값이 없으면 null
+    short_until_sec?: number | null // 값이 측정 시간보다 일찍 끊겼으면 그 시점까지의 초(끊긴 장비)
+  }[]
 }
 
 export type ToolItem = 'java' | 'jmeter' | 'k6'

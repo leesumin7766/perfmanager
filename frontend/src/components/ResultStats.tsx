@@ -1,6 +1,6 @@
 import type { RunStats, RunTarget } from '../api'
 import { ErrorText } from './common'
-import { formatDuration, formatMetricValue, metricLabel, targetLabel } from '../format'
+import { formatDuration, formatMetricValue, metricLabel, shortUntilText, targetLabel } from '../format'
 import { hasMixedMemory, metricsFor } from '../series'
 import type { FetchState } from '../hooks'
 import { Skeleton, Tip } from './ui'
@@ -51,6 +51,9 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
                     <tr key={`${target.name}:${metric}`}>
                       <td>
                         {index === 0 ? targetLabel(target) : <span className="sr-only">{targetLabel(target)}</span>}
+                        {index === 0 && byName.get(target.name)?.last_at && (
+                          <span className="cell-sub">마지막 값 {byName.get(target.name)?.last_at?.slice(11)}</span>
+                        )}
                         {index === 0 && target.kind === 'self' && (
                           <>
                             {' '}
@@ -59,7 +62,12 @@ export function ResultStats({ targets, stats }: { targets: RunTarget[]; stats: F
                         )}
                       </td>
                       <td>{metricLabel(metric)}</td>
-                      <td className="num">{formatMetricValue(metric, summary?.avg)}</td>
+                      <td className="num">
+                        {formatMetricValue(metric, summary?.avg)}
+                        {byName.get(target.name)?.short_until_sec != null && (
+                          <span className="cell-sub">{shortUntilText(byName.get(target.name)?.short_until_sec ?? 0)}</span>
+                        )}
+                      </td>
                       <td className="num">{formatMetricValue(metric, summary?.max)}</td>
                       <td className="num">{formatMetricValue(metric, summary?.p95)}</td>
                       <td className="num">{summary ? String(summary.count) : '-'}</td>

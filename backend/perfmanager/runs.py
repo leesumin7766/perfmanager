@@ -8,7 +8,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import run_store
+from . import keepawake, load_results, run_store
 from .config import data_dir
 from .db import connect, now_text
 from .jobs import load as load_job
@@ -186,6 +186,7 @@ class RunManager:
             worker = threading.Thread(target=self._finish_quietly, args=(run,), daemon=True)
             worker.start()
             worker.join(wait_sec)
+        keepawake.default.shutdown()  # 서버가 꺼지면 절전 막기를 반드시 되돌린다
 
     @staticmethod
     def _finish_quietly(run: ActiveRun) -> None:
@@ -258,6 +259,33 @@ class RunManager:
         return selected, passwords
 
 
+def _interrupted(targets: list[dict]) -> bool:
+    return any(t["error"] and INTERRUPTED_TEXT in t["error"] for t in targets)
+
+
+_PARTIAL_LOCK = threading.Lock()  # 같은 측정을 두 요청이 동시에 읽지 않게 한다
+_PARTIAL_TRIED: set[int] = set()  # 이 서버가 한 번 시도한 측정(성공이든 실패든 다시 읽지 않는다)
+
+
+def _recover_partial(run_id: int, info: dict) -> dict | None:
+    """멈춘 측정의 결과 파일을 한 번만 읽어 job_result에 저장한다. 읽지 못하면 None이고, 다시 읽지 않는다."""
+    job = info.get("job") or {}
+    if job.get("type") != "load":
+        return None
+    with _PARTIAL_LOCK:
+        if run_id in _PARTIAL_TRIED:
+            return None
+        _PARTIAL_TRIED.add(run_id)
+        path = data_dir() / "runs" / str(run_id) / "result.csv"
+        result = load_results.read_partial_result(job.get("tool", "k6"), path)
+        if result is None:
+            return None
+        with closing(connect()) as conn, conn:
+            conn.execute("UPDATE runs SET job_result = ? WHERE id = ? AND job_result IS NULL",
+                         (json.dumps(result, ensure_ascii=False), run_id))
+        return result
+
+
 def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
     """측정 정보. 진행 중이면 장비 상태와 종료 상태는 메모리 기준이다."""
     with closing(connect()) as conn:
@@ -273,6 +301,8 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
                                       if t["kind"] in DEVICE_KINDS and t["start_result"] is not None)
     info["job"] = json.loads(info["job"]) if info.get("job") else None  # 작업 설정(객체). API 키는 없다
     info["job_result"] = json.loads(info["job_result"]) if info.get("job_result") else None  # 부하 전체 결과
+    if info["job_result"] is None and info.get("status") == "failed" and _interrupted(targets):
+        info["job_result"] = _recover_partial(run_id, info)  # 멈춘 측정: 결과 파일을 한 번만 읽어 저장한다
     info["stopping"] = False
     info["last_error"] = None
     active = manager.get(run_id) if manager else None
@@ -308,6 +338,10 @@ def _remove_scratch_scenario(run_id: int, job_text: str | None) -> None:
         pass  # 없으면 그대로 둔다
 
 
+# 비정상 종료로 멈춘 측정의 장비 문장. 화면과 복구 판단이 이 상수를 함께 쓴다(문구를 바꾸면 여기만 고친다).
+INTERRUPTED_TEXT = "perfmanager가 비정상 종료되어 측정이 중단되었습니다."
+
+
 def recover_interrupted() -> int:
     """비정상 종료로 진행 중으로 남은 측정을 failed로 바꾼다. 이미 끝난 장비는 바꾸지 않는다."""
     with closing(connect()) as conn, conn:
@@ -319,7 +353,7 @@ def recover_interrupted() -> int:
                     "SELECT name, status, remote_info FROM run_targets WHERE run_id = ?", (run["id"],)).fetchall():
                 if target["status"] != "running":
                     continue
-                message = "perfmanager가 비정상 종료되어 측정이 중단되었습니다."
+                message = INTERRUPTED_TEXT
                 if target["remote_info"]:
                     remote = json.loads(target["remote_info"])
                     message += f" 서버의 PID {remote.get('pid')}, 로그 {remote.get('path')}를 직접 정리하세요."

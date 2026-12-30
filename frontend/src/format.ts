@@ -112,9 +112,18 @@ export function metricLabel(metric: string): string {
 }
 
 // 초 단위 값: 10초 미만은 소수점 둘째 자리, 그 밖은 첫째 자리. 없으면 -
+// 0.1초보다 짧은 값은 ms로 보인다(10ms 미만은 소수 한 자리, 그 이상은 정수). 정확히 0은 "0초"다.
 export function formatSeconds(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return '-'
+  }
+  if (value === 0) {
+    return '0초'
+  }
+  const magnitude = Math.abs(value)
+  if (magnitude < 0.1) {
+    const ms = magnitude * 1000
+    return `${value < 0 ? '-' : ''}${ms < 10 ? ms.toFixed(1) : Math.round(ms).toString()}ms`
   }
   return `${value < 10 ? value.toFixed(2) : value.toFixed(1)}초`
 }
@@ -204,6 +213,10 @@ export function formatDiff(metric: string, diff: number | null): string {
     const sign = rounded > 0 ? '+' : rounded < 0 ? '-' : ''
     return `${sign}${Math.abs(rounded).toFixed(1)}%p`
   }
+  if (metric.startsWith('llm_') && metric.endsWith('_sec')) {
+    const text = formatSeconds(Math.abs(diff))
+    return diff === 0 ? text : `${diff > 0 ? '+' : '-'}${text}`
+  }
   const text = formatRate(Math.abs(diff))
   if (text === formatRate(0)) {
     return text
@@ -240,4 +253,12 @@ export function formatElapsedTick(totalSeconds: number): string {
     parts.push(`${units[index]}${labels[index]}`)
   }
   return parts.join(' ')
+}
+
+// 끊긴 장비의 값이 어디까지 있는지(사이클 40): 평균 옆에 "2분까지"처럼 짧게 보인다.
+export function shortUntilText(seconds: number): string {
+  if (Math.round(seconds) < 60) {
+    return `${Math.max(1, Math.round(seconds))}초까지`
+  }
+  return `${Math.max(1, Math.round(seconds / 60))}분까지`
 }

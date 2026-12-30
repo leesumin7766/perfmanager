@@ -1,6 +1,7 @@
 """진행 중인 측정 하나의 상태: 장비, 저장, 감시, 종료. 종료는 다시 시도할 수 있게 만든다."""
 
 import threading
+from datetime import datetime, timedelta
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from .collectors.linux import LinuxCollector
 from .collectors.mac import MacCollector
 from .collectors.windows import WindowsCollector
 from .collectors.windows_remote import WindowsRemoteCollector
+from . import keepawake
 from .db import now_text
 from .rules import CONNECTED_KINDS, DEVICE_KINDS, STREAMING_KINDS
 from .jobs.llm import LlmJob
@@ -122,6 +124,23 @@ def _connect_message(error: ConnectStepError) -> str:
 
 
 VALUE_QUIET_SEC = 0.5  # 한도를 채운 뒤 이만큼 값이 없으면 한 시각의 지표가 다 온 것으로 본다(한 시각은 한 번에 온다)
+
+
+def _moment_after(text: str, seconds: int) -> str:
+    return (datetime.strptime(text, "%Y-%m-%d %H:%M:%S") + timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _awaiting_last_value(target: "Target", job_end: str, interval: int, now: float) -> bool:
+    """작업이 끝난 시각까지의 값을 아직 기다려야 하는가.
+    값이 하나도 없으면 첫 값을 기다린다. 끝난 시각보다 앞이면, 다음 값(마지막 + 간격)이 끝난 시각 안에 올 때만 기다린다.
+    끝난 시각의 값이 왔으면 같은 시각의 나머지 지표가 올 때까지(조용해질 때까지) 기다린다."""
+    if target.newest is None:
+        return True
+    if target.newest > job_end:
+        return False
+    if target.newest < job_end:
+        return _moment_after(target.newest, interval) <= job_end
+    return target.last_at is None or now - target.last_at < VALUE_QUIET_SEC
 
 
 def _settled(target: "Target", quota: int, now: float) -> bool:
@@ -419,6 +438,12 @@ class ActiveRun:
             return None
         return self.duration_sec // self.interval_sec
 
+    def _job_cutoff(self) -> str | None:
+        """작업이 끝난 시각(DB 형식). 이 뒤의 값은 저장하지 않는다. 작업이 아직 끝나지 않았으면 None."""
+        if self._job_end_text is not None:
+            return self._job_end_text
+        return self._job.ended_at if self._job is not None and self._job.finished else None
+
     def _put_live(self, target: Target, sample) -> None:
         """Windows, 원격 Windows, Mac의 값. 다른 장비가 시작하기를 기다리는 동안에도 값이 오므로,
         Linux와 같이 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함). 고른 시간이면 장비마다 한도를 넘기지 않는다."""
@@ -428,12 +453,12 @@ class ActiveRun:
                 return
             if sample.time < self.started_at or (self.ended_at is not None and sample.time > self.ended_at):
                 return
-            job_end = self._job_end_text or (self._job.ended_at if self._job is not None else None)
+            if target.newest is None or sample.time > target.newest:
+                target.newest = sample.time  # 버리는 값도 센다(작업이 끝난 뒤 기다림이 여기서 풀린다)
+            target.last_at = self._clock()
+            job_end = self._job_cutoff()
             if job_end is not None and sample.time > job_end:
                 return  # 작업이 끝난 뒤의 값은 저장하지 않는다
-            if target.newest is None or sample.time > target.newest:
-                target.newest = sample.time
-            target.last_at = self._clock()
             quota = self._quota()
             if quota is not None and sample.time not in target.times:
                 if len(target.times) >= quota:
@@ -490,6 +515,7 @@ class ActiveRun:
         for target, samples in waiting:
             for sample in samples:
                 self._put_live(target, sample)
+        keepawake.default.acquire(self.run_id)  # 측정하는 동안 Windows가 절전에 들어가지 않게 한다
         threading.Thread(target=self._watch, name="run-watch", daemon=True).start()
 
     # ---- 감시 ----
@@ -531,7 +557,7 @@ class ActiveRun:
                 limit = self._job_seen_at + self.interval_sec + LATE_VALUE_GRACE_SEC
                 job_wait = now < limit and any(
                     t.kind in STREAMING_KINDS and t.start_result is None and t.status == "running"
-                    and (t.newest is None or t.newest < self._job_end_text)
+                    and _awaiting_last_value(t, self._job_end_text, self.interval_sec, now)
                     for t in self.targets.values())
             job_end = job_finished and not job_wait
             end_due = self.end_epoch is not None and now >= self.end_epoch
@@ -611,6 +637,7 @@ class ActiveRun:
                     self.last_error = "; ".join(failures)
                 raise FinishPending(self.last_error)
             self._finalize()
+            keepawake.default.release(self.run_id)  # 측정이 끝났으므로 절전 막기를 되돌린다
             return "done"
 
     def _stop_job(self) -> None:
@@ -673,7 +700,9 @@ class ActiveRun:
                 if target.collector.status == "failed":
                     self._fail(target, target.collector.error or "수집이 실패했습니다.")
         # 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함). 원본 로그는 그대로 둔다.
-        keep = [(target.name, s) for s in target.pending if self.started_at <= s.time <= self.ended_at]
+        cutoff = self._job_cutoff()
+        keep = [(target.name, s) for s in target.pending
+                if self.started_at <= s.time <= self.ended_at and (cutoff is None or s.time <= cutoff)]
         quota = self._quota()
         if quota is not None:
             # 서로 다른 시각을 앞에서부터 한도만큼 고르고, 그 시각의 지표는 모두 남긴다
@@ -736,6 +765,7 @@ class ActiveRun:
         """시작한 것을 모두 멈춘다. 각 단계가 실패해도 나머지를 계속하고, 못 한 것을 돌려준다."""
         leftovers: list[str] = []
         self._closed.set()
+        keepawake.default.release(self.run_id)  # 시작한 뒤 멈춘 측정도 절전 막기를 되돌린다(멱등)
         if self._job is not None and not self._job_stopped:
             try:
                 if not self._job.stop(JOB_STOP_WAIT_SEC):

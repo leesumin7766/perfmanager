@@ -484,3 +484,35 @@ def code_label(code: str) -> str:
 
 def local_time_text(second: int) -> str:
     return datetime.fromtimestamp(second).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def read_partial_result(tool: str, path) -> dict | None:
+    """멈춘 측정의 결과 파일을 한 번 읽어 요청 결과를 만든다(사이클 39).
+    CsvTail.poll()은 끝난 줄만 주므로, 잘린 마지막 줄은 버린다. 읽지 못하면 None이다. 0으로 채우지 않는다."""
+    from pathlib import Path
+
+    path = Path(path)
+    if not path.is_file():
+        return None
+    reader = CsvTail(path)
+    events = None
+    aggregator = Aggregator()
+    try:
+        for batch in reader.batches(final=False):
+            for row in batch:
+                if events is None:
+                    events = K6Events(reader.header) if tool == "k6" else JMeterEvents(reader.header)
+                for event in events.feed(row):
+                    if isinstance(event, RequestEvent):
+                        aggregator.add_request(event)
+                    elif isinstance(event, GroupEvent):
+                        aggregator.add_group(event)
+                    elif isinstance(event, UsersEvent):
+                        aggregator.add_users(event)
+    except (LoadFormatError, OSError):
+        return None
+    if events is None or (aggregator.overall.count == 0 and not aggregator.has_groups):
+        return None
+    result = aggregator.result(tool, False, events.unpaired())
+    result["partial"] = True  # 끝까지 읽지 못한 결과: 화면은 "중간에 멈춤"으로 말해야 한다
+    return result
