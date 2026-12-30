@@ -41,10 +41,10 @@ METRIC_LABELS = {
     "llm_input_tokens": "입력 토큰",
     "llm_tokens_per_sec": "생성 속도",
     "llm_load_sec": "모델 불러오기",
-    "load_requests_per_sec": "초당 요청 수",
+    "load_requests_per_sec": "초별 요청 수",  # 통계 시트의 값은 초마다 구한 값의 평균이다. 요약의 초당 요청 수와 다르다
     "load_response_avg_ms": "초별 평균 응답 시간",  # 통계 시트의 평균은 초별 평균들의 평균이다
     "load_response_p95_ms": "초별 95백분위 응답 시간",  # 통계 시트의 값은 초별 95백분위들의 평균이다
-    "load_error_percent": "실패율",
+    "load_error_percent": "초별 실패율",  # 통계 시트의 값은 초마다 구한 값의 평균이다
     "load_users": "동시 사용자 수",
 }
 LOAD_METRICS = [
@@ -531,8 +531,8 @@ def _fill(workbook, run_id, interval, started, ended, targets, sheet_names, proj
                 stats_sheet.write_number(stats_row, 6, summary["count"], formats["count"])
             if result.get("last_at"):
                 stats_sheet.write_datetime(stats_row, 7, parse_time(result["last_at"]), formats["time"])  # 장비의 마지막 값 시각
-            if kind == "load" and metric == "load_response_p95_ms":
-                stats_sheet.write_string(stats_row, 8, LOAD_P95_NOTE)
+            if kind == "load" and metric == "load_requests_per_sec":
+                stats_sheet.write_string(stats_row, 8, LOAD_P95_NOTE)  # 부하 도구의 첫 줄에 한 번만 쓴다(네 줄 모두에 해당)
             stats_row += 1
 
         for gap in result["gaps"]:

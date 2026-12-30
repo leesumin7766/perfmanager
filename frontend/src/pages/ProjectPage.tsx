@@ -13,7 +13,7 @@ import { Skeleton, Tabs } from '../components/ui'
 import { isConnectionError, messageOf } from '../errors'
 import { useOnReconnect } from '../hooks'
 import { nextName, type MapStatus } from '../map'
-import { routeHref, type ProjectTab } from '../route'
+import { routeHref, type ProjectTab, type StartPrefill } from '../route'
 
 // 탭 묶음: 장비(맵 또는 목록), 측정, LLM 모델. 주소의 ?tab=map과 ?tab=devices는 장비 탭 안의 보기다. 없으면 맵이다.
 type Group = 'devices' | 'runs' | 'llm'
@@ -27,7 +27,7 @@ function groupOf(tab: ProjectTab | undefined): Group {
 
 // 프로젝트 화면. 탭은 모두 그려 두고 숨긴다. 그래서 입력하던 값과 연결 확인 결과가 탭을 옮겨도 남는다.
 // 측정 시작 칸(StartSheet)은 이 화면이 가지고, 맵과 측정 탭이 함께 연다.
-export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; again?: number }) {
+export function ProjectPage({ id, tab, again, prefill }: { id: number; tab?: ProjectTab; again?: number; prefill?: StartPrefill }) {
   const [project, setProject] = useState<Project | null>(null)
   const [devices, setDevices] = useState<Device[]>([])
   const [models, setModels] = useState<LlmModel[]>([])
@@ -48,6 +48,22 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
     setStartOpen(true)
     setCheckSignal((value) => value + 1)
   }
+  // 주소로 채우는 새 측정(?new=1): 새 측정 칸을 열어 값을 채우고, 주소에서 값을 지운다(새로고침과 뒤로 가기로 다시 열리지 않게).
+  // 시작은 하지 않는다.
+  const [pendingPrefill, setPendingPrefill] = useState<StartPrefill | null>(null)
+  useEffect(() => {
+    if (prefill === undefined) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setPendingPrefill(prefill)
+      setOpenedAt(Date.now())
+      setStartOpen(true)
+      setCheckSignal((value) => value + 1)
+      window.history.replaceState(null, '', routeHref({ name: 'project', id, tab }))
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [prefill, id, tab])
   // 고른 장비는 맵과 측정 칸이 함께 쓴다. 기본은 모두 고른 것이므로 고르지 않은 장비만 기억한다.
   const [touched, setTouched] = useState<Touched>({}) // 사용자가 고르거나 뺀 장비
   const [pcChosen, setPcChosen] = useState(true) // 아직 등록하지 않은 이 PC를 고른 채인가
@@ -301,6 +317,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
 
       <StartSheet
         projectId={id}
+        prefill={pendingPrefill}
         devices={devices}
         models={models}
         chosenIds={chosenIds}

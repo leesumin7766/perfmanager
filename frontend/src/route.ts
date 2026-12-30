@@ -7,11 +7,52 @@ export const PROJECT_TABS: ProjectTab[] = ['map', 'runs', 'devices', 'llm']
 
 export type Route =
   | { name: 'home' }
-  | { name: 'project'; id: number; tab?: ProjectTab; again?: number } // again: 다시 측정할 측정 번호(?again=)
+  | { name: 'project'; id: number; tab?: ProjectTab; again?: number; prefill?: StartPrefill } // again: 다시 측정할 측정 번호(?again=). prefill: 주소로 채울 새 측정 칸(?new=1)
   | { name: 'run'; id: number; view?: RunView }
   | { name: 'compare'; id: number; base: number | null; other: number | null; view?: CompareView }
   | { name: 'seriesResult'; id: number; first: number } // 차례 결과 표: 첫 측정 번호(#/projects/{id}/series/{첫 측정 번호})
   | { name: 'notFound' }
+
+// 주소로 채우는 새 측정 칸(사이클 48). 시작하지 않는다. 비밀번호, 사용자 이름, 키 경로, 도구 경로, 시나리오 경로는 읽지 않는다.
+export type StartPrefill = { kind: 'none' | 'load' | 'llm'; url?: string; users?: number; seconds?: number }
+const PREFILL_KINDS: Record<string, StartPrefill['kind']> = { device: 'none', load: 'load', llm: 'llm' }
+
+// 값이 틀리면 버린다(넣지 않는다): http/https 주소만, 사용자 정보가 있는 주소는 버린다.
+function safeUrl(text: string | null): string | undefined {
+  if (text === null || text.length > 2000 || /\s/.test(text)) {
+    return undefined
+  }
+  try {
+    const parsed = new URL(text)
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username !== '' || parsed.password !== '' || parsed.hostname === '') {
+      return undefined
+    }
+    return text
+  } catch {
+    return undefined
+  }
+}
+
+function boundedInt(text: string | null, max: number): number | undefined {
+  const value = positiveInt(text)
+  return value !== null && value <= max ? value : undefined
+}
+
+export function prefillOf(query: URLSearchParams): StartPrefill | undefined {
+  if (query.get('new') !== '1') {
+    return undefined
+  }
+  const kind = PREFILL_KINDS[query.get('kind') ?? ''] ?? 'none'
+  const url = safeUrl(query.get('url'))
+  const users = boundedInt(query.get('users'), 1000)
+  const seconds = boundedInt(query.get('seconds'), 86400)
+  return {
+    kind,
+    ...(url === undefined ? {} : { url }),
+    ...(users === undefined ? {} : { users }),
+    ...(seconds === undefined ? {} : { seconds }),
+  }
+}
 
 function positiveInt(text: string | null | undefined): number | null {
   if (text === null || text === undefined || !/^[1-9][0-9]*$/.test(text)) {
@@ -35,11 +76,13 @@ export function parseRoute(hash: string): Route {
     const query = new URLSearchParams(queryPart)
     const tab = projectTabOf(query.get('tab'))
     const again = positiveInt(query.get('again'))
+    const prefill = prefillOf(query)
     return {
       name: 'project',
       id,
       ...(tab === null ? {} : { tab }),
       ...(again === null ? {} : { again }),
+      ...(prefill === undefined ? {} : { prefill }),
     }
   }
   if (segments[0] === 'projects' && segments.length === 3 && segments[2] === 'compare') {

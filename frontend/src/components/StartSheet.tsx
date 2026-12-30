@@ -39,6 +39,7 @@ import {
   applyPrefs,
   buildLoadBody,
   changeTool,
+  changeSimple,
   clearValues,
   currentPaths,
   EMPTY_LOAD_FORM,
@@ -61,7 +62,8 @@ import { iconNameOf } from './kindIcons'
 import { LlmAdvancedFields, LlmJobPart } from './LlmJobPart'
 import { LoadJobPart } from './LoadJobPart'
 import { needsPassword } from './useDeviceCheck'
-import { waitUntilFree } from '../runWait'
+import { shortcutStarts, waitUntilFree } from '../runWait'
+import type { StartPrefill } from '../route'
 
 // 부하 도구 선택지의 이름 옆 준비 상태. 칸과 같은 판정(toolReady)을 쓴다. 목록을 아직 못 받았으면 이름만 쓴다.
 function toolChoiceLabel(
@@ -206,6 +208,7 @@ export function StartSheet({
   onAddDevice,
   onRegisterModel,
   pickModel = null,
+  prefill = null,
   open,
   openedAt,
   onClose,
@@ -230,6 +233,7 @@ export function StartSheet({
   onAddDevice?: (kind: 'windows' | 'linux' | 'mac' | 'vm') => void // 장비 추가: 만들고 그 장비의 설정 칸을 연다
   onRegisterModel?: () => void // 모델 등록: 모델 등록 칸을 열고, 등록하면 이 칸으로 돌아온다
   pickModel?: { id: number; n: number } | null // 방금 등록한 모델. 고른 채로 둔다
+  prefill?: StartPrefill | null // 주소로 채울 값(?new=1). 채우기만 하고 시작하지 않는다
   open: boolean
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
   onClose: () => void
@@ -254,6 +258,28 @@ export function StartSheet({
     return () => window.clearTimeout(timer)
   }, [pickModel])
   const [load, setLoad] = useState<LoadForm>(() => applyPrefs(EMPTY_LOAD_FORM, loadPrefs(store)))
+  // 주소로 채우기: 종류와 주소 방식의 값만 채운다. 시작은 하지 않는다
+  useEffect(() => {
+    if (prefill === null) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setKind(prefill.kind)
+      if (prefill.kind === 'load' && prefill.url !== undefined) {
+        setLoad((current) =>
+          changeSimple(
+            { ...current, useFile: { ...current.useFile, [current.tool]: false } },
+            {
+              url: prefill.url,
+              ...(prefill.users === undefined ? {} : { users: String(prefill.users) }),
+              ...(prefill.seconds === undefined ? {} : { seconds: String(prefill.seconds) }),
+            },
+          ),
+        )
+      }
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [prefill])
   const [loadTools, setLoadTools] = useState<LoadTools | null>(null)
   const [verifiedTool, setVerifiedTool] = useState<{ tool: 'k6' | 'jmeter'; path: string } | null>(null) // 적은 도구 경로가 서버에서 확인된 것
   // 처음 쓰는 사람(저장된 값이 없음)은 이 PC에 준비된 도구를 고른다. 직접 고른 뒤에는 건드리지 않는다.
@@ -664,6 +690,36 @@ export function StartSheet({
   const timeOptions = timeMode === 'hidden' ? null : TIME_OPTIONS[timeMode]
   const parsedUsers = kind === 'load' && isSimple(load) ? parseUsers(load.simple.users) : null
   const multi = parsedUsers !== null && parsedUsers.ok && isSeries(parsedUsers.users)
+  // Ctrl+Enter(Mac은 ⌘+Enter)로 시작한다. 새 측정 칸이 열려 있을 때만. 한글 조합 중이면 무시한다.
+  // 시작 중이거나 앞 측정을 기다리는 중이면 다시 시작하지 않는다. 안쪽 대화 상자(장비 추가, 모델 등록)가 열려 있으면 시작하지 않는다.
+  const latestStart = useRef<(allowMissing: boolean) => void>(() => undefined)
+  useEffect(() => {
+    latestStart.current = (allowMissing) => void startRun(allowMissing)
+  })
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    function onKey(event: KeyboardEvent) {
+      const starts = shortcutStarts({
+        key: event.key,
+        ctrlOrMeta: event.ctrlKey || event.metaKey,
+        isComposing: event.isComposing,
+        busy,
+        waiting: waitingFinish,
+        starting: startingRef.current,
+        openDialogs: document.querySelectorAll('dialog[open]').length,
+      })
+      if (!starts) {
+        return
+      }
+      event.preventDefault()
+      latestStart.current(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, busy, waitingFinish])
+
   const summary =
     timeMode === 'hidden' && multi && parsedUsers !== null && parsedUsers.ok
       ? `장비 ${chosenCount}대 · ${seriesSummary(parsedUsers.users, Number(load.simple.seconds) || 0, restOf(load.simple.rest) ?? 0)}`

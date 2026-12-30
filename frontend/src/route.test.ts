@@ -66,3 +66,42 @@ describe('없앤 화면의 주소', () => {
     expect(parseRoute('#/ai')).toEqual({ name: 'notFound' })
   })
 })
+
+// 주소로 채우기(사이클 48): 맞는 값만 넣고, 틀린 값과 받지 않는 값은 버린다.
+function prefillOf(hash: string): unknown {
+  return (parseRoute(hash) as { prefill?: unknown }).prefill
+}
+
+describe('주소로 채우는 새 측정 칸', () => {
+  it('맞는 값은 넣는다. kind는 device, load, llm', () => {
+    expect(parseRoute('#/projects/3?new=1&kind=load&url=https://a.test/x&users=20&seconds=60')).toMatchObject({
+      name: 'project',
+      id: 3,
+      prefill: { kind: 'load', url: 'https://a.test/x', users: 20, seconds: 60 },
+    })
+    expect(parseRoute('#/projects/3?new=1&kind=device')).toMatchObject({ prefill: { kind: 'none' } })
+    expect(parseRoute('#/projects/3?new=1&kind=llm')).toMatchObject({ prefill: { kind: 'llm' } })
+  })
+  it('new가 없으면 채우지 않는다', () => {
+    expect(parseRoute('#/projects/3?kind=load&url=https://a.test')).not.toHaveProperty('prefill')
+  })
+  it('틀린 값은 넣지 않는다(숫자가 아님, 범위 밖, http/https가 아닌 주소, 공백이 있는 주소)', () => {
+    const prefill = prefillOf('#/projects/3?new=1&kind=load&url=ftp://a.test&users=abc&seconds=86401')
+    expect(prefill).toEqual({ kind: 'load' })
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=0')).toEqual({ kind: 'load' })
+    expect(prefillOf('#/projects/3?new=1&kind=load&users=1001')).toEqual({ kind: 'load' })
+    expect(prefillOf('#/projects/3?new=1&kind=load&url=https%3A%2F%2Fa.test%2Fa%20b')).toEqual({ kind: 'load' })
+  })
+  it('사용자 이름과 비밀번호가 든 주소는 받지 않는다', () => {
+    const prefill = prefillOf('#/projects/3?new=1&kind=load&url=http%3A%2F%2Fuser%3Asecret-pw%40a.test')
+    expect(prefill).toEqual({ kind: 'load' })
+    expect(JSON.stringify(prefill)).not.toContain('secret-pw')
+  })
+  it('비밀번호, 키 경로, 도구 경로, 시나리오 경로는 읽지 않는다', () => {
+    const route = parseRoute('#/projects/3?new=1&kind=load&password=secret-pw&key_path=C:%2Fkey&tool_path=C:%2Fk6.exe&script=C:%2Fs.js')
+    expect(JSON.stringify(route)).not.toMatch(/secret-pw|key_path|C:\/key|k6\.exe|s\.js/)
+  })
+  it('알 수 없는 kind는 시작 칸을 장비만으로 연다', () => {
+    expect(prefillOf('#/projects/3?new=1&kind=weird')).toEqual({ kind: 'none' })
+  })
+})

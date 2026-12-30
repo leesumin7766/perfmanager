@@ -1,6 +1,6 @@
 // 앞 측정 마무리 기다림(사이클 42): 끝나면 시작, 취소하면 시작하지 않음, 10초가 지나면 그만둔다.
 import { describe, expect, it } from 'vitest'
-import { waitUntilFree } from './runWait'
+import { shortcutStarts, waitUntilFree } from './runWait'
 
 function clock() {
   let now = 0
@@ -46,5 +46,25 @@ describe('waitUntilFree', () => {
       limitMs: 10_000, intervalMs: 500, cancelled: () => false, sleep: time.sleep, now: time.now,
     })
     expect(outcome).toBe('free')
+  })
+})
+
+// Ctrl+Enter 규칙(사이클 49).
+describe('shortcutStarts', () => {
+  const base = { key: 'Enter', ctrlOrMeta: true, isComposing: false, busy: false, waiting: false, starting: false, openDialogs: 1 }
+  it('Ctrl+Enter는 시작한다', () => {
+    expect(shortcutStarts(base)).toBe(true)
+  })
+  it('Enter만, 또는 한글 조합 중이면 시작하지 않는다', () => {
+    expect(shortcutStarts({ ...base, ctrlOrMeta: false })).toBe(false)
+    expect(shortcutStarts({ ...base, isComposing: true })).toBe(false)
+  })
+  it('시작 중, 앞 측정을 기다리는 중이면 두 번 시작하지 않는다', () => {
+    expect(shortcutStarts({ ...base, busy: true })).toBe(false)
+    expect(shortcutStarts({ ...base, starting: true })).toBe(false)
+    expect(shortcutStarts({ ...base, waiting: true })).toBe(false)
+  })
+  it('안쪽 대화 상자(장비 추가, 모델 등록)가 열려 있으면 시작하지 않는다', () => {
+    expect(shortcutStarts({ ...base, openDialogs: 2 })).toBe(false)
   })
 })

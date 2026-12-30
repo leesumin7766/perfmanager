@@ -256,3 +256,117 @@ describe('찾기는 주제에 보이는 용어만 본다', () => {
     expect(TERMS.some((term) => term.term === hit?.term)).toBe(true)
   })
 })
+
+// ---- 처음 시작하기(사이클 49): 여섯 가지 제목, 제목마다 5단계 안, 따옴표로 적은 이름은 화면 코드에 있다 ----
+
+describe('처음 시작하기', () => {
+  const TITLES = ['이 PC만 재기', '주소로 부하 주기', '시나리오 파일로 부하 주기', '서버 함께 재기', '접속자 수를 바꿔 재기', 'LLM 비교']
+  const blocks = TOPICS.find((topic) => topic.id === 'start')?.blocks ?? []
+
+  it('여섯 가지 제목이 있고, 제목마다 5단계 안이다', () => {
+    const headings = blocks.flatMap((block) => (block.kind === 'p' ? [block.text] : []))
+    for (const title of TITLES) {
+      expect(headings).toContain(title)
+    }
+    const stepLists = blocks.flatMap((block) => (block.kind === 'steps' ? [block.items] : []))
+    expect(stepLists).toHaveLength(TITLES.length)
+    for (const items of stepLists) {
+      expect(items.length).toBeGreaterThan(0)
+      expect(items.length).toBeLessThanOrEqual(5)
+    }
+  })
+
+  it('따옴표로 적은 이름은 화면 코드(help 밖, 시험 밖)에 있다', () => {
+    const code = Object.values(SOURCES).join('\n')
+    const steps = blocks.flatMap((block) => (block.kind === 'steps' ? block.items : []))
+    const quoted = steps.flatMap((step) => [...step.matchAll(/“([^”]+)”/g)].map((match) => match[1]))
+    expect(quoted.length).toBeGreaterThan(0)
+    expect(quoted.filter((name) => !code.includes(name))).toEqual([])
+  })
+})
+
+// ---- 화면 파일을 받지 못할 때(사이클 47·49): index.html의 인라인 스크립트를 문자열로 읽어 가짜 window로 돌린다 ----
+
+const INDEX_HTML = import.meta.glob('../../index.html', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+const MAIN_TSX = SOURCES['../main.tsx'] ?? ''
+
+type Listener = (event: { target: { tagName: string } }) => void
+
+// 가짜 페이지 한 번 열기. storage와 reloads는 여러 번 여는 동안 같이 쓴다(새로고침을 흉내 낸다).
+function openPage(storage: Map<string, string>, reloads: { count: number }, mounted = false) {
+  const listeners: Record<string, Listener[]> = { error: [], load: [] }
+  const root = { textContent: '' }
+  const win = {
+    __perfmanagerMounted: mounted,
+    __perfmanagerBroken: undefined as boolean | undefined,
+    addEventListener(type: string, listener: Listener) {
+      listeners[type]?.push(listener)
+    },
+  }
+  const doc = { getElementById: () => root }
+  const session = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => void storage.set(key, value),
+    removeItem: (key: string) => void storage.delete(key),
+  }
+  const loc = { reload: () => void (reloads.count += 1) }
+  const html = INDEX_HTML[Object.keys(INDEX_HTML)[0]] ?? ''
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? ''
+  // 인라인 스크립트는 한 번만 실행된다(브라우저와 같다)
+  new Function('window', 'document', 'sessionStorage', 'location', script)(win, doc, session, loc)
+  return {
+    win,
+    root,
+    fire(type: 'error' | 'load', tagName = 'LINK') {
+      for (const listener of listeners[type] ?? []) {
+        listener({ target: { tagName } })
+      }
+    },
+  }
+}
+
+describe('화면 파일을 받지 못할 때', () => {
+  it('CSS가 계속 실패하면 다시 불러오기 1번, 그 뒤에는 안내만', () => {
+    const storage = new Map<string, string>()
+    const reloads = { count: 0 }
+    openPage(storage, reloads).fire('error', 'LINK')
+    expect(reloads.count).toBe(1)
+    const second = openPage(storage, reloads)
+    second.fire('error', 'LINK')
+    expect(reloads.count).toBe(1)
+    expect(second.root.textContent).toBe('화면 파일을 불러오지 못했습니다. 새로고침하세요.')
+    expect(second.win.__perfmanagerBroken).toBe(true)
+  })
+  it('스크립트가 계속 실패해도 다시 불러오기 1번', () => {
+    const storage = new Map<string, string>()
+    const reloads = { count: 0 }
+    openPage(storage, reloads).fire('error', 'SCRIPT')
+    const second = openPage(storage, reloads)
+    second.fire('error', 'SCRIPT')
+    expect(reloads.count).toBe(1)
+    expect(second.root.textContent).toBe('화면 파일을 불러오지 못했습니다. 새로고침하세요.')
+  })
+  it('CSS가 한 번만 실패하면 정상 화면이고 표시는 load 뒤에 지워진다', () => {
+    const storage = new Map<string, string>()
+    const reloads = { count: 0 }
+    openPage(storage, reloads).fire('error', 'LINK')
+    const second = openPage(storage, reloads)
+    second.fire('load')
+    expect(reloads.count).toBe(1)
+    expect(second.root.textContent).toBe('')
+    expect(second.win.__perfmanagerBroken).toBeUndefined()
+    expect(storage.has('perfmanager.reloaded')).toBe(false)
+  })
+  it('앱이 이미 뜬 뒤의 실패는 화면을 바꾸지 않고 표시만 남긴다', () => {
+    const storage = new Map<string, string>()
+    const reloads = { count: 0 }
+    openPage(storage, reloads).fire('error', 'LINK')
+    const page = openPage(storage, reloads, true)
+    page.fire('error', 'LINK')
+    expect(page.root.textContent).toBe('')
+    expect(page.win.__perfmanagerBroken).toBe(true)
+  })
+  it('main.tsx는 안내 상태에서는 화면을 그리지 않는다', () => {
+    expect(MAIN_TSX).toContain('__perfmanagerBroken')
+  })
+})

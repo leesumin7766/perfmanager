@@ -21,3 +21,19 @@ export async function waitUntilFree(
     await options.sleep(options.intervalMs)
   }
 }
+
+// Ctrl+Enter로 새 측정을 시작할지 정한다(사이클 49). 한글 조합 중, 시작 중, 앞 측정을 기다리는 중, 안쪽 대화 상자가 열린 때는 시작하지 않는다.
+export function shortcutStarts(input: {
+  key: string
+  ctrlOrMeta: boolean
+  isComposing: boolean
+  busy: boolean
+  waiting: boolean
+  starting: boolean
+  openDialogs: number
+}): boolean {
+  if (input.key !== 'Enter' || !input.ctrlOrMeta || input.isComposing) {
+    return false
+  }
+  return !(input.busy || input.waiting || input.starting || input.openDialogs > 1)
+}
