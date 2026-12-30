@@ -129,14 +129,16 @@ def get_samples(run_id: Id, conn: Conn, target: str = Query(...), metric: str = 
 def get_diagnosis(run_id: Id, conn: Conn):
     """CPU와 메모리 진단. 장비만 보고(시작하지 못한 장비와 자체 사용량은 뺀다), 계산은 diagnosis.py가 한다."""
     run = _run_or_404(conn, run_id)
-    marks = placeholders(DEVICE_KINDS)
+    kinds = (*DEVICE_KINDS, "load")  # 부하 대상은 진단의 부하 항목에 쓴다
+    marks = placeholders(kinds)
     targets = [dict(row) for row in conn.execute(
         f"SELECT name, kind, start_result FROM run_targets WHERE run_id = ? AND kind IN ({marks})"
-        " AND start_result IS NULL ORDER BY rowid", (run_id, *DEVICE_KINDS))]
+        " AND start_result IS NULL ORDER BY rowid", (run_id, *kinds))]
+    job_result = json.loads(run["job_result"]) if run["job_result"] else None
     samples = [(row["target"], row["metric"], row["time"], row["value"]) for row in conn.execute(
         "SELECT target, metric, time, value FROM samples WHERE run_id = ? AND metric IN (?, ?)",
         (run_id, "cpu_percent", "mem_percent"))]
-    return build_diagnosis(dict(run), targets, samples)
+    return build_diagnosis(dict(run), targets, samples, load=job_result)
 
 
 @router.get("/runs/{run_id}/stats")
