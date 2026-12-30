@@ -6,7 +6,7 @@ import { MapView } from '../components/MapView'
 import { RunList } from '../components/RunList'
 import { StartSheet } from '../components/StartSheet'
 import { chosenIdsOf, pcPendingOf, touchedAfterChange, type Touched } from '../chosen'
-import { againPlanOf, type AgainPlan } from '../again'
+import { againPlanOf, conditionKey, conditionLabel, type AgainPlan, type RecentEntry } from '../again'
 import { Crumbs, ErrorRetry, ErrorText, HomeLink } from '../components/common'
 import { Skeleton, Tabs } from '../components/ui'
 import { isConnectionError, messageOf } from '../errors'
@@ -90,6 +90,46 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
       cancelled = true
     }
   }, [again, id, loaded])
+  // 최근 조건: 이 프로젝트의 끝난 측정에서 서로 다른 조건을 최근 순서로 5개까지 모은다. 측정 칸을 열 때마다 다시 모은다.
+  const [recent, setRecent] = useState<RecentEntry[]>([])
+  useEffect(() => {
+    if (!startOpen || !loaded) {
+      return
+    }
+    let cancelled = false
+    api
+      .listRuns(id)
+      .then((runs) =>
+        Promise.all(runs.filter((run) => run.status !== 'running').slice(0, 30).map((run) => api.getRun(run.id).catch(() => null))),
+      )
+      .then((infos) => {
+        if (cancelled) {
+          return
+        }
+        const seen = new Set<string>()
+        const entries: RecentEntry[] = []
+        for (const info of infos) {
+          if (info === null || entries.length >= 5) {
+            continue
+          }
+          const plan = againPlanOf(info, devicesRef.current, modelsRef.current)
+          const key = conditionKey(plan)
+          if (!seen.has(key)) {
+            seen.add(key)
+            entries.push({ key, label: conditionLabel(plan), plan })
+          }
+        }
+        setRecent(entries)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRecent([])
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [startOpen, loaded, id])
 
   useEffect(() => {
     devicesRef.current = devices
@@ -263,6 +303,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
         }}
         resetKey={group + view}
         again={againPlan !== null && againPlan.id === again ? againPlan.plan : null}
+        recent={recent}
       />
     </>
   )

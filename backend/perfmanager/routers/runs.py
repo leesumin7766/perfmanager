@@ -5,12 +5,14 @@ from contextlib import closing
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from .. import export
+from ..config import data_dir
 from ..db import Conn, connect
 from ..run_active import FinishPending, RunError, RunStarting
 from ..rules import DEVICE_KINDS, placeholders
 from ..runs import RunManager, get_run_info
-from ..schemas import Id, RunCreate, RunStop
+from ..schemas import Id, RunCreate, RunRename, RunStop
 from ..stats import build_stats, parse_time
+from .. import run_store
 
 router = APIRouter(prefix="/api")
 
@@ -60,6 +62,38 @@ def get_run(run_id: Id, runs: RunManager = Depends(get_manager)):
         return get_run_info(run_id, runs)
     except RunError as error:
         raise HTTPException(error.status, error.detail) from None
+
+
+RUNNING_DELETE_MESSAGE = "진행 중인 측정은 지울 수 없습니다. 먼저 종료하세요."
+
+
+@router.patch("/runs/{run_id}")
+def rename_run(run_id: Id, body: RunRename, runs: RunManager = Depends(get_manager)):
+    """측정 이름을 바꾼다. 진행 중에도 된다. 없으면 404다."""
+    with closing(connect()) as conn, conn:
+        cursor = conn.execute("UPDATE runs SET name = ? WHERE id = ?", (body.name, run_id))
+    if cursor.rowcount == 0:
+        raise HTTPException(404, "측정을 찾을 수 없습니다.")
+    return get_run_info(run_id, runs)
+
+
+@router.delete("/runs/{run_id}")
+def delete_run(run_id: Id, runs: RunManager = Depends(get_manager)):
+    """측정을 지운다. DB를 먼저 한 트랜잭션으로 지우고, 폴더는 측정 번호 폴더만 지운다.
+    폴더를 못 지우면 204 대신 200과 이유를 돌려준다(기록은 이미 지워졌다)."""
+    if runs.get(run_id) is not None:
+        raise HTTPException(409, RUNNING_DELETE_MESSAGE)
+    with closing(connect()) as conn:
+        row = conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "측정을 찾을 수 없습니다.")
+    if row["status"] == "running":
+        raise HTTPException(409, RUNNING_DELETE_MESSAGE)
+    run_store.delete_run_rows(run_id)
+    reason = run_store.remove_run_folder(run_id, data_dir() / "runs")
+    if reason is None:
+        return Response(status_code=204)
+    return {"deleted": True, "folder_kept": reason}
 
 
 @router.post("/runs/{run_id}/stop")

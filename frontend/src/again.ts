@@ -2,7 +2,7 @@
 // 서버에 없는 값(비밀번호, API 키, 변수 값)은 만들지 않는다. 외부 서버 확인과 대상 확인란은 꺼 둔다.
 import type { Device, LlmModel, RunInfo } from './api'
 import { needsSetup } from './map'
-import { addVariable, EMPTY_LOAD_FORM, updateVariable, type LoadForm } from './load'
+import { addVariable, EMPTY_LOAD_FORM, isSimple, updateVariable, type LoadForm } from './load'
 import type { JobForm } from './llm'
 import { CUSTOM_TIME, TIME_PRESETS } from './startForm'
 
@@ -26,6 +26,8 @@ export type AgainLlm = {
   temperature: string
   timeoutSec: string
 }
+
+export type RecentEntry = { key: string; label: string; plan: AgainPlan }
 
 export type AgainPlan = {
   kind: AgainKind
@@ -149,4 +151,86 @@ export function timeChoiceFor(minutes: string | null, seconds: string | null): s
   const total = Number(minutes) * 60 + Number(seconds)
   const preset = TIME_PRESETS.find((item) => item.minutes * 60 === total)
   return preset !== undefined && Number(seconds) === 0 ? preset.value : CUSTOM_TIME
+}
+
+// ---- 최근 조건(사이클 12)과 자동 측정 이름(사이클 13) ----
+
+// 시간을 글자로: 90초는 "1분 30초", 300초는 "5분".
+export function durationText(seconds: number): string {
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  const parts: string[] = []
+  if (minutes > 0) {
+    parts.push(`${minutes}분`)
+  }
+  if (rest > 0 || parts.length === 0) {
+    parts.push(`${rest}초`)
+  }
+  return parts.join(' ')
+}
+
+// 조건이 같은지: 이름과 시각을 뺀 나머지(장비와 모델은 지금 있는 것만 본다)로 정한다.
+export function conditionKey(plan: AgainPlan): string {
+  return JSON.stringify({ ...plan, dropped: [] })
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url
+  }
+}
+
+function baseName(path: string): string {
+  return path.split(/[\\/]/).filter((part) => part !== '').pop() ?? ''
+}
+
+// 최근 조건의 한 줄: "k6 · example.com · 접속자 50명 · 1분", "장비 2대 · 5분"
+export function conditionLabel(plan: AgainPlan): string {
+  const timedText = plan.timed && plan.minutes !== null && plan.seconds !== null
+    ? durationText(Number(plan.minutes) * 60 + Number(plan.seconds))
+    : null
+  if (plan.kind === 'load' && plan.load !== null) {
+    const load = plan.load
+    const tool = load.tool === 'jmeter' ? 'JMeter' : 'k6'
+    if (load.useFile) {
+      return [tool, baseName(load.scriptPath) || '시나리오'].join(' · ')
+    }
+    const seconds = Number(load.simple.seconds)
+    return [tool, hostOf(load.simple.url), `접속자 ${load.simple.users}명`, durationText(seconds)].join(' · ')
+  }
+  if (plan.kind === 'llm' && plan.llm !== null) {
+    return `LLM 응답 비교 · 모델 ${plan.llm.modelIds.length}개 · 질문 ${plan.llm.prompts.length}개`
+  }
+  return [`장비 ${plan.deviceIds.length}대`, timedText ?? '직접 종료'].join(' · ')
+}
+
+// 측정 이름을 조건으로 짓는다. 장비만: "이 PC 외 1대 5분", 부하: "example.com 50명 1분", 시나리오: "main.js", LLM: "모델 2개 비교".
+// 뒤에 시각(HH:MM)을 붙이고, 최대 길이를 넘으면 자른다.
+export function autoRunName(
+  input: { kind: 'none' | 'load' | 'llm'; deviceNames: string[]; load: LoadForm | null; modelCount: number; timed: boolean; minutes: string; seconds: string },
+  now: Date,
+): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const clock = `${pad(now.getHours())}:${pad(now.getMinutes())}`
+  let body = '장비만'
+  if (input.kind === 'load' && input.load !== null) {
+    const load = input.load
+    if (isSimple(load)) {
+      body = `${hostOf(load.simple.url.trim())} ${load.simple.users}명 ${durationText(Number(load.simple.seconds) || 0)}`
+    } else {
+      body = baseName(load.paths[load.tool].scriptPath) || '부하'
+    }
+  } else if (input.kind === 'llm') {
+    body = `모델 ${input.modelCount}개 비교`
+  } else if (input.deviceNames.length > 0) {
+    const first = input.deviceNames.includes('이 PC') ? '이 PC' : input.deviceNames[0]
+    const rest = input.deviceNames.length - 1
+    body = rest > 0 ? `${first} 외 ${rest}대` : first
+    if (input.timed) {
+      body += ` ${durationText(Number(input.minutes) * 60 + Number(input.seconds))}`
+    }
+  }
+  return `${body} ${clock}`.slice(0, 60)
 }

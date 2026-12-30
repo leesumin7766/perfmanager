@@ -6,7 +6,7 @@ import { api, ApiError, type Device, type LlmJobBody, type LoadJobBody, type Llm
 import { isConnectionError, messageOf } from '../errors'
 import { buildJobBody, pruneForm, jobProblems, plannedRequests, type JobForm } from '../llm'
 import { routeHref } from '../route'
-import { buildRunBody, defaultRunName, passwordDevices, runProblems, type RunFormValues } from '../runRequest'
+import { buildRunBody, passwordDevices, runProblems, type RunFormValues } from '../runRequest'
 import { deviceReasonText, sameNoticeContext, type NoticeContext } from '../checkRules'
 import { notStartedOf, type NotStarted, type NotStartedDevice } from '../startCheck'
 import {
@@ -32,7 +32,7 @@ import {
 } from '../startForm'
 import { STATUS_LABEL, hostText, kindText, mapKindOf, needsSetup, type MapStatus } from '../map'
 import { onlyPcOrNone, startCountOf } from '../chosen'
-import { jobFormOf, loadFormOf, timeChoiceFor, type AgainPlan } from '../again'
+import { autoRunName, jobFormOf, loadFormOf, timeChoiceFor, type AgainPlan, type RecentEntry } from '../again'
 import {
   applyPrefs,
   buildLoadBody,
@@ -114,6 +114,7 @@ export function StartSheet({
   onClose,
   resetKey,
   again = null,
+  recent = [],
 }: {
   projectId: number
   devices: Device[]
@@ -130,6 +131,7 @@ export function StartSheet({
   onClose: () => void
   resetKey: string // 화면 탭이 바뀌면 바뀐다. 바뀌면 비밀번호와 키를 지운다.
   again?: AgainPlan | null // 다시 측정: 채울 조건. null이면 빈 칸이다
+  recent?: RecentEntry[] // 최근 조건(이 프로젝트의 끝난 측정, 최근 순서)
 }) {
   const store = browserStore()
   const groupName = useId()
@@ -177,6 +179,8 @@ export function StartSheet({
   const [seen, setSeen] = useState({ open, resetKey, openedAt })
   const [appliedAgain, setAppliedAgain] = useState<AgainPlan | null>(null)
   const [droppedNotice, setDroppedNotice] = useState<string[]>([]) // 다시 측정에서 지워진 장비와 모델 이름
+  const [picked, setPicked] = useState<AgainPlan | null>(null) // 최근 조건에서 고른 조건(복사본)
+  const [pickedKey, setPickedKey] = useState('')
 
   // 닫거나 탭이 바뀌면 비밀번호와 API 키를 지운다. 나머지 값은 남는다. 열 때 이름을 채운다(고치지 않았을 때만).
   // 보이는 상태가 바뀔 때 화면을 그리면서 맞춘다(효과로 상태를 바꾸지 않는다).
@@ -184,43 +188,56 @@ export function StartSheet({
     setSeen({ open, resetKey, openedAt })
     if (!open || seen.resetKey !== resetKey) {
       setDroppedNotice([])
+      setPicked(null)
+      setPickedKey('')
       setPasswords({})
       setJob((current) => (Object.keys(current.apiKeys).length === 0 ? current : { ...current, apiKeys: {} }))
-    }
-    // 새로 열 때 이름을 채운다(사용자가 고치지 않았을 때만)
-    if (open && !nameEdited) {
-      setName(defaultRunName(new Date(openedAt)))
     }
   }
 
 
-  // 다시 측정의 조건을 채운다. 주는 값이 바뀔 때 한 번만 채운다(그리면서 맞춘다). 비밀번호와 키는 채우지 않는다.
-  if (again !== appliedAgain) {
-    setAppliedAgain(again)
-    if (again !== null) {
-      setKind(again.kind)
-      if (again.load !== null) {
-        const load = again.load
+  // 다시 측정(또는 고른 최근 조건)의 조건을 채운다. 원본이 바뀔 때 한 번만 채운다(그리면서 맞춘다). 비밀번호와 키는 채우지 않는다.
+  const source = picked ?? again
+  if (source !== appliedAgain) {
+    setAppliedAgain(source)
+    if (source !== null) {
+      setKind(source.kind)
+      if (source.load !== null) {
+        const load = source.load
         setLoad((current) => loadFormOf(current, load))
       }
-      if (again.llm !== null) {
-        const llm = again.llm
+      if (source.llm !== null) {
+        const llm = source.llm
         setJob((current) => jobFormOf(current, llm))
       }
-      setTimed(again.timed)
-      setTimeChoice(timeChoiceFor(again.minutes, again.seconds))
-      if (again.minutes !== null && again.seconds !== null) {
-        setMinutes(again.minutes)
-        setSeconds(again.seconds)
+      setTimed(source.timed)
+      setTimeChoice(timeChoiceFor(source.minutes, source.seconds))
+      if (source.minutes !== null && source.seconds !== null) {
+        setMinutes(source.minutes)
+        setSeconds(source.seconds)
       }
-      setIntervalText(again.intervalText)
-      setDroppedNotice(again.dropped)
+      setIntervalText(source.intervalText)
+      setDroppedNotice(source.dropped)
       setFieldErrors({})
       setTopError(null)
     }
   }
 
   const selected = devices.filter((device) => chosenIds.includes(device.id))
+  const pcNames = pcPending && pcChosen ? ['이 PC'] : []
+  const autoName = autoRunName(
+    {
+      kind,
+      deviceNames: [...pcNames, ...selected.map((device) => device.name)],
+      load: kind === 'load' ? load : null,
+      modelCount: view.modelIds.length,
+      timed,
+      minutes,
+      seconds,
+    },
+    new Date(openedAt),
+  )
+  const nameShown = nameEdited ? name : autoName
   const tileValue: StartKind = kind
   // 시나리오 경로와 주소만 넣기 값은 안내가 맞는지 보는 데 쓴다.
   const scriptNow = kind === 'load' ? trimPath(currentPaths(load).scriptPath) : ''
@@ -237,6 +254,13 @@ export function StartSheet({
     setNotStarted(null)
   }
   const notice = notStarted !== null && sameNoticeContext(notStarted, nowContext) ? notStarted : null
+
+  // 최근 조건을 고르면 다시 측정과 같은 방법으로 칸을 채운다. 복사본을 넘기므로 같은 조건을 다시 골라도 채운다.
+  function pickRecent(key: string) {
+    const item = recent.find((entry) => entry.key === key)
+    setPickedKey(key)
+    setPicked(item ? { ...item.plan } : null)
+  }
 
   function chooseKind(value: StartKind) {
     setFieldErrors({}) // 다른 종류의 오류를 남기지 않는다
@@ -334,7 +358,7 @@ export function StartSheet({
       const loadErrors = loadProblems(load)
       problems.push(...(missingTool !== null ? loadErrors.filter((text) => !text.startsWith('도구 경로')) : loadErrors))
     }
-    const form: RunFormValues = { name, intervalText, timed: sendsDuration(timeMode, timed), minutes, seconds }
+    const form: RunFormValues = { name: nameShown, intervalText, timed: sendsDuration(timeMode, timed), minutes, seconds }
     problems.push(...runProblems(form, selected.length + (pcPending && pcChosen ? 1 : 0), kind !== 'none'))
     if (problems.length > 0) {
       showProblems(problems)
@@ -441,6 +465,20 @@ export function StartSheet({
               void startRun(false)
             }}
           >
+            {recent.length > 0 && (
+              <Field label="최근 조건" name="recent" error={null}>
+                {(control) => (
+                  <select {...control} value={pickedKey} onChange={(event) => pickRecent(event.target.value)}>
+                    <option value="">고르세요</option>
+                    {recent.map((item) => (
+                      <option key={item.key} value={item.key}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            )}
             <fieldset className="group">
               <legend className="sr-only">측정 종류</legend>
               <div className="tiles" role="radiogroup" aria-label="측정 종류">
@@ -584,10 +622,15 @@ export function StartSheet({
                 {(control) => (
                   <input
                     {...control}
-                    value={name}
+                    value={nameShown}
                     onChange={(event) => {
                       setNameEdited(true)
                       setName(event.target.value)
+                    }}
+                    onBlur={(event) => {
+                      if (event.target.value.trim() === '') {
+                        setNameEdited(false) // 비우고 나가면 다시 자동이다
+                      }
                     }}
                   />
                 )}

@@ -453,6 +453,9 @@ export const api = {
     request<Device>('POST', `/api/projects/${projectId}/devices`, body),
   deleteDevice: (id: number) => request<null>('DELETE', `/api/devices/${id}`),
   updateDevice: (id: number, body: DevicePatch) => request<Device>('PATCH', `/api/devices/${id}`, body),
+  renameRun: (id: number, name: string) => request<RunInfo>('PATCH', `/api/runs/${id}`, { name }),
+  // 204면 null, 폴더를 못 지웠으면 { deleted, folder_kept: 이유 }
+  deleteRun: (id: number) => request<{ deleted: boolean; folder_kept: string } | null>('DELETE', `/api/runs/${id}`),
   checkDevice: (id: number, body: CheckBody) => request<CheckResult>('POST', `/api/devices/${id}/check`, body),
   listLinks: (projectId: number, signal?: AbortSignal) =>
     request<DeviceLink[]>('GET', `/api/projects/${projectId}/links`, undefined, signal),

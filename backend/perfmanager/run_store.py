@@ -1,6 +1,7 @@
 """측정 실행의 DB 기록과 값 저장(저장 스레드). 모든 쓰기 함수는 실패하면 예외를 올린다."""
 
 import json
+import os
 import queue
 import shutil
 import threading
@@ -30,6 +31,37 @@ def next_run_id(runs_dir: Path) -> int:
             if child.is_dir() and child.name.isdigit():
                 largest = max(largest, int(child.name))
     return largest + 1
+
+
+def delete_run_rows(run_id: int) -> bool:
+    """측정 한 건의 기록(답변, 값, 대상, 측정)을 한 트랜잭션으로 지운다. 없었으면 False다."""
+    with closing(connect()) as conn, conn:
+        for table in ("llm_answers", "samples", "run_targets"):
+            conn.execute(f"DELETE FROM {table} WHERE run_id = ?", (run_id,))
+        cursor = conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+        return cursor.rowcount > 0
+
+
+def remove_run_folder(run_id: int, runs_dir: Path) -> str | None:
+    """측정 번호로 만든 폴더 하나만 지운다. 지웠거나 없으면 None, 못 지웠으면 이유(한국어)를 돌려준다.
+    링크나 정션, 측정 번호가 아닌 경로, runs 밖을 가리키는 경로는 지우지 않는다."""
+    path = runs_dir / str(run_id)
+    if not os.path.lexists(path):
+        return None
+    if path.is_symlink() or path.is_junction():
+        return "측정 폴더가 링크(또는 정션)라서 지우지 않았습니다. 폴더를 직접 확인하세요."
+    try:
+        base = runs_dir.resolve()
+        target = path.resolve()
+    except OSError as error:
+        return f"측정 폴더를 확인하지 못했습니다: {error}"
+    if target.parent != base or target.name != str(run_id):
+        return "측정 폴더가 데이터 폴더의 runs 안의 측정 번호 폴더가 아니라서 지우지 않았습니다."
+    errors: list[str] = []
+    shutil.rmtree(path, onexc=lambda func, failed, exc: errors.append(str(exc)))
+    if errors or os.path.lexists(path):
+        return f"측정 폴더를 다 지우지 못했습니다: {errors[0] if errors else '알 수 없는 이유'}"
+    return None
 
 
 def remove_run_folders(run_ids: list[int], runs_dir: Path) -> None:

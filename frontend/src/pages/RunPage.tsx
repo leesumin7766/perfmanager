@@ -2,6 +2,7 @@
 // 탭은 주소의 view로 정한다(새로 고침과 뒤로 가기에서 남는다). 측정이 끝나도 화면을 새로 그리지 않아 탭과 스크롤이 튀지 않는다.
 import { useEffect, useState } from 'react'
 import { api, type LlmAnswer, type RunInfo, type RunStats, type RunTarget } from '../api'
+import { messageOf } from '../errors'
 import { availableDeviceMetrics, availableLoadMetrics, isLoadRun, overlayPlan, simpleText } from '../load'
 import { notStartedNote } from '../startCheck'
 import { deviceSummaryItems, llmSummaryItems, loadSummaryItems, type SummaryItem } from '../ui'
@@ -195,6 +196,8 @@ function RunScreen({
   stopBusy,
   stopError,
   onStop,
+  onRename,
+  onDeleted,
   view,
 }: {
   info: RunInfo
@@ -202,6 +205,8 @@ function RunScreen({
   stopBusy: boolean
   stopError: string | null
   onStop: (force: boolean) => void
+  onRename: (name: string) => Promise<void>
+  onDeleted: (projectId: number, folderKept: string | null) => void
   view: RunView | null
 }) {
   const now = useNow()
@@ -274,6 +279,8 @@ function RunScreen({
           {notStartedNote(info.not_started_devices) !== null && <Badge tone="warn">{notStartedNote(info.not_started_devices)}</Badge>}
         </div>
         <div className="page-actions">
+          <RenameRun info={info} onRename={onRename} />
+          {finished && <DeleteRun info={info} onDeleted={onDeleted} />}
           {finished ? (
             <>
               <a className="button" href={routeHref({ name: 'project', id: info.project_id, again: info.id })}>
@@ -492,8 +499,106 @@ function RunScreen({
   )
 }
 
+// 측정 이름 바꾸기: 진행 중에도 된다. 저장하면 화면의 이름도 바뀐다.
+function RenameRun({ info, onRename }: { info: RunInfo; onRename: (name: string) => Promise<void> }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(info.name)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setDraft(info.name)
+          setError(null)
+          setEditing(true)
+        }}
+      >
+        이름 바꾸기
+      </button>
+    )
+  }
+  return (
+    <form
+      className="page-rename"
+      onSubmit={(event) => {
+        event.preventDefault()
+        setBusy(true)
+        setError(null)
+        onRename(draft)
+          .then(() => setEditing(false))
+          .catch((caught) => setError(messageOf(caught)))
+          .finally(() => setBusy(false))
+      }}
+    >
+      <input aria-label="측정 이름" value={draft} onChange={(event) => setDraft(event.target.value)} autoFocus />
+      <button type="submit" disabled={busy}>
+        저장
+      </button>
+      <button type="button" onClick={() => setEditing(false)}>
+        취소
+      </button>
+      {error !== null && <p className="field-error" role="alert">{error}</p>}
+    </form>
+  )
+}
+
+// 측정 지우기: 끝난 측정만. 확인 창을 거쳐야 지운다.
+function DeleteRun({ info, onDeleted }: { info: RunInfo; onDeleted: (projectId: number, folderKept: string | null) => void }) {
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  async function remove() {
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await api.deleteRun(info.id)
+      onDeleted(info.project_id, result?.folder_kept ?? null)
+    } catch (caught) {
+      setError(messageOf(caught))
+      setAsking(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <button type="button" className="danger" onClick={() => setAsking(true)}>
+        삭제
+      </button>
+      {asking && (
+        <ConfirmDialog
+          title={`'${info.name}' 삭제`}
+          message="되돌릴 수 없습니다. 측정값, 답변, 측정 폴더가 모두 지워집니다."
+          confirmLabel={busy ? '삭제 중…' : '삭제'}
+          tone="danger"
+          confirmAria={`${info.name} 삭제 확인`}
+          busy={busy}
+          onConfirm={() => void remove()}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+      {error !== null && <p className="field-error" role="alert">{error}</p>}
+    </>
+  )
+}
+
 export function RunPage({ id, view }: { id: number; view: RunView | null }) {
   const live = useLiveRun(id)
+  const [removed, setRemoved] = useState<{ projectId: number; folderKept: string | null } | null>(null)
+  if (removed !== null) {
+    return (
+      <>
+        <Alert tone="info" title="측정을 지웠습니다.">
+          {removed.folderKept !== null && <p>측정 폴더는 남았습니다: {removed.folderKept}</p>}
+        </Alert>
+        <a className="button" href={routeHref({ name: 'project', id: removed.projectId, tab: 'runs' })}>
+          측정 목록으로
+        </a>
+      </>
+    )
+  }
   if (!live.loaded) {
     return <Skeleton lines={5} />
   }
@@ -514,6 +619,8 @@ export function RunPage({ id, view }: { id: number; view: RunView | null }) {
         stopBusy={live.stopBusy}
         stopError={live.stopError}
         onStop={(force) => void live.stop(force)}
+        onRename={(name) => live.rename(name)}
+        onDeleted={(projectId, folderKept) => setRemoved({ projectId, folderKept })}
         view={view}
       />
       <ErrorText message={live.error} />

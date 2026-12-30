@@ -9,7 +9,7 @@ import { routeHref } from '../route'
 import { pickBase } from '../series'
 import { comparableRun, compareReason } from '../load'
 import { filterRuns, nextRunSort, pruneSelection, sortRuns, type RunKind, type RunSort, type SortKey } from '../runListRules'
-import { Badge, Empty, Icon, Skeleton } from './ui'
+import { Badge, ConfirmDialog, Empty, Icon, Menu, Skeleton } from './ui'
 import { useNow } from './useNow'
 
 function elapsed(run: RunSummary, now: number): string {
@@ -59,6 +59,9 @@ export function RunList({ projectId, onNew }: { projectId: number; onNew: () => 
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<RunKind>('all')
   const [sort, setSort] = useState<RunSort>(null)
+  const [deleting, setDeleting] = useState<RunSummary | null>(null) // 지우기를 확인하는 측정
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null) // 지운 뒤의 안내(폴더가 남았을 때의 이유)
   const searchId = useId()
   const kindId = useId()
   const now = useNow()
@@ -191,6 +194,7 @@ export function RunList({ projectId, onNew }: { projectId: number; onNew: () => 
                     </th>
                   ))}
                   <th scope="col">상태</th>
+                  <th scope="col" className="tight"><span className="sr-only">메뉴</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -228,6 +232,20 @@ export function RunList({ projectId, onNew }: { projectId: number; onNew: () => 
                           )}
                         </span>
                       </td>
+                      <td className="tight">
+                        <Menu
+                          label={`${run.name} 메뉴`}
+                          trigger={<Icon name="more" />}
+                          items={[
+                            {
+                              label: '삭제',
+                              danger: true,
+                              disabled: run.status === 'running',
+                              onSelect: () => setDeleting(run),
+                            },
+                          ]}
+                        />
+                      </td>
                     </tr>
                   )
                 })}
@@ -237,6 +255,39 @@ export function RunList({ projectId, onNew }: { projectId: number; onNew: () => 
         </div>
       )}
 
+      {notice !== null && (
+        <p role="status" className="field-ok">
+          {notice}
+        </p>
+      )}
+      {deleting !== null && (
+        <ConfirmDialog
+          title={`'${deleting.name}' 삭제`}
+          message="되돌릴 수 없습니다. 측정값, 답변, 측정 폴더가 모두 지워집니다."
+          confirmLabel={deleteBusy ? '삭제 중…' : '삭제'}
+          tone="danger"
+          confirmAria={`${deleting.name} 삭제 확인`}
+          busy={deleteBusy}
+          onConfirm={() => {
+            const target = deleting
+            setDeleteBusy(true)
+            api
+              .deleteRun(target.id)
+              .then((result) => {
+                setDeleting(null)
+                setNotice(result?.folder_kept ? `측정은 지웠습니다. 측정 폴더는 남았습니다: ${result.folder_kept}` : null)
+                setSelected((current) => current.filter((id) => id !== target.id))
+                setVersion((value) => value + 1)
+              })
+              .catch((caught: unknown) => {
+                setDeleting(null)
+                setError(messageOf(caught))
+              })
+              .finally(() => setDeleteBusy(false))
+          }}
+          onCancel={() => setDeleting(null)}
+        />
+      )}
       {picked.length > 0 && (
         <div className="selection-bar" role="region" aria-label="고른 측정">
           <span>{picked.length} / 2 선택</span>

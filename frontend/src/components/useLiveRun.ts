@@ -100,6 +100,10 @@ export function useLiveRun(runId: number) {
     }
   }, [runId, version, accept])
 
+  async function rename(name: string) {
+    accept(await api.renameRun(runId, name))
+  }
+
   async function stop(force: boolean) {
     setStopBusy(true)
     setStopError(null)
@@ -114,5 +118,5 @@ export function useLiveRun(runId: number) {
     }
   }
 
-  return { info, error, loaded, series, stop, stopBusy, stopError }
+  return { info, error, loaded, series, stop, stopBusy, stopError, rename }
 }

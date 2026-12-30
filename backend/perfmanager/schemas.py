@@ -341,6 +341,10 @@ class RunStop(InputModel):
     force: StrictBool = False
 
 
+class RunRename(InputModel):
+    name: Name
+
+
 # pydantic 오류 종류 → 화면 문장. 입력값(input)은 여기로 넘기지 않는다.
 ERROR_MESSAGES = {
     "missing": "필수 항목입니다.",

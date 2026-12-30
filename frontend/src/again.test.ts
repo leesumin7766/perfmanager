@@ -1,7 +1,7 @@
 // 다시 측정(30단계 사이클 11): 종류마다 채우는 값, 지워진 것 빼기, 저장하지 않은 값은 비우기.
 import { describe, expect, it } from 'vitest'
 import type { Device, LlmModel, RunInfo } from './api'
-import { againPlanOf, jobFormOf, loadFormOf, timeChoiceFor } from './again'
+import { autoRunName, againPlanOf, conditionKey, conditionLabel, durationText, jobFormOf, loadFormOf, timeChoiceFor } from './again'
 import { EMPTY_LOAD_FORM } from './load'
 import type { JobForm } from './llm'
 import { parseRoute, routeHref } from './route'
@@ -193,5 +193,40 @@ describe('접속 정보가 없는 장비', () => {
     )
     expect(plan.deviceIds).toEqual([1])
     expect(plan.dropped).toEqual(['DB 서버'])
+  })
+})
+
+describe('최근 조건과 자동 측정 이름', () => {
+  it('조건이 같으면 이름과 시각을 뺀 나머지가 같다', () => {
+    const a = againPlanOf(runOf({ duration_sec: 300 }), devices, models)
+    const b = againPlanOf(runOf({ name: '다른 이름', duration_sec: 300, id: 9 }), devices, models)
+    expect(conditionKey(a)).toBe(conditionKey(b))
+    expect(conditionKey(againPlanOf(runOf({ duration_sec: 60 }), devices, models))).not.toBe(conditionKey(a))
+  })
+  it('장비만과 부하의 한 줄 글자', () => {
+    expect(conditionLabel(againPlanOf(runOf({ duration_sec: 300 }), devices, models))).toBe('장비 1대 · 5분')
+    const load = againPlanOf(
+      runOf({
+        job: {
+          type: 'load',
+          tool: 'k6',
+          tool_path: 'C:\\k6.exe',
+          variables: [],
+          visible_variables: [],
+          simple: { url: 'https://example.com/x', users: 50, duration_sec: 60, think_sec: 0 },
+        },
+      }),
+      devices,
+      models,
+    )
+    expect(conditionLabel(load)).toBe('k6 · example.com · 접속자 50명 · 1분')
+  })
+  it('자동 이름: 장비만은 이 PC 외 n대와 시간, 시나리오는 파일 이름, 뒤에 시각', () => {
+    const now = new Date(2026, 11, 30, 21, 30)
+    const base = { load: null, modelCount: 0, timed: false, minutes: '0', seconds: '0' }
+    expect(autoRunName({ ...base, kind: 'none', deviceNames: ['이 PC', 'DB 서버'], timed: true, minutes: '5', seconds: '0' }, now)).toBe('이 PC 외 1대 5분 21:30')
+    expect(autoRunName({ ...base, kind: 'llm', deviceNames: [], modelCount: 2 }, now)).toBe('모델 2개 비교 21:30')
+    expect(durationText(90)).toBe('1분 30초')
+    expect(durationText(30)).toBe('30초')
   })
 })
