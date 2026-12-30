@@ -32,7 +32,7 @@ describe('찾은 변수 이름', () => {
     const form = { ...EMPTY_LOAD_FORM, variables: [{ id: 1, name: 'HOST', value: 'x', hide: false }], nextId: 2 }
     const next = withFoundNames(form, ['HOST', 'TOKEN'], [])
     expect(next.variables.map((variable) => variable.name)).toEqual(['HOST', 'TOKEN'])
-    expect(next.variables[1]).toEqual({ id: 2, name: 'TOKEN', value: '', hide: true })
+    expect(next.variables[1]).toEqual({ id: 2, name: 'TOKEN', value: '', hide: true, auto: true })
     expect(next.nextId).toBe(3)
   })
 

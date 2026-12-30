@@ -242,6 +242,8 @@ def open_session(target: SshTarget, deadline: float, known_hosts: Path | None = 
         sock = socket.create_connection((target.host, target.port), timeout=remaining(deadline))
     except socket.timeout:
         raise ConnectStepError("서버 응답이 제한 시간을 넘었습니다.") from None
+    except ConnectionRefusedError:  # 주소는 닿지만 그 포트에서 듣는 곳이 없다
+        raise ConnectStepError("서버가 연결을 거절했습니다. 포트를 확인하세요.") from None
     except OSError:
         raise ConnectStepError("서버에 연결하지 못했습니다.") from None
     transport = paramiko.Transport(sock)

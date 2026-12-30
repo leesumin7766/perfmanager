@@ -105,12 +105,24 @@ type NoticeState = NotStarted & NoticeContext
 
 // 처음 보는 서버의 지문을 그 줄에서 수락한다. 지문을 받아 보여 주고, 사용자가 "지문이 같습니다"를 누를 때만 수락한다.
 // 지문이 바뀐 서버는 수락하지 않는다(장비 설정 칸에서 확인한다).
-function FingerprintLine({ device }: { device: Device }) {
-  const [fingerprint, setFingerprint] = useState<string | null>(null)
+function FingerprintLine({
+  device,
+  password,
+  known,
+  onAccepted,
+}: {
+  device: Device
+  password?: string // 비밀번호 장비면 그 칸의 값. 수락할 때 함께 보낸다(저장하지 않는다)
+  known?: string // 이미 받은 지문. 있으면 다시 묻지 않는다
+  onAccepted: () => void
+}) {
+  const [fingerprint, setFingerprint] = useState<string | null>(known ?? null)
   const [message, setMessage] = useState<string | null>(null)
-  const [accepted, setAccepted] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
+    if (known !== undefined) {
+      return
+    }
     let cancelled = false
     api.checkDevice(device.id, {}).then(
       () => undefined,
@@ -131,10 +143,7 @@ function FingerprintLine({ device }: { device: Device }) {
     return () => {
       cancelled = true
     }
-  }, [device.id])
-  if (accepted) {
-    return <span role="status">지문을 수락했습니다. 다시 확인하세요.</span>
-  }
+  }, [device.id, known])
   if (message !== null) {
     return <span role="status">{message}</span>
   }
@@ -150,8 +159,8 @@ function FingerprintLine({ device }: { device: Device }) {
         onClick={() => {
           setBusy(true)
           api
-            .checkDevice(device.id, { accept_host_key: fingerprint })
-            .then(() => setAccepted(true))
+            .checkDevice(device.id, { accept_host_key: fingerprint, ...(password ? { password } : {}) })
+            .then(() => onAccepted())
             .catch((caught: unknown) => setMessage(messageOf(caught)))
             .finally(() => setBusy(false))
         }}
@@ -176,6 +185,7 @@ export function StartSheet({
   reasons = {},
   onOpenDevice,
   fingerprintIds = [],
+  onConnected,
   onAddDevice,
   open,
   openedAt,
@@ -197,6 +207,7 @@ export function StartSheet({
   reasons?: Partial<Record<number, string>> // 연결 안 된 장비의 이유 한 줄
   onOpenDevice?: (id: number) => void // 설정 단추: 장비 설정 칸을 이 칸 위에 연다(닫으면 여기로 돌아온다)
   fingerprintIds?: number[] // 처음 보는 서버라 지문을 수락해야 하는 장비
+  onConnected?: (deviceId: number) => void // 지문 수락이나 비밀번호 확인에 성공하면 맵에도 알린다
   onAddDevice?: (kind: 'windows' | 'linux' | 'mac' | 'vm') => void // 장비 추가: 만들고 그 장비의 설정 칸을 연다
   open: boolean
   openedAt: number // 칸을 연 시각(누른 때 정한다). 이름을 채우는 데 쓴다
@@ -240,7 +251,7 @@ export function StartSheet({
   }
   const [passwords, setPasswords] = useState<Record<number, string>>({})
   // 비밀번호 장비의 줄 확인 결과. 칸을 벗어날 때 한 번 확인하고, 닫으면 지운다(비밀번호는 저장하지 않는다).
-  const [rowChecks, setRowChecks] = useState<Record<number, { state: 'checking' | 'ok' | 'failed'; reason?: string }>>({})
+  const [rowChecks, setRowChecks] = useState<Record<number, { state: 'checking' | 'ok' | 'failed'; reason?: string; fingerprint?: string }>>({})
   const [busy, setBusy] = useState(false)
   const [topError, setTopError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -339,8 +350,25 @@ export function StartSheet({
     setRowChecks((list) => ({ ...list, [device.id]: { state: 'checking' } }))
     api
       .checkDevice(device.id, { password })
-      .then(() => setRowChecks((list) => ({ ...list, [device.id]: { state: 'ok' } })))
-      .catch((caught) => setRowChecks((list) => ({ ...list, [device.id]: { state: 'failed', reason: messageOf(caught) } })))
+      .then(() => {
+        setRowChecks((list) => ({ ...list, [device.id]: { state: 'ok' } }))
+        onConnected?.(device.id)
+      })
+      .catch((caught: unknown) => {
+        // 처음 보는 서버면 지문을 보여 주고 수락하게 한다. 수락할 때 이 칸의 비밀번호를 함께 보낸다.
+        const info = caught instanceof ApiError ? hostKeyInfo(caught) : null
+        if (info?.code === 'unknown_host_key' && info.fingerprint) {
+          setRowChecks((list) => ({ ...list, [device.id]: { state: 'failed', reason: '지문을 수락해야 연결할 수 있습니다', fingerprint: info.fingerprint } }))
+          return
+        }
+        setRowChecks((list) => ({ ...list, [device.id]: { state: 'failed', reason: messageOf(caught) } }))
+      })
+  }
+
+  // 지문을 수락하면 줄과 맵이 바로 연결됨이 된다(다시 확인하라고 하지 않는다)
+  function acceptedRow(device: Device) {
+    setRowChecks((list) => ({ ...list, [device.id]: { state: 'ok' } }))
+    onConnected?.(device.id)
   }
 
   // 최근 조건을 고르면 다시 측정과 같은 방법으로 칸을 채운다. 복사본을 넘기므로 같은 조건을 다시 골라도 채운다.
@@ -709,7 +737,15 @@ export function StartSheet({
                             설정
                           </button>
                         )}
-                        {fingerprintIds.includes(device.id) && <FingerprintLine device={device} />}
+                        {fingerprintIds.includes(device.id) && <FingerprintLine device={device} onAccepted={() => onConnected?.(device.id)} />}
+                        {rowChecks[device.id]?.fingerprint !== undefined && (
+                          <FingerprintLine
+                            device={device}
+                            password={passwords[device.id] ?? ''}
+                            known={rowChecks[device.id].fingerprint}
+                            onAccepted={() => acceptedRow(device)}
+                          />
+                        )}
                         {status === 'not_connected' && reasons[device.id] !== undefined && (
                           <span role="status">{reasons[device.id]}</span>
                         )}

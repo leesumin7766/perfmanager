@@ -193,7 +193,7 @@ export function DeviceSheet({
                 </Field>
   )
   const portField = (
-                <Field label="포트" error={formError?.field === 'port' ? formError.text : null} name="port">
+                <Field label="포트" error={formError?.field === 'port' ? formError.text : failureField === 'port' ? failure : null} name="port">
                   {(control) => (
                     <input {...control} type="number" min={1} max={65535} value={port} onChange={(event) => setPort(event.target.value)} />
                   )}

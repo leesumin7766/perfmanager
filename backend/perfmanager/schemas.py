@@ -256,6 +256,10 @@ class LoadCheckIn(InputModel):
     tool_path: str = Field(min_length=1, max_length=1000)
 
 
+class ProbeIn(InputModel):
+    url: str = Field(min_length=1, max_length=2000)
+
+
 class LoadCheckScriptIn(InputModel):
     tool: Literal["k6", "jmeter"]
     script_path: str = Field(min_length=1, max_length=1000)

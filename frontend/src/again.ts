@@ -124,7 +124,7 @@ export function loadFormOf(base: LoadForm, load: AgainLoad): LoadForm {
   }
   for (const variable of load.variables) {
     next = addVariable(next)
-    next = updateVariable(next, next.nextId - 1, { name: variable.name, hide: variable.hide })
+    next = updateVariable(next, next.nextId - 1, { name: variable.name, hide: variable.hide, auto: true })
   }
   return next
 }

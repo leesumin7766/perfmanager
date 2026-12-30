@@ -7,6 +7,10 @@ describe('연결 오류가 붙는 칸', () => {
     expect(fieldOfConnectionError('서버에 연결하지 못했습니다.', false)).toBe('host')
     expect(fieldOfConnectionError('서버 응답이 제한 시간을 넘었습니다.', true)).toBe('host')
   })
+  it('포트에서 듣는 곳이 없음(거절) → 포트, 주소 불통과 시간 초과는 주소', () => {
+    expect(fieldOfConnectionError('서버가 연결을 거절했습니다. 포트를 확인하세요.', false)).toBe('port')
+    expect(fieldOfConnectionError('서버에 연결하지 못했습니다.', false)).toBe('host')
+  })
   it('인증 실패는 비밀번호 또는 키 칸에 잇는다(장비의 인증 방식으로)', () => {
     const message = '인증에 실패했습니다. 사용자 이름, 비밀번호 또는 키를 확인하세요.'
     expect(fieldOfConnectionError(message, false)).toBe('password')

@@ -255,7 +255,7 @@ export function LoadJobPart({
         <div className="group">
           <Field label="시나리오 파일 경로" name="script" error={scriptError ?? null}>
             {(control) => (
-              <div className="row">
+              <div className="row path-row">
                 <input
                   {...control}
                   value={paths.scriptPath}
@@ -335,6 +335,7 @@ export function LoadJobPart({
                             aria-label={`변수 ${index + 1} 값`}
                             type={variable.hide ? 'password' : 'text'}
                             value={variable.value}
+                            placeholder={variable.auto === true ? '시나리오의 기본값' : undefined}
                             onChange={(event) => onChange(updateVariable(value, variable.id, { value: event.target.value }))}
                             autoComplete={variable.hide ? 'new-password' : 'off'}
                             spellCheck={false}
@@ -430,6 +431,20 @@ export function LoadJobPart({
 // 주소만 넣는 시험의 입력(JMeter). 서버가 이 값으로 시나리오를 만든다. 칸마다 이름표가 있다.
 function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: (next: LoadForm) => void; errors: FieldErrors }) {
   const { url, users, seconds, think } = value.simple
+  const [probe, setProbe] = useState<{ url: string; text: string } | null>(null) // 마지막 확인 결과(어떤 주소의 결과인지 함께)
+  const [probing, setProbing] = useState(false)
+  const target = url.trim()
+  async function probeAddress() {
+    setProbing(true)
+    try {
+      const next = await api.probeAddress(target)
+      setProbe({ url: target, text: `${next.status} · ${next.elapsed_ms}ms` })
+    } catch (caught) {
+      setProbe({ url: target, text: messageOf(caught) })
+    } finally {
+      setProbing(false)
+    }
+  }
   const parsedUsers = parseUsers(users)
   const multi = parsedUsers.ok && isSeries(parsedUsers.users)
   return (
@@ -437,17 +452,27 @@ function SimpleFields({ value, onChange, errors }: { value: LoadForm; onChange: 
       <div className="wide">
         <Field label="시험할 주소" name="url" error={errors.url ?? null} tip="주소는 측정 기록에 저장됩니다. 비밀번호나 토큰을 넣지 마세요.">
           {(control) => (
-            <input
-              {...control}
-              type="url"
-              value={url}
-              onChange={(event) => onChange(changeSimple(value, { url: event.target.value }))}
-              placeholder="https://example.com/index.do"
-              autoComplete="off"
-              spellCheck={false}
-            />
+            <div className="row path-row">
+              <input
+                {...control}
+                type="url"
+                value={url}
+                onChange={(event) => onChange(changeSimple(value, { url: event.target.value }))}
+                placeholder="https://example.com/index.do"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button type="button" disabled={target === '' || probing} onClick={() => void probeAddress()}>
+                확인
+              </button>
+            </div>
           )}
         </Field>
+        {probe !== null && probe.url === target && (
+          <p className="browse-note" role="status">
+            {probe.text}
+          </p>
+        )}
       </div>
       <Field label="동시 접속자 수" name="users" error={errors.users ?? null} tip="한 명만 넣으면 한 번 잽니다. 쉼표로 여러 명을 넣으면(예: 10, 50, 100) 차례로 잽니다.">
         {(control) => (

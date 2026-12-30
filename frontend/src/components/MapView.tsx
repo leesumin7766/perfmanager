@@ -105,6 +105,7 @@ export function MapView({
   onStatusChange,
   pcChosen = true,
   checkSignal = 0,
+  connected = null,
   openDevice = null,
 }: {
   projectId: number
@@ -121,6 +122,7 @@ export function MapView({
   onStatusChange?: (statuses: Partial<Record<number, MapStatus>>, reasons: Partial<Record<number, string>>, fingerprintIds: number[]) => void // 장비마다 연결 상태, 이유, 지문 수락이 필요한 장비
   pcChosen?: boolean // 아직 등록하지 않은 이 PC를 새 측정 칸에서 고른 채인가(맵의 표시와 같게 한다)
   checkSignal?: number // 측정 시작 칸을 열 때마다 바뀐다. 잠깐 자동 확인을 돌린다(탭이 안 보여도)
+  connected?: { id: number; seq: number } | null // 시작 칸에서 연결이 확인된 장비. seq가 바뀔 때마다 연결됨으로 본다
   openDevice?: { id: number; n: number; fresh?: boolean } | null // 새 측정 칸이 연 장비(신호 번호가 바뀌면 연다). fresh면 장비 추가로 막 만든 것이다
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
@@ -299,6 +301,19 @@ export function MapView({
     }
     // runCheck는 최신 상태를 ref로 읽으므로 의존성에 넣지 않는다.
   }, [active, bursting, visible, mapDevices, now, states, forcedSince, byId])
+
+  // 시작 칸에서 지문을 수락하거나 비밀번호 확인이 되면 맵도 바로 연결됨으로 본다.
+  useEffect(() => {
+    if (connected == null) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      const next = setOutcome(statesRef.current, connected.id, { ok: true, at: Date.now() })
+      statesRef.current = next
+      setStates(next)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [connected])
 
   // 접속 정보가 바뀐 장비는 이전 결과를 지운다. 늦게 온 결과는 번호가 달라 버려진다.
   function connectionChanged(id: number) {

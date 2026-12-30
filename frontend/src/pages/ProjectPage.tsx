@@ -38,6 +38,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
   const [fingerprintIds, setFingerprintIds] = useState<number[]>([]) // 처음 보는 서버라 지문 수락이 필요한 장비
   const [reasons, setReasons] = useState<Partial<Record<number, string>>>({}) // 연결 안 된 장비의 이유(측정 시작 칸의 줄에 보인다)
   const [openDevice, setOpenDevice] = useState<{ id: number; n: number; fresh?: boolean } | null>(null) // 새 측정 칸의 설정 단추가 연 장비
+  const [connected, setConnected] = useState<{ id: number; seq: number } | null>(null) // 시작 칸에서 연결이 확인된 장비. 맵이 바로 반영한다
   const [checkSignal, setCheckSignal] = useState(0) // 측정 시작 칸을 열 때마다 바뀌어, 맵이 키 장비를 잠깐 확인하게 한다
   const openStart = () => {
     setOpenedAt(Date.now())
@@ -283,6 +284,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
           }}
           pcChosen={pcChosen}
           checkSignal={checkSignal}
+          connected={connected}
         />
       </div>
 
@@ -307,6 +309,7 @@ export function ProjectPage({ id, tab, again }: { id: number; tab?: ProjectTab; 
         statuses={statuses}
         reasons={reasons}
         fingerprintIds={fingerprintIds}
+        onConnected={(deviceId) => setConnected((prev) => ({ id: deviceId, seq: (prev?.seq ?? 0) + 1 }))}
         onAddDevice={(kind) => {
           // 새 측정 칸에서 장비를 만든다. 고른 상태로 두고, 그 장비의 설정 칸을 열며, 닫으면 여기로 돌아온다
           const base = { windows: 'Windows', linux: 'Linux', mac: 'Mac', vm: 'VM' } as const

@@ -6,7 +6,13 @@ import type { LoadJobBody, LoadName, LoadResult, LoadSummary, LoadTools, RunStat
 
 type LoadTool = 'k6' | 'jmeter'
 
-type LoadVariable = { id: number; name: string; value: string; hide: boolean }
+// auto: 시나리오에서 찾았거나 저장된 조건에서 불러온 줄이다. 값이 비어 있으면 '대기' 상태라 보내지 않는다.
+type LoadVariable = { id: number; name: string; value: string; hide: boolean; auto?: boolean }
+
+// 대기 줄: 자동으로 넣었고 아직 값을 적지 않았다. 시나리오의 기본값을 쓴다.
+export function isPending(variable: LoadVariable): boolean {
+  return variable.auto === true && variable.value === ''
+}
 
 // 도구마다 따로 기억하는 경로. k6.exe 파일과 JMeter 폴더는 다른 것이고, 시나리오도 도구마다 다르다.
 type LoadPaths = { toolPath: string; scriptPath: string }
@@ -127,7 +133,7 @@ function isBlankRow(variable: LoadVariable): boolean {
 
 // 검사 문장. 없으면 null. 값은 문장에 넣지 않는다.
 export function variableProblem(variables: LoadVariable[]): string | null {
-  const rows = variables.filter((variable) => !isBlankRow(variable))
+  const rows = variables.filter((variable) => !isBlankRow(variable) && !isPending(variable))
   if (rows.length > MAX_LOAD_VARIABLES) {
     return `변수는 ${MAX_LOAD_VARIABLES}개까지 넣을 수 있습니다.`
   }
@@ -160,7 +166,9 @@ export function variableProblem(variables: LoadVariable[]): string | null {
 
 // 이름은 있는데 값이 빈 변수. 빈 값도 보낼 수 있으므로 막지는 않고 알리기만 한다.
 export function emptyValueNames(variables: LoadVariable[]): string[] {
-  return variables.filter((variable) => variable.name.trim() !== '' && variable.value === '').map((variable) => variable.name.trim())
+  return variables
+    .filter((variable) => variable.name.trim() !== '' && variable.value === '' && variable.auto !== true)
+    .map((variable) => variable.name.trim())
 }
 
 // 시작 단추 가까이에 보일 문장. 없으면 null.
@@ -202,7 +210,7 @@ export function validateLoadForm(form: LoadForm): string | null {
 export function buildLoadBody(form: LoadForm): LoadJobBody {
   const paths = currentPaths(form)
   const simple = isSimple(form)
-  const rows = simple ? [] : form.variables.filter((variable) => !isBlankRow(variable))
+  const rows = simple ? [] : form.variables.filter((variable) => !isBlankRow(variable) && !isPending(variable))
   const variables: Record<string, string> = {}
   for (const row of rows) {
     variables[row.name.trim()] = row.value
@@ -482,7 +490,7 @@ export function applyPrefs(form: LoadForm, prefs: LoadPrefs | null): LoadForm {
   let next: LoadForm = { ...form, tool: prefs.tool, paths: prefs.paths, useFile: prefs.useFile, simple: prefs.simple, confirmed: false }
   for (const entry of prefs.variables) {
     next = addVariable(next)
-    next = updateVariable(next, next.nextId - 1, { name: entry.name, hide: entry.hide })
+    next = updateVariable(next, next.nextId - 1, { name: entry.name, hide: entry.hide, auto: true })
   }
   return next
 }
@@ -906,6 +914,6 @@ export function withFoundNames(form: LoadForm, names: string[], dismissed: strin
     return form
   }
   let nextId = form.nextId
-  const rows: LoadVariable[] = add.map((name) => ({ id: nextId++, name, value: '', hide: true }))
+  const rows: LoadVariable[] = add.map((name) => ({ id: nextId++, name, value: '', hide: true, auto: true }))
   return { ...form, variables: [...form.variables, ...rows], nextId }
 }

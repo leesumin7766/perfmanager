@@ -238,7 +238,7 @@ def test_check_script_accepts_a_real_script_and_rejects_others(tmp_path):
     client = TestClient(app, base_url="http://localhost")
     files = _load_files(tmp_path)
     ok = client.post("/api/load/check-script", json={"tool": "k6", "script_path": files["script"]})
-    assert ok.status_code == 200 and ok.json() == {"ok": True}
+    assert ok.status_code == 200 and ok.json() == {"ok": True, "variables": []}
     missing = client.post("/api/load/check-script", json={"tool": "k6", "script_path": str(tmp_path / "없음.js")})
     assert missing.status_code == 422
     wrong = client.post("/api/load/check-script", json={"tool": "jmeter", "script_path": files["script"]})

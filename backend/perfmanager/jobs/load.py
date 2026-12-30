@@ -64,8 +64,15 @@ class LoadError(Exception):
 
 # ---- 검사 ----
 
+def is_network_path(text: str) -> bool:
+    """시작 글자와 상관없이 Windows가 네트워크 경로로 여기는 값인지 본다. 파일 시스템에 닿기 전에 쓴다."""
+    if text.startswith(("\\\\", "//")):
+        return True
+    return PureWindowsPath(text).drive.startswith("\\\\")
+
+
 def _check_local_absolute(path: str, label: str) -> None:
-    if path.startswith("\\\\") or path.startswith("//"):
+    if is_network_path(path):
         raise LoadError(422, f"{label}에 네트워크 경로는 쓸 수 없습니다. 이 PC의 절대 경로를 입력하세요.")
     windows = PureWindowsPath(path)
     if not windows.is_absolute() or not windows.drive:
