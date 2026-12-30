@@ -282,6 +282,8 @@ class TypeperfParser:
         self._target = target
         self._total = total_mem_bytes
         names = names or lookup_counter_names()
+        self._names = names
+        self._counters = len(build_counter_paths(names))
         self._keys = {
             spec.metric: (names[spec.object_index].casefold(), names[spec.counter_index].casefold())
             for spec in SPECS
@@ -291,6 +293,7 @@ class TypeperfParser:
         self._seen: set[str] = set()
         self._valid_rows = 0
         self._header_broken = False
+        self._header_seen = False
 
     def feed(self, line: str) -> list[Sample]:
         text = line.rstrip("\r\n")
@@ -301,7 +304,7 @@ class TypeperfParser:
         except (csv.Error, StopIteration):
             return []
         if cells and cells[0].strip() == HEADER_MARK:
-            self._set_header(cells)
+            self._set_header(self._restore_first(cells))
             return []
         if self._width is None or not cells:
             return []
@@ -338,6 +341,11 @@ class TypeperfParser:
     def header_broken(self) -> bool:
         return self._header_broken
 
+    @property
+    def header_ready(self) -> bool:
+        """머리글을 받았고 열이 맞는다고 판정되지 않았다. 측정 시작을 기다리는 신호로 쓴다."""
+        return self._header_seen and not self._header_broken
+
     def reset_broken(self) -> None:
         # 다시 실행한 typeperf의 줄을 읽기 전에, 이전 실행의 판정을 지운다.
         self._header_broken = False
@@ -350,7 +358,22 @@ class TypeperfParser:
     def missing_metrics(self) -> list[str]:
         return [spec.metric for spec in SPECS if spec.metric not in self._seen]
 
+    def _restore_first(self, cells: list[str]) -> list[str]:
+        """typeperf는 가끔 첫 카운터(% Processor Time)의 이름을 머리글에서 뺍니다. 값 줄에는 그 값이 그대로 있고
+        요청한 순서대로 나온다(실측: 머리글 6칸, 값 줄 7칸). 빠진 것이 첫 카운터 하나뿐일 때만 이름을 되돌린다.
+        그 밖의 머리글은 그대로 둔다(열이 맞지 않으면 전처럼 다시 읽는다)."""
+        if len(cells) != self._counters:
+            return cells
+        first = SPECS[0]
+        for cell in cells[1:]:
+            parsed = _parse_path(cell)
+            if parsed is not None and self._matches(first, *parsed):
+                return cells
+        placeholder = "\\\\local" + build_counter_paths(self._names)[0]
+        return [cells[0], placeholder, *cells[1:]]
+
     def _set_header(self, cells: list[str]) -> None:
+        self._header_seen = True
         self._width = len(cells)
         self._layout = {}
         self._header_broken = False
@@ -401,6 +424,7 @@ class WindowsCollector:
         self._proc: subprocess.Popen | None = None
         self._log = None
         self._parser: TypeperfParser | None = None
+        self._ready = threading.Event()  # typeperf가 머리글을 내보냈다(측정 시작을 기다리는 신호)
 
     @property
     def status(self) -> str:
@@ -443,6 +467,15 @@ class WindowsCollector:
         self._thread = threading.Thread(
             target=self._run, args=(proc, job), name="typeperf-reader", daemon=True)
         self._thread.start()
+
+    def wait_ready(self, timeout_sec: float) -> bool:
+        """머리글이 나올 때까지 기다린다. 나오면 True, 시간이 지나거나 수집이 끝나면 False다."""
+        deadline = time.monotonic() + timeout_sec
+        while not self._ready.is_set():
+            if self._status != "running" or time.monotonic() >= deadline:
+                break
+            self._ready.wait(0.05)
+        return self._ready.is_set()
 
     def stop(self) -> None:
         if self._thread is None:
@@ -489,6 +522,8 @@ class WindowsCollector:
                 self._log.flush()
                 for sample in self._parser.feed(raw.decode(CODEPAGE, errors="replace")):
                     self._on_sample(sample)
+                if self._parser.header_ready:
+                    self._ready.set()
                 if self._parser.header_broken:
                     return "bad_header"
             if self._stop_requested:

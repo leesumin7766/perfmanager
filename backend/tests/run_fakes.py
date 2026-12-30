@@ -66,6 +66,9 @@ class FakeWindows:
     def missing_metrics(self):
         return []
 
+    def wait_ready(self, timeout_sec):
+        return True  # 가짜 수집기는 바로 준비된다
+
 
 class FakeRemote(FakeWindows):
     """원격 Windows와 Mac의 가짜: 이 PC와 같이 값을 바로 내되, CPU와 메모리를 함께 낸다(메모리 기준 안내를 시험하려고)."""

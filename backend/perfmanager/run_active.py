@@ -1,6 +1,7 @@
 """진행 중인 측정 하나의 상태: 장비, 저장, 감시, 종료. 종료는 다시 시도할 수 있게 만든다."""
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,7 @@ from .selfusage import SELF_NAME, SelfSampler
 from .ssh import ConnectStepError, HostKeyError, SshTarget
 
 LATE_VALUE_GRACE_SEC = 2  # 고른 시간이 끝난 뒤 늦게 온 값을 기다리는 시간(한 간격에 더한다)
+WINDOWS_READY_SEC = 10  # 이 PC의 typeperf가 머리글을 내보낼 때까지 기다리는 최대 시간(측정 시작 시각의 기준)
 LINUX_EXTRA_SEC = 90  # 서버의 vmstat이 측정 종료보다 먼저 끝나지 않게 더하는 시간(다른 장비 시작을 최대 60초 기다린다)
 LINUX_START_WORKERS = 8  # Linux 장비는 이만큼까지 동시에 시작한다
 NOT_CONNECTED = "not_connected"
@@ -248,6 +250,7 @@ class ActiveRun:
                 list(pool.map(lambda d: self._start_connected(d, passwords.get(d["id"]), duration_sec), connected))
         for device in (d for d in devices if d["kind"] == "windows"):
             self._start_windows(device)
+        self._wait_windows_ready()
         self._start_self()
         if job is not None:
             if not allow_missing:
@@ -447,6 +450,14 @@ class ActiveRun:
             self._not_started(target, START_FAILED, f"장비 '{name}'을(를) 시작하지 못했습니다: {error}")
             return
         target.collector = collector
+
+    def _wait_windows_ready(self) -> None:
+        """이 PC의 수집기가 머리글을 내보낼 때까지 기다린다. 측정 시작 시각은 그 뒤에 정하므로 앞부분에 빈 구간이 없다.
+        최대 WINDOWS_READY_SEC까지만 기다리고, 그 안에 나오지 않으면 지금처럼 시작한다. 실패한 수집기는 기다리지 않는다."""
+        deadline = time.monotonic() + WINDOWS_READY_SEC
+        for target in list(self.targets.values()):
+            if target.kind == "windows" and target.collector is not None:
+                target.collector.wait_ready(max(0.0, deadline - time.monotonic()))
 
     def _start_self(self) -> None:
         """자체 사용량. 실패해도 측정 전체는 실패가 아니다. 그 대상만 failed가 된다."""

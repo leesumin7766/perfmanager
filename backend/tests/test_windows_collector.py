@@ -472,17 +472,37 @@ def test_existing_log_is_not_overwritten_and_typeperf_not_started(tmp_path, monk
 # ---- 헤더와 값의 열 개수가 다를 때 다시 실행 ----
 
 def test_header_broken_only_before_first_valid_row():
-    _, parser = parse_all([header(HEADER_TAIL[1:]), csv_line(ROW)])
+    _, parser = parse_all([header(HEADER_TAIL[:1] + HEADER_TAIL[2:]), csv_line(ROW)])
     assert parser.header_broken
     _, parser = parse_all([header(HEADER_TAIL), csv_line(ROW), csv_line(ROW[:3])])
     assert not parser.header_broken
-    _, parser = parse_all([header(HEADER_TAIL[1:]), csv_line(ROW)[:-2]])  # 줄바꿈이 없으면 믿지 않는다
+    _, parser = parse_all([header(HEADER_TAIL[:1] + HEADER_TAIL[2:]), csv_line(ROW)[:-2]])  # 줄바꿈이 없으면 믿지 않는다
     assert not parser.header_broken
+
+
+def test_missing_first_counter_name_is_restored_and_values_map_in_order():
+    # typeperf가 % Processor Time 이름만 머리글에서 뺀 경우: 값 줄은 7칸 그대로이고 cpu가 맨 앞 값이다
+    samples, parser = parse_all([header(HEADER_TAIL[1:]), csv_line(ROW)])
+    assert not parser.header_broken
+    got = by_metric(samples)
+    assert got["cpu_percent"].value == 12.5
+    assert got["disk_read_bytes_per_sec"].value == 1024.0
+    assert got["disk_write_bytes_per_sec"].value == 2048.0
+    assert got["net_recv_bytes_per_sec"].value == 3000.0
+    assert got["net_sent_bytes_per_sec"].value == 500.0
+    assert got["mem_percent"].value == pytest.approx((TOTAL - 8192 * 1024 * 1024) / TOTAL * 100)
+    assert parser.missing_metrics() == []
+
+
+def test_missing_first_counter_with_six_cell_rows_is_still_bad():
+    # 머리글에서 첫 이름이 빠졌어도 값 줄이 6칸이면 열이 맞지 않는 것이므로 다시 읽는다
+    _, parser = parse_all([header(HEADER_TAIL[1:]), csv_line(ROW[:-1])])
+    assert parser.header_broken
 
 
 def test_new_header_resets_parser_state():
     samples, parser = parse_all([
-        header(HEADER_TAIL[1:]), csv_line(ROW), header(HEADER_TAIL), csv_line(ROW),
+        header(HEADER_TAIL[:1] + HEADER_TAIL[2:]), csv_line(ROW), header(HEADER_TAIL), csv_line(ROW),
     ])
     assert not parser.header_broken
     assert len(samples) == 6
@@ -491,7 +511,8 @@ def test_new_header_resets_parser_state():
 
 ROW_2 = ["12/26/2026 19:57:27.670", "20.0", "8000.0", "2000.0", "4000.0", "6000.0", "700.0"]
 GOOD_HEADER = header(HEADER_TAIL)
-BAD_HEADER = header(HEADER_TAIL[1:])  # Processor 이름이 빠진 6칸 헤더
+BAD_HEADER = header(HEADER_TAIL[:1] + HEADER_TAIL[2:])  # Memory 이름이 빠진 6칸 헤더(첫 카운터가 아니므로 되돌리지 않는다)
+NO_CPU_HEADER = header(HEADER_TAIL[1:])  # % Processor Time 이름만 빠진 6칸 머리글(값 줄은 7칸)
 
 FAKE_TYPEPERF = """
 import sys, time
@@ -551,6 +572,28 @@ def test_retry_after_bad_header_collects_and_matches_log(tmp_path, fake_typeperf
             again.extend(reparsed.feed(raw.decode(windows.CODEPAGE, errors="replace")))
     assert again == got
     assert not any(_alive(p.pid) for p in launched)
+
+
+@requires_windows
+def test_missing_first_counter_name_needs_no_relaunch(tmp_path, fake_typeperf):
+    launched = fake_typeperf([
+        ([NO_CPU_HEADER, csv_line(ROW), csv_line(ROW_2)], "sleep"),
+    ])
+    got: list[Sample] = []
+    log = tmp_path / "run.csv"
+    collector = WindowsCollector(TARGET, log, got.append, 1)
+    collector.start()
+    assert _wait_until(lambda: len(got) >= 12, 10)
+    collector.stop()
+    assert collector.error is None
+    assert len(launched) == 1
+    assert collector.missing_metrics() == []
+    reparsed = TypeperfParser(TARGET, windows.total_memory_bytes(), windows.lookup_counter_names())
+    again: list[Sample] = []
+    with open(log, "rb") as f:
+        for raw in f:
+            again.extend(reparsed.feed(raw.decode(windows.CODEPAGE, errors="replace")))
+    assert again == got
 
 
 @requires_windows
@@ -628,3 +671,38 @@ def test_read_once_time_limit_covers_all_attempts(fake_typeperf):
     assert time.monotonic() - started < 4
     assert len(launched) == 2
     assert not any(_alive(p.pid) for p in launched)
+
+
+@requires_windows
+def test_wait_ready_returns_when_the_header_arrives(tmp_path, fake_typeperf):
+    fake_typeperf([([GOOD_HEADER, csv_line(ROW)], "sleep")])
+    collector = WindowsCollector(TARGET, tmp_path / "run.csv", lambda s: None, 1)
+    collector.start()
+    try:
+        assert collector.wait_ready(10) is True
+    finally:
+        collector.stop()
+
+
+@requires_windows
+def test_wait_ready_gives_up_after_the_time_limit_without_a_header(tmp_path, fake_typeperf):
+    fake_typeperf([([], "sleep")])
+    collector = WindowsCollector(TARGET, tmp_path / "run.csv", lambda s: None, 1)
+    collector.start()
+    try:
+        started = time.monotonic()
+        assert collector.wait_ready(0.5) is False
+        assert time.monotonic() - started < 3
+        assert collector.status == "running"
+    finally:
+        collector.stop()
+
+
+@requires_windows
+def test_wait_ready_does_not_wait_when_the_collector_fails(tmp_path, fake_typeperf):
+    fake_typeperf([([], "exit")])
+    collector = WindowsCollector(TARGET, tmp_path / "run.csv", lambda s: None, 1)
+    collector.start()
+    started = time.monotonic()
+    assert collector.wait_ready(10) is False
+    assert time.monotonic() - started < 5
