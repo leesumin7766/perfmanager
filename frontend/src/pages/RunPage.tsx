@@ -23,6 +23,7 @@ import { useNow } from '../components/useNow'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
 import { dashIfEmpty, formatDuration, formatMetricValue, metricLabel, parseLocalTime, statusLabel, targetLabel } from '../format'
 import { useFetch } from '../hooks'
+import { DiagnosisCard } from '../components/DiagnosisCard'
 import { isDevice, isStreaming } from '../kinds'
 import { isNotStarted, measuredTargets, missingCell, targetStateLabel } from '../runTargets'
 import { joinLines, orderTargets, toLine, WINDOWS_METRICS } from '../series'
@@ -376,6 +377,7 @@ function RunScreen({
         </Alert>
       )}
 
+      {finished && <DiagnosisCard runId={info.id} />}
       {summary.length > 0 && <KpiGrid items={summary} />}
       </div>
 
