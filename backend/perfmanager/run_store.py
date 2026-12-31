@@ -110,6 +110,18 @@ def update_run_started(run_id: int, started_at: str) -> None:
     update_run(run_id, started_at=started_at)
 
 
+def set_idle_times(run_id: int, key: str, start: str, end: str | None = None) -> None:
+    """작업 전후 유휴의 실제 시각을 작업 설정(runs.job)의 idle 안에 적는다. key는 before 또는 after."""
+    with closing(connect()) as conn, conn:
+        row = conn.execute("SELECT job FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None or row["job"] is None:
+            raise ValueError("작업 설정이 없는 측정에는 유휴 시각을 쓸 수 없습니다.")
+        job = json.loads(row["job"])
+        idle = job.setdefault("idle", {})
+        idle[key] = {"start": start} if end is None else {"start": start, "end": end}
+        conn.execute("UPDATE runs SET job = ? WHERE id = ?", (json.dumps(job, ensure_ascii=False), run_id))
+
+
 def update_target(run_id: int, target_name: str, **fields) -> None:
     """장비 기록을 고친다. fields의 키는 이 파일과 호출하는 쪽이 정한 열 이름만 쓴다."""
     fields = dict(fields)

@@ -1,5 +1,7 @@
 // 서버 요청과 응답 형식. 비밀번호는 요청 본문에만 실리고 여기서 저장하지 않는다.
 
+import type { IdleStage } from './idle'
+
 export const CONNECTION_LOST = '서버에 연결할 수 없습니다. perfmanager가 켜져 있는지 확인하세요.'
 
 export class ApiError extends Error {
@@ -263,6 +265,13 @@ export type RunTarget = {
 type JobInfo = {
   type: string
   series?: { id: number; order: number; first: number } // 차례로 잰 측정: 차례 번호, 순서, 첫 측정 번호
+  // 작업 전후 유휴. 입력한 값과 실제 시각(기다리지 않은 쪽은 시각이 없다)
+  idle?: {
+    before_sec: number
+    after_sec: number
+    before?: { start: string; end?: string }
+    after?: { start: string; end?: string }
+  }
   model_ids?: number[]
   models?: { id: number; name: string; api: string; base_url: string; model: string; external: boolean }[]
   prompts?: string[]
@@ -316,6 +325,7 @@ export type RunInfo = RunSummary & {
   targets: RunTarget[]
   job: JobInfo | null
   job_result?: LoadResult | null // 부하 측정이 끝나면 있다. 진행 중이거나 요청이 없으면 null
+  idle_stage?: IdleStage // 지금 기다리는 유휴(진행 중일 때만). 없으면 null
 }
 
 // 작업 본문. 빈 선택 항목은 보내지 않는다(max_tokens, temperature, api_keys가 비었으면 빠진다).
@@ -401,6 +411,8 @@ export type RunCreate = {
   passwords?: Record<string, string>
   job?: LlmJobBody | LoadJobBody
   allow_missing_devices?: boolean // 작업이 있을 때 연결 안 된 장비가 있어도 진행한다. 사용자가 '서버 값 없이 진행'을 누른 경우만 true다
+  idle_before_sec?: number // 작업 시작 전에 기다리는 초(0~600). 0이면 보내지 않는다
+  idle_after_sec?: number // 작업이 끝난 뒤 측정을 닫기 전에 기다리는 초(0~600)
 }
 
 export type LlmApi = 'ollama' | 'openai'

@@ -295,6 +295,8 @@ class RunCreate(InputModel):
     passwords: dict[str, str] | None = None
     job: Annotated[LlmJobIn | LoadJobIn, Field(discriminator="type")] | None = None
     allow_missing_devices: StrictBool = False  # 작업이 있을 때 연결 안 된 장비가 있어도 진행한다(사용자가 고른 경우)
+    idle_before_sec: Annotated[StrictInt, Field(ge=0, le=600)] = 0  # 작업 시작 전에 기다리는 시간(초)
+    idle_after_sec: Annotated[StrictInt, Field(ge=0, le=600)] = 0  # 작업이 끝난 뒤 측정을 닫기 전에 기다리는 시간(초)
 
     @model_validator(mode="after")
     def check_run(self):
@@ -304,6 +306,10 @@ class RunCreate(InputModel):
             raise ValueError("장비나 작업 가운데 하나는 골라야 합니다.")
         if self.duration_sec is not None and self.duration_sec < self.interval_sec:
             raise ValueError("측정 시간은 측정 간격보다 작을 수 없습니다.")
+        if (self.idle_before_sec > 0 or self.idle_after_sec > 0) and self.job is None:
+            raise ValueError("유휴 시간은 부하나 LLM 측정에서만 쓸 수 있습니다.")
+        if (self.idle_before_sec > 0 or self.idle_after_sec > 0) and self.duration_sec is not None:
+            raise ValueError("유휴 시간은 측정 시간 지정과 함께 쓸 수 없습니다.")
         return self
 
 

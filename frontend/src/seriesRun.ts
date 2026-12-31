@@ -52,8 +52,9 @@ export function restOf(text: string): number | null {
 }
 
 // 한 측정 시간(초)에 쉬는 시간을 더한 전체 시간: n번 재고 n-1번 쉰다.
-export function seriesSeconds(count: number, durationSec: number, restSec: number): number {
-  return count * durationSec + Math.max(0, count - 1) * restSec
+// idleEachSec은 측정 하나의 작업 전후 유휴 합(31단계). 측정마다 더한다.
+export function seriesSeconds(count: number, durationSec: number, restSec: number, idleEachSec: number = 0): number {
+  return count * (durationSec + idleEachSec) + Math.max(0, count - 1) * restSec
 }
 
 // 시간을 "약 3분 20초" 식으로. 분이 없으면 초만, 초가 없으면 분만 쓴다.
@@ -71,8 +72,8 @@ export function approxText(seconds: number): string {
 }
 
 // 요약 한 줄: "접속자 10, 50, 100명 · 3번 · 약 3분 20초"
-export function seriesSummary(users: number[], durationSec: number, restSec: number): string {
-  return `접속자 ${users.join(', ')}명 · ${users.length}번 · ${approxText(seriesSeconds(users.length, durationSec, restSec))}`
+export function seriesSummary(users: number[], durationSec: number, restSec: number, idleEachSec: number = 0): string {
+  return `접속자 ${users.join(', ')}명 · ${users.length}번 · ${approxText(seriesSeconds(users.length, durationSec, restSec, idleEachSec))}`
 }
 
 // 진행 줄: 지금 몇 번째인지와 그 접속자 수. done은 끝난 측정 수, total은 전체다.

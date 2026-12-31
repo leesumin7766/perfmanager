@@ -34,6 +34,7 @@ import {
 import { STATUS_LABEL, hostText, kindText, mapKindOf, needsSetup, type MapStatus } from '../map'
 import { onlyPcOrNone, startCountOf } from '../chosen'
 import { isSeries, parseUsers, restOf, seriesSummary } from '../seriesRun'
+import { IDLE_AFTER_LABEL, IDLE_BEFORE_LABEL, idleSum } from '../idle'
 import { autoRunName, jobFormOf, loadFormOf, timeChoiceFor, type AgainPlan, type RecentEntry } from '../again'
 import {
   applyPrefs,
@@ -320,6 +321,8 @@ export function StartSheet({
   const [minutes, setMinutes] = useState(startPrefs?.minutes ?? '5')
   const [seconds, setSeconds] = useState(startPrefs?.seconds ?? '0')
   const [intervalText, setIntervalText] = useState(startPrefs?.intervalText ?? '1')
+  const [idleBeforeText, setIdleBeforeText] = useState('0') // 작업 전 유휴(초). 빈 칸은 0이다
+  const [idleAfterText, setIdleAfterText] = useState('0') // 작업 종료 뒤 유휴(초)
   const chooseTime = (choice: string) => {
     setTimeChoice(choice)
     const next = applyTimeChoice(choice, minutes, seconds)
@@ -411,6 +414,8 @@ export function StartSheet({
         setSeconds(source.seconds)
       }
       setIntervalText(source.intervalText)
+      setIdleBeforeText(String(source.idleBefore))
+      setIdleAfterText(String(source.idleAfter))
       setDroppedNotice(source.dropped)
       setFieldErrors({})
       setTopError(null)
@@ -583,7 +588,9 @@ export function StartSheet({
       const loadErrors = loadProblems(load)
       problems.push(...(missingTool !== null ? loadErrors.filter((text) => !text.startsWith('도구 경로')) : loadErrors))
     }
-    const form: RunFormValues = { name: nameShown, intervalText, timed: sendsDuration(timeMode, timed), minutes, seconds }
+    // 유휴는 작업이 있을 때만 쓴다(장비만일 때는 칸이 보이지 않으므로 값을 보내지 않는다)
+    const idleForm = kind === 'none' ? {} : { idleBeforeText, idleAfterText }
+    const form: RunFormValues = { name: nameShown, intervalText, timed: sendsDuration(timeMode, timed), minutes, seconds, ...idleForm }
     problems.push(...runProblems(form, selected.length + (pcPending && pcChosen ? 1 : 0), kind !== 'none'))
     if (problems.length > 0) {
       showProblems(problems)
@@ -728,7 +735,7 @@ export function StartSheet({
 
   const summary =
     timeMode === 'hidden' && multi && parsedUsers !== null && parsedUsers.ok
-      ? `장비 ${chosenCount}대 · ${seriesSummary(parsedUsers.users, Number(load.simple.seconds) || 0, restOf(load.simple.rest) ?? 0)}`
+      ? `장비 ${chosenCount}대 · ${seriesSummary(parsedUsers.users, Number(load.simple.seconds) || 0, restOf(load.simple.rest) ?? 0, idleSum(idleBeforeText, idleAfterText))}`
       : timeMode === 'hidden'
         ? addressSummaryLine(chosenCount, Number(load.simple.users) || 0, Number(load.simple.seconds) || 0)
         : summaryLine(chosenCount, timed, minutes, seconds, timeOptions?.direct)
@@ -1042,6 +1049,20 @@ export function StartSheet({
                     <input {...control} type="number" min={1} max={60} value={intervalText} onChange={(event) => setIntervalText(event.target.value)} />
                   )}
                 </Field>
+                {kind !== 'none' && (
+                  <>
+                    <Field label={IDLE_BEFORE_LABEL} name="idleBefore" error={fieldErrors.idleBefore ?? null}>
+                      {(control) => (
+                        <input {...control} type="number" min={0} max={600} value={idleBeforeText} onChange={(event) => setIdleBeforeText(event.target.value)} />
+                      )}
+                    </Field>
+                    <Field label={IDLE_AFTER_LABEL} name="idleAfter" error={fieldErrors.idleAfter ?? null}>
+                      {(control) => (
+                        <input {...control} type="number" min={0} max={600} value={idleAfterText} onChange={(event) => setIdleAfterText(event.target.value)} />
+                      )}
+                    </Field>
+                  </>
+                )}
                 {kind === 'llm' && <LlmAdvancedFields value={view} onChange={setJob} errors={fieldErrors} />}
               </div>
             </details>

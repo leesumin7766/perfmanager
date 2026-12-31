@@ -80,10 +80,15 @@ class RunManager:
             run_id, run_dir = self._reserve_run_folder()
             try:
                 job, job_json, job_targets = self._prepare_job(body.job, models, llm_json, run_dir, device_names)
-                if series is not None and job_json is not None:
+                idle_on = body.idle_before_sec > 0 or body.idle_after_sec > 0
+                if job_json is not None and (series is not None or idle_on):
                     # 차례로 잰 측정: 차례 번호, 순서, 첫 측정 번호를 작업 설정에 적는다(DB 판은 그대로)
+                    # 유휴: 입력한 값을 적는다. 실제 시각은 기다린 뒤에 적는다(run_active)
                     marked = json.loads(job_json)
-                    marked["series"] = {"id": series["id"], "order": series["order"], "first": series.get("first") or run_id}
+                    if series is not None:
+                        marked["series"] = {"id": series["id"], "order": series["order"], "first": series.get("first") or run_id}
+                    if idle_on:
+                        marked["idle"] = {"before_sec": body.idle_before_sec, "after_sec": body.idle_after_sec}
                     job_json = json.dumps(marked, ensure_ascii=False)
             except RunError:
                 shutil.rmtree(run_dir, ignore_errors=True)
@@ -104,19 +109,22 @@ class RunManager:
         try:
             try:
                 ordered = sorted(devices, key=lambda d: d["kind"] not in CONNECTED_KINDS)  # 접속하는 장비를 먼저 시작한다
-                run.start(ordered, passwords, body.duration_sec, job=job,
-                          allow_missing=body.allow_missing_devices)
+                deferred = run.start(ordered, passwords, body.duration_sec, job=job,
+                                     allow_missing=body.allow_missing_devices,
+                                     idle_before_sec=body.idle_before_sec, idle_after_sec=body.idle_after_sec)
                 if job is None and run.started_device_count() == 0:
                     # 잴 것이 없으면 측정을 만들지 않는다. 장비마다의 이유를 함께 알린다.
                     raise RunError(502, "측정을 시작하지 못했습니다. 연결된 장비가 없습니다.\n" + run.not_started_message())
                 started_at = now_text()
-                run_store.update_run_started(run_id, started_at)
+                run_store.update_run_started(run_id, started_at)  # 시작 전 유휴 중이면 작업을 시작할 때 다시 적는다
             except RunError:
                 raise
             except Exception as error:
                 raise RunError(502, f"측정을 시작하지 못했습니다: {error}") from None
         except RunError as error:
             raise _with_leftovers(error, self._cleanup(run, run_id, run_dir)) from None
+        if deferred:
+            return get_run_info(run_id, self)  # 시작 전 유휴: 기다리지 않고 돌아간다. 감시 스레드가 작업을 시작한다
         run.begin(started_at, self.clock() + (body.duration_sec or DEFAULT_DURATION_SEC))
         return get_run_info(run_id, self)
 
@@ -329,11 +337,13 @@ def get_run_info(run_id: int, manager: RunManager | None = None) -> dict:
         info.update(_interruption_fields(conn, info))
     info["stopping"] = False
     info["last_error"] = None
+    info["idle_stage"] = None  # 지금 기다리는 유휴: {"phase": "before"|"after", "remaining_sec": N}(진행 중일 때만)
     active = manager.get(run_id) if manager else None
     view = active.snapshot() if active else None
     if view:
         info["stopping"] = view["stopping"]
         info["last_error"] = view["last_error"]
+        info["idle_stage"] = view["idle"]
     for item in targets:
         item["missing_metrics"] = json.loads(item["missing_metrics"])
         if view and item["name"] in view["targets"]:

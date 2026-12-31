@@ -1,5 +1,6 @@
 """진행 중인 측정 하나의 상태: 장비, 저장, 감시, 종료. 종료는 다시 시도할 수 있게 만든다."""
 
+import math
 import threading
 from datetime import datetime, timedelta
 import time
@@ -30,6 +31,8 @@ NOT_CONNECTED = "not_connected"
 START_FAILED = "start_failed"
 DEFAULT_DURATION_SEC = 86400
 JOB_STOP_WAIT_SEC = 15  # 작업을 멈추는 데 기다리는 최대 시간(종료 요청을 받은 뒤)
+JOB_KINDS = ("load", "llm")  # 작업 대상의 종류(장비와 자체 사용량이 아니다)
+IDLE_CANCEL_TEXT = "시작 전 유휴 중에 종료해 작업을 하지 않았습니다."
 
 
 class RunError(Exception):
@@ -179,10 +182,22 @@ class ActiveRun:
         self._on_done = on_done
         self._sampler = None
         self._self_stopped = False
+        self._self_pending: list = []  # 시작 전(begin 전)에 온 자체 사용량 값. begin이 시각을 보고 거른다
         self._job = None  # 작업(지금은 LLM 비교). 측정에 최대 하나다
         self._job_stopped = False
+        self.idle_before_sec = 0  # 작업 시작 전 유휴(고른 값)
+        self.idle_after_sec = 0  # 작업 종료 뒤 유휴(고른 값)
+        self._pending_job = None  # 시작 전 유휴가 끝나면 시작할 작업(이미 만들었다)
+        self._idle_phase: str | None = None  # "before": 시작 전 유휴 중. 그 밖에는 None
+        self._idle_cancelled = False  # 시작 전 유휴 중에 종료했다(작업을 시작하지 않았다)
+        self._before_start: str | None = None  # 시작 전 유휴가 시작된 실제 시각
+        self._before_deadline: float | None = None
+        self._before_end: str | None = None  # 시작 전 유휴가 끝난(또는 중에 종료한) 실제 시각
+        self._started_unsaved = False  # 작업 시작 시각을 DB에 쓰지 못했다(_finalize가 다시 쓴다)
+        self._after_end: str | None = None  # 종료 전 유휴가 끝난(측정을 닫은) 실제 시각
+        self._watch_started = False
         self._state = threading.RLock()  # 장비 상태(메모리)를 지킨다. 조회는 이 락만 잠깐 쓴다.
-        self._finish_lock = threading.Lock()  # 종료는 한 번에 한 번만
+        self._finish_lock = threading.Lock()  # 종료는 한 번에 한 번만. 작업을 시작하는 동안에도 잡는다
         self._unsaved: dict[str, dict] = {}  # DB에 쓰지 못한 장비 상태(나중에 다시 쓴다)
         self._closed = threading.Event()
         self._writer_closed = False
@@ -246,6 +261,7 @@ class ActiveRun:
                 "begun": self.begun,
                 "stopping": self.stopping,
                 "last_error": self.last_error,
+                "idle": self.idle_status(),
                 "targets": {
                     name: {"status": t.status, "error": t.error, "missing_metrics": list(t.missing),
                            "start_result": t.start_result}
@@ -253,17 +269,39 @@ class ActiveRun:
                 },
             }
 
+    def idle_status(self) -> dict | None:
+        """지금 기다리는 중인 유휴: {"phase": "before"|"after", "remaining_sec": 남은 초}. 기다리는 중이 아니면 None."""
+        with self._state:
+            now = self._clock()
+            if self._idle_phase == "before" and self._before_deadline is not None:
+                return {"phase": "before", "remaining_sec": max(0, math.ceil(self._before_deadline - now))}
+            if self.idle_after_sec > 0 and self._job_seen_at is not None and self._after_end is None \
+                    and not self.stopping and not self.finished:
+                deadline = self._job_seen_at + self.idle_after_sec
+                if now < deadline:
+                    return {"phase": "after", "remaining_sec": max(0, math.ceil(deadline - now))}
+            return None
+
+    def waiting_before_job(self) -> bool:
+        """시작 전 유휴 중인가(작업을 아직 시작하지 않았다)."""
+        with self._state:
+            return self._idle_phase == "before"
+
     # ---- 시작 ----
 
     def start(self, devices: list[dict], passwords: dict[int, str], duration_sec: int | None,
-              job: dict | None = None, allow_missing: bool = False) -> None:
+              job: dict | None = None, allow_missing: bool = False,
+              idle_before_sec: int = 0, idle_after_sec: int = 0) -> None:
         """장비를 시작한다. 장비 하나가 시작하지 못해도 나머지는 계속한다(그 장비는 start_result로 남는다).
         Linux는 동시에(최대 LINUX_START_WORKERS), 그다음 Windows, 자체 사용량, 작업 순서다.
         작업이 있고 연결하지 못한 장비가 있으면, 작업을 시작하기 전에 RunError(409)로 멈춘다.
         allow_missing이면 그대로 진행한다. DB 오류처럼 장비와 관계없는 실패는 그대로 올린다
-        (호출한 쪽이 측정 전체를 취소한다)."""
+        (호출한 쪽이 측정 전체를 취소한다).
+        idle_before_sec가 있으면 작업은 그 시간이 지난 뒤에 시작한다. 이 함수는 기다리지 않고 돌아오며,
+        감시 스레드가 시각을 보고 작업을 시작한다(waiting_before_job()이 True다)."""
         self.writer.start()
         self.duration_sec = duration_sec
+        self.idle_after_sec = idle_after_sec
         connected = [d for d in devices if d["kind"] in CONNECTED_KINDS]
         if connected:
             # 접속하는 장비는 종류가 섞여도 모두 동시에 시작한다(최대 LINUX_START_WORKERS)
@@ -279,7 +317,25 @@ class ActiveRun:
                 error = self._missing_error(passwords)
                 if error is not None:
                     raise error  # 작업은 한 번도 시작하지 않는다. 정리는 호출한 쪽이 한다.
-            self._start_job(job)  # 장비와 자체 사용량이 모두 시작된 뒤에 작업을 시작한다
+            if job is not None and idle_before_sec > 0:
+                self._defer_job(job, idle_before_sec)  # 시작 전 유휴가 끝나면 감시 스레드가 작업을 시작한다
+                return True
+            if job is not None:
+                self._start_job(job)  # 장비와 자체 사용량이 모두 시작된 뒤에 작업을 시작한다
+        return False
+
+    def _defer_job(self, job: dict, idle_before_sec: int) -> None:
+        """시작 전 유휴를 건다. 작업 대상은 지금 만들고 등록한다(시작은 유휴가 끝난 뒤). 감시 스레드를 먼저 켠다."""
+        created = self._create_job(job)
+        with self._state:
+            self.idle_before_sec = idle_before_sec
+            self._pending_job = created
+            self._idle_phase = "before"
+            self._before_start = now_text()
+            self._before_deadline = self._clock() + idle_before_sec
+        run_store.set_idle_times(self.run_id, "before", self._before_start)
+        keepawake.default.acquire(self.run_id)  # 유휴 동안에도 절전에 들어가지 않게 한다
+        self._start_watch()
 
     def _missing_error(self, passwords: dict[int, str]) -> RunError | None:
         """작업을 시작하기 전에 연결하지 못한 장비를 확인한다. 있으면 409 detail(장비마다 이유와 지문)을 돌려준다.
@@ -296,8 +352,8 @@ class ActiveRun:
                    "장비를 고쳐 다시 시작하거나 '서버 값 없이 진행'을 누르세요.")
         return RunError(409, {"code": "devices_not_ready", "message": message, "devices": devices})
 
-    def _start_job(self, job: dict) -> None:
-        """작업을 시작한다. 작업이 대상 이름과 종류(kind)를 정한다. 대상을 먼저 적고 나서 시작한다."""
+    def _create_job(self, job: dict):
+        """작업 객체를 만들고 대상을 등록한다(아직 시작하지 않는다). 작업이 대상 이름과 종류(kind)를 정한다."""
         try:
             if job["type"] == "llm":
                 created = self._factories.llm(
@@ -310,11 +366,64 @@ class ActiveRun:
             raise RunError(502, f"작업을 시작하지 못했습니다: {error}") from None
         for name in created.target_names():
             self._add_target(Target(name=name, device_id=None, kind=created.kind))
+        return created
+
+    def _run_job(self, created) -> None:
         self._job = created
         try:
             created.start()
         except Exception as error:
             raise RunError(502, f"작업을 시작하지 못했습니다: {error}") from None
+
+    def _start_job(self, job: dict) -> None:
+        """작업을 만들고 바로 시작한다. 대상을 먼저 적고 나서 시작한다."""
+        self._run_job(self._create_job(job))
+
+    def _start_after_idle(self) -> None:
+        """시작 전 유휴가 끝났다(감시 스레드). 작업을 시작하고, 실제 시작 시각으로 started_at을 다시 적는다.
+        끝내기와 겹치지 않도록 종료 락을 잡는다. 시작하지 못하면 작업 대상을 failed로 하고 측정을 닫는다."""
+        with self._finish_lock:
+            with self._state:
+                if self._idle_phase != "before" or self._idle_cancelled or self.finished:
+                    return
+                created = self._pending_job
+                self._pending_job = None
+                self._idle_phase = None
+                self._before_deadline = None
+            failure = None
+            try:
+                self._run_job(created)
+            except RunError as error:
+                failure = error
+            started_at = now_text()
+            try:
+                run_store.update_run_started(self.run_id, started_at)
+                run_store.set_idle_times(self.run_id, "before", self._before_start, started_at)
+            except Exception as error:
+                # 작업은 이미 돌고 있다. 기록을 못 써도 측정은 이어 가고, 못 쓴 시각은 _finalize가 다시 쓴다.
+                with self._state:
+                    self._started_unsaved = True
+                    self.last_error = f"측정 시작 시각을 DB에 쓰지 못했습니다: {error}"
+            self._before_end = started_at
+            if failure is not None:
+                with self._state:
+                    for target in self.targets.values():
+                        if target.kind in JOB_KINDS:
+                            self._fail(target, f"작업을 시작하지 못했습니다: {failure.detail}")
+            self.begin(started_at, self._clock() + (self.duration_sec or DEFAULT_DURATION_SEC))
+            if failure is not None:
+                self._auto_finish()  # 작업을 시작하지 못했으므로 측정을 닫는다(감시 스레드가 다시 시도한다)
+
+    def _cancel_before_job(self) -> None:
+        """시작 전 유휴 중에 종료했다. 작업은 시작하지 않고, 작업 대상을 failed로 남긴다. 호출한 쪽이 _state를 잡는다."""
+        self._idle_cancelled = True
+        self._idle_phase = None
+        self._before_deadline = None
+        self._pending_job = None
+        self._before_end = now_text()  # DB에는 _finalize가 쓴다
+        for target in self.targets.values():
+            if target.kind in JOB_KINDS:
+                self._fail(target, IDLE_CANCEL_TEXT)
 
     def _job_record(self, row: dict, samples: list) -> None:
         """LLM 답변과 측정값을 한 트랜잭션으로 남긴다. 성공했을 때만 장비별 저장 수를 올린다."""
@@ -448,6 +557,8 @@ class ActiveRun:
         """Windows, 원격 Windows, Mac의 값. 다른 장비가 시작하기를 기다리는 동안에도 값이 오므로,
         Linux와 같이 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함). 고른 시간이면 장비마다 한도를 넘기지 않는다."""
         with self._state:
+            if self._idle_phase == "before" or self._idle_cancelled:
+                return  # 시작 전 유휴 중의 값은 저장하지 않는다(메모리에도 쌓지 않는다)
             if self.started_at is None:
                 target.pending.append(sample)  # 시작 시각이 정해지면 begin이 고른다
                 return
@@ -497,14 +608,34 @@ class ActiveRun:
         target = Target(name=SELF_NAME, device_id=None, kind="self")
         self._add_target(target)
         try:
-            self._sampler = self._factories.self_usage(
-                lambda sample: self.writer.put(SELF_NAME, sample), self.interval_sec)
+            self._sampler = self._factories.self_usage(self._self_put, self.interval_sec)
             self._sampler.start()
         except Exception as error:
             self._fail(target, f"자체 사용량을 시작하지 못했습니다: {error}")
 
+    def _self_put(self, sample) -> None:
+        """자체 사용량 값. 장비와 같은 시각 검사를 한다: 시작 전(유휴 포함)과 작업 종료 뒤의 값은 저장하지 않는다."""
+        with self._state:
+            if self._idle_phase == "before" or self._idle_cancelled:
+                return
+            if self.started_at is None:
+                self._self_pending.append(sample)  # begin이 시작 시각을 보고 거른다
+                return
+            if not self._in_window(sample.time):
+                return
+        self.writer.put(SELF_NAME, sample)
+
+    def _in_window(self, moment: str) -> bool:
+        """측정 시작부터 종료(작업이 끝났으면 그 시각)까지인가(양 끝 포함)."""
+        if self.started_at is not None and moment < self.started_at:
+            return False
+        if self.ended_at is not None and moment > self.ended_at:
+            return False
+        cutoff = self._job_cutoff()
+        return cutoff is None or moment <= cutoff
+
     def begin(self, started_at: str, end_epoch: float) -> None:
-        """모든 시작이 끝났을 때 부른다. 이때부터 종료를 받는다."""
+        """모든 시작이 끝났을 때 부른다. 이때부터 종료를 받는다. 시작 전에 온 값은 시작 시각으로 거른다."""
         with self._state:
             self.started_at = started_at
             self.end_epoch = end_epoch
@@ -512,10 +643,20 @@ class ActiveRun:
             waiting = [(t, t.pending) for t in self.targets.values() if t.kind in STREAMING_KINDS and t.pending]
             for target, _samples in waiting:
                 target.pending = []
+            early_self, self._self_pending = self._self_pending, []
         for target, samples in waiting:
             for sample in samples:
                 self._put_live(target, sample)
+        for sample in early_self:
+            self._self_put(sample)
         keepawake.default.acquire(self.run_id)  # 측정하는 동안 Windows가 절전에 들어가지 않게 한다
+        self._start_watch()
+
+    def _start_watch(self) -> None:
+        with self._state:
+            if self._watch_started:
+                return
+            self._watch_started = True
         threading.Thread(target=self._watch, name="run-watch", daemon=True).start()
 
     # ---- 감시 ----
@@ -559,7 +700,13 @@ class ActiveRun:
                     t.kind in STREAMING_KINDS and t.start_result is None and t.status == "running"
                     and _awaiting_last_value(t, self._job_end_text, self.interval_sec, now)
                     for t in self.targets.values())
-            job_end = job_finished and not job_wait
+            # 종료 전 유휴: 작업이 끝난 뒤 idle_after_sec만큼 기다린 뒤에 닫는다(값은 작업 끝 시각까지만 저장한다)
+            after_wait = (job_finished and self.idle_after_sec > 0 and self._job_seen_at is not None
+                          and now < self._job_seen_at + self.idle_after_sec)
+            job_end = job_finished and not job_wait and not after_wait
+            all_failed = all_failed and not after_wait  # 종료 전 유휴 중에는 장비가 모두 실패해도 유휴를 자르지 않는다
+            before_due = self._idle_phase == "before" and self._before_deadline is not None \
+                and now >= self._before_deadline
             end_due = self.end_epoch is not None and now >= self.end_epoch
             # 고른 시간이면 끝난 뒤에도 늦게 온 값을 기다린다. 장비마다 한도를 채우거나 한 간격 + 2초가 지나면 끝낸다.
             quota = self._quota()
@@ -574,6 +721,9 @@ class ActiveRun:
             except Exception:
                 pass
             target.stopped = True
+        if before_due:
+            self._start_after_idle()  # 시작 전 유휴가 끝났다. 작업을 시작하고 측정을 이어 간다
+            return
         self._sync_job(final=False)
         # 작업이 끝나면 측정도 자동으로 끝낸다
         if not self.finished and (all_failed or end_due or retry_due or job_end):
@@ -581,7 +731,7 @@ class ActiveRun:
 
     def _auto_finish(self) -> None:
         with self._state:
-            if self.finished or self._auto_busy or not self.begun:
+            if self.finished or self._auto_busy or not (self.begun or self._idle_cancelled):
                 return
             if self._retry_at is not None and self._clock() < self._retry_at:
                 return
@@ -610,16 +760,23 @@ class ActiveRun:
         반환: "done"(방금 끝냈다), "already"(이미 끝나 있었다).
         처리하지 못한 것이 있으면 FinishPending, 시작 중이면 RunStarting을 올린다.
         """
+        with self._state:
+            if self._idle_phase == "before":
+                self._cancel_before_job()  # 시작 전 유휴 중 종료: 작업을 시작하지 않는다
         with self._finish_lock:
             with self._state:
                 if self.finished:
                     return "already"
-                if not self.begun:
+                if not self.begun and not self._idle_cancelled:
                     raise RunStarting()
                 self.stopping = True
                 self.last_error = None  # 다시 처리하는 동안에는 이전 실패 문구를 보이지 않는다
+                if self._job_end_text is not None and self.idle_after_sec > 0 and self._after_end is None:
+                    # 작업이 끝난 뒤 종료 전 유휴 중이었다. 종료 전 유휴가 끝난 시각은 지금이다(실제로 기다린 만큼만 남긴다).
+                    self._after_end = now_text()
                 if self.ended_at is None:
-                    self.ended_at = now_text()
+                    # 작업이 끝난 뒤의 유휴 중이면 측정의 끝은 작업이 끝난 시각이다(유휴가 끝난 시각을 넣으면 공백이 생긴다)
+                    self.ended_at = self._job_end_text if self._after_end is not None else now_text()
             self._stop_job()  # 작업을 먼저 멈춘다
             self._stop_windows()
             self._stop_self()
@@ -702,7 +859,8 @@ class ActiveRun:
         # 측정 시작부터 종료까지의 값만 저장한다(양 끝 포함). 원본 로그는 그대로 둔다.
         cutoff = self._job_cutoff()
         keep = [(target.name, s) for s in target.pending
-                if self.started_at <= s.time <= self.ended_at and (cutoff is None or s.time <= cutoff)]
+                if self.started_at is not None and self.started_at <= s.time <= self.ended_at
+                and (cutoff is None or s.time <= cutoff)]  # 작업을 시작하지 못한 측정(시작 시각 없음)은 값을 남기지 않는다
         quota = self._quota()
         if quota is not None:
             # 서로 다른 시각을 앞에서부터 한도만큼 고르고, 그 시각의 지표는 모두 남긴다
@@ -744,6 +902,12 @@ class ActiveRun:
             run_status = "failed" if device_failed else "completed"
             job_result = self._job.result_json() if self._job is not None else None
             try:
+                if self._started_unsaved:
+                    run_store.update_run_started(self.run_id, self.started_at)
+                if self._before_end is not None:
+                    run_store.set_idle_times(self.run_id, "before", self._before_start, self._before_end)
+                if self._after_end is not None:
+                    run_store.set_idle_times(self.run_id, "after", self._job_end_text, self._after_end)
                 run_store.update_run(self.run_id, status=run_status, ended_at=self.ended_at, job_result=job_result)
             except Exception as error:
                 self.last_error = f"측정 기록을 DB에 쓰지 못했습니다: {error}"

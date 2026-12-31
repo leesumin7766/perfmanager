@@ -22,6 +22,7 @@ import { LoadResult } from '../components/LoadResult'
 import { Alert, Badge, ConfirmDialog, Empty, Skeleton, Tabs, Tip } from '../components/ui'
 import { useAnswers } from '../components/useAnswers'
 import { useNow } from '../components/useNow'
+import { idleStageText } from '../idle'
 import { useLiveRun, type SeriesStore } from '../components/useLiveRun'
 import { dashIfEmpty, formatDuration, formatMetricValue, interruptedUntilText, metricLabel, parseLocalTime, statusLabel, targetLabel } from '../format'
 import { useFetch } from '../hooks'
@@ -234,6 +235,7 @@ function RunScreen({
   const problems = problemTargets(info.targets.filter((target) => !isNotStarted(target))) // 시작하지 못한 장비는 따로 알린다
   const notStarted = info.targets.filter((target) => isNotStarted(target))
   const started = seconds(info.started_at)
+  const idleText = finished ? null : idleStageText(info.idle_stage ?? null)  // 시작 전, 종료 전 유휴 중이면 남은 초
   const elapsed = started === null ? 0 : (finished ? (seconds(info.ended_at) ?? now / 1000) : now / 1000) - started
   const percent = progressPercent(elapsed, info.duration_sec)
   const message = stopError ?? info.last_error
@@ -319,6 +321,12 @@ function RunScreen({
           <dt>간격</dt>
           <dd>{info.interval_sec}초</dd>
         </div>
+        {idleText !== null && (
+          <div>
+            <dt>지금 단계</dt>
+            <dd>{idleText}</dd>
+          </div>
+        )}
         {finished && (
           <div>
             <dt>종료</dt>

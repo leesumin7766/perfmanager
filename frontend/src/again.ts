@@ -40,6 +40,8 @@ export type AgainPlan = {
   seconds: string | null
   load: AgainLoad | null
   llm: AgainLlm | null
+  idleBefore: number // 작업 전 유휴(초). 0이면 기다리지 않았다
+  idleAfter: number // 작업 종료 뒤 유휴(초)
 }
 
 // 측정 정보(RunInfo)에서 새 측정 칸의 채울 값을 만든다. 장비와 모델은 지금 있는 것만 고른다.
@@ -68,6 +70,8 @@ export function againPlanOf(run: RunInfo, devices: Device[], models: LlmModel[])
     seconds: duration === null ? null : String(duration % 60),
     load: null,
     llm: null,
+    idleBefore: run.job?.idle?.before_sec ?? 0,
+    idleAfter: run.job?.idle?.after_sec ?? 0,
   }
   const job = run.job
   if (job === null) {

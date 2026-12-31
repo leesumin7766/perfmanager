@@ -676,6 +676,38 @@ def simple_condition_text(simple: dict) -> str:
     return f"{request} · 동시 접속자 {simple.get('users', '')}명 · {simple.get('duration_sec', '')}초 · 요청 사이 {think_text}초 쉼"
 
 
+def _seconds_between(start: str, end: str) -> float:
+    return (parse_time(end) - parse_time(start)).total_seconds()
+
+
+def _idle_rows(run) -> list[tuple[str, str, str, float]]:
+    """측정 정보의 유휴 표 줄: (구간, 시작, 끝, 길이). 쓸 줄이 없으면 빈 목록이다.
+    앞 측정과의 간격은 차례로 잰 두 번째 측정부터, 1초 이상일 때만 쓴다. 앞 측정이 없으면(삭제됨) 쓰지 않는다."""
+    job = json.loads(run["job"]) if run["job"] else {}
+    idle = job.get("idle") or {}
+    rows: list[tuple[str, str, str, float]] = []
+    series = job.get("series") or {}
+    if series.get("first") is not None and series.get("order", 1) >= 2:
+        with closing(connect()) as conn:
+            prev = conn.execute(
+                "SELECT ended_at, job FROM runs WHERE project_id = ?"
+                " AND json_extract(job, '$.series.first') = ? AND json_extract(job, '$.series.order') = ?",
+                (run["project_id"], series["first"], series["order"] - 1)).fetchone()
+        if prev is not None:
+            prev_idle = (json.loads(prev["job"]).get("idle") or {}) if prev["job"] else {}
+            prev_end = (prev_idle.get("after") or {}).get("end") or prev["ended_at"]
+            first = (idle.get("before") or {}).get("start") or run["started_at"]
+            if prev_end is not None and _seconds_between(prev_end, first) >= 1:
+                rows.append(("앞 측정과의 간격", prev_end, first, _seconds_between(prev_end, first)))
+    before = idle.get("before") or {}
+    if before.get("start") and before.get("end"):
+        rows.append(("시작 전 유휴", before["start"], before["end"], _seconds_between(before["start"], before["end"])))
+    after = idle.get("after") or {}
+    if after.get("start") and after.get("end"):
+        rows.append(("종료 전 유휴", after["start"], after["end"], _seconds_between(after["start"], after["end"])))
+    return rows
+
+
 def _write_info(info, formats, run, project_name, targets, sheet_names, memory_bases, with_sheet) -> None:
     info.write_string(0, 0, "측정 정보", formats["title"])
     info.set_column(0, 0, 18)
@@ -715,7 +747,19 @@ def _write_info(info, formats, run, project_name, targets, sheet_names, memory_b
     row += 1
     info.write_string(row, 0, "측정 간격(초)", formats["title"])
     info.write_number(row, 1, run["interval_sec"], formats["number"])
-    row += 2
+    row += 1
+    idle = _idle_rows(run)
+    if idle:  # 작업 전후 유휴와 앞 측정과의 간격. 한 줄도 없으면 제목 줄도 쓰지 않는다
+        for column, title in enumerate(["구간", "시작", "끝", "길이(초)"]):
+            info.write_string(row, column, title, formats["header"])
+        row += 1
+        for label, start, end, length in idle:
+            info.write_string(row, 0, label, formats["title"])
+            info.write_datetime(row, 1, parse_time(start), formats["time"])
+            info.write_datetime(row, 2, parse_time(end), formats["time"])
+            info.write_number(row, 3, length, formats["number"])
+            row += 1
+    row += 1
 
     headers = ["장비", "종류", "상태", "오류", "측정하지 못한 항목", "값 시트", "도구 출력 원문"]
     for column, title in enumerate(headers):

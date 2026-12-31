@@ -3,6 +3,7 @@
 
 import type { Device, RunCreate } from './api'
 import { needsSetup, usesPassword } from './map'
+import { IDLE_AFTER_LABEL, IDLE_BEFORE_LABEL, parseIdle } from './idle'
 
 // 비밀번호를 물을 장비: 접속 정보(주소, 계정)가 있는 비밀번호 장비만 묻는다.
 function asksPassword(device: Device): boolean {
@@ -15,6 +16,8 @@ export type RunFormValues = {
   timed: boolean
   minutes: string
   seconds: string
+  idleBeforeText?: string // 작업 전후 유휴(초). 없으면 0이다
+  idleAfterText?: string
 }
 
 type RunBuild = { ok: true; body: RunCreate } | { ok: false; error: string }
@@ -57,7 +60,36 @@ export function runProblems(form: RunFormValues, deviceCount: number, hasJob: bo
       problems.push('측정 시간은 측정 간격보다 길어야 합니다.')
     }
   }
+  const idle = idleValuesOf(form)
+  if (!idle.beforeOk) {
+    problems.push(idle.beforeError)
+  }
+  if (!idle.afterOk) {
+    problems.push(idle.afterError)
+  }
+  if (idle.beforeOk && idle.afterOk && (idle.before > 0 || idle.after > 0)) {
+    if (!hasJob) {
+      problems.push('유휴 시간은 부하나 LLM 측정에서만 쓸 수 있습니다.')
+    }
+    if (form.timed) {
+      problems.push('유휴 시간은 측정 시간 지정과 함께 쓸 수 없습니다.')
+    }
+  }
   return problems
+}
+
+// 두 유휴 칸의 값. 검사를 통과하지 못한 칸은 0으로 보고, 시작은 runProblems가 막는다.
+function idleValuesOf(form: RunFormValues) {
+  const before = parseIdle(form.idleBeforeText ?? '', IDLE_BEFORE_LABEL)
+  const after = parseIdle(form.idleAfterText ?? '', IDLE_AFTER_LABEL)
+  return {
+    before: before.ok ? before.value : 0,
+    after: after.ok ? after.value : 0,
+    beforeOk: before.ok,
+    afterOk: after.ok,
+    beforeError: before.ok ? '' : before.error,
+    afterError: after.ok ? '' : after.error,
+  }
 }
 
 export function buildRunBody(
@@ -86,6 +118,14 @@ export function buildRunBody(
   }
   if (job !== undefined) {
     body.job = job
+  }
+  // 유휴는 0이면 보내지 않는다(0일 때 요청은 지금과 같다)
+  const idle = idleValuesOf(form)
+  if (idle.before > 0) {
+    body.idle_before_sec = idle.before
+  }
+  if (idle.after > 0) {
+    body.idle_after_sec = idle.after
   }
   return { ok: true, body }
 }

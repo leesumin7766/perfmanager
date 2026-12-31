@@ -4,6 +4,8 @@
 export type FieldKey =
   | 'name'
   | 'interval'
+  | 'idleBefore'
+  | 'idleAfter'
   | 'duration'
   | 'devices'
   | 'model'
@@ -31,7 +33,7 @@ export type FieldErrors = Partial<Record<FieldKey, string>>
 // 화면 위에서 아래 순서. 오류가 여러 칸에 있으면 초점은 이 순서로 가장 앞의 칸에 간다.
 export const SCREEN_ORDER: FieldKey[] = [
   'tool', 'toolPath', 'model', 'prompt', 'repeat', 'maxTokens', 'temperature', 'timeout', 'key', 'external',
-  'script', 'url', 'users', 'seconds', 'think', 'rest', 'target', 'variables', 'devices', 'name', 'duration', 'interval', 'confirm',
+  'script', 'url', 'users', 'seconds', 'think', 'rest', 'target', 'variables', 'devices', 'name', 'duration', 'interval', 'idleBefore', 'idleAfter', 'confirm',
 ]
 
 export function firstFieldOf(keys: FieldKey[]): FieldKey | null {
@@ -46,7 +48,7 @@ export function clearFieldError(errors: FieldErrors, key: FieldKey): FieldErrors
 }
 
 // 접힌 고급 설정 안에 있는 칸. 오류가 여기 있으면 고급 설정을 펼치고 초점을 옮긴다.
-export const ADVANCED_FIELDS: FieldKey[] = ['interval', 'maxTokens', 'temperature', 'timeout', 'toolPath', 'target']
+export const ADVANCED_FIELDS: FieldKey[] = ['interval', 'idleBefore', 'idleAfter', 'maxTokens', 'temperature', 'timeout', 'toolPath', 'target']
 
 // 칸 순서대로 맞춘다. 더 구체적인 문장을 먼저 본다(예: "도구 경로"는 "도구"보다 먼저).
 // 사용자가 지은 이름(변수, 모델)이 들어가는 문장은 맨 앞에서 가린다. 이름 때문에 다른 칸으로 가지 않는다.
@@ -56,6 +58,8 @@ const RULES: [string, FieldKey][] = [
   ['측정 이름', 'name'],
   ['측정 시간', 'duration'],
   ['측정 간격', 'interval'],
+  ['시작 전 유휴', 'idleBefore'],
+  ['종료 전 유휴', 'idleAfter'],
   ['측정할 장비', 'devices'],
   ['출력 토큰', 'maxTokens'],
   ['temperature', 'temperature'],
